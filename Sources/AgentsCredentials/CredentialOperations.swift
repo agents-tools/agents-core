@@ -109,11 +109,15 @@ public struct CredentialOperations: Sendable {
     }
   }
 
-  public func remove(provider: ProviderID, profile: String) throws {
+  public func remove(
+    provider: ProviderID, profile: String, expectedRegistrationID: UUID? = nil
+  ) throws {
     let account = try paths.accountDirectory(provider: provider, profile: profile)
     try withCredentialLock {
       var state = try readState()
-      var providerState = try registeredProvider(in: state, provider: provider, profile: profile)
+      var providerState = try registeredProvider(
+        in: state, provider: provider, profile: profile,
+        expectedRegistrationID: expectedRegistrationID)
       let lease = try leases.acquire(provider: provider, profile: profile)
       defer { lease.release() }
 
@@ -213,11 +217,14 @@ public struct CredentialOperations: Sendable {
   }
 
   public func cooldown(
-    provider: ProviderID, profile: String, duration: TimeInterval, reason: String? = nil
+    provider: ProviderID, profile: String, duration: TimeInterval, reason: String? = nil,
+    expectedRegistrationID: UUID? = nil
   ) throws -> Date {
     guard duration.isFinite, duration > 0 else { throw CredentialError.invalidDuration }
     if let reason, !Self.validTag(reason) { throw CredentialError.invalidCooldownReason }
-    return try updateProfile(provider: provider, profile: profile) { record, now in
+    return try updateProfile(
+      provider: provider, profile: profile, expectedRegistrationID: expectedRegistrationID
+    ) { record, now in
       let deadline = now.addingTimeInterval(duration)
       guard deadline > now, deadline.timeIntervalSince1970 <= 253_402_300_799 else {
         throw CredentialError.invalidDuration
@@ -228,8 +235,12 @@ public struct CredentialOperations: Sendable {
     }
   }
 
-  public func clearCooldown(provider: ProviderID, profile: String) throws {
-    try updateProfile(provider: provider, profile: profile) { record, _ in
+  public func clearCooldown(
+    provider: ProviderID, profile: String, expectedRegistrationID: UUID? = nil
+  ) throws {
+    try updateProfile(
+      provider: provider, profile: profile, expectedRegistrationID: expectedRegistrationID
+    ) { record, _ in
       record.cooldownUntil = nil
       record.cooldownReason = nil
     }
@@ -285,23 +296,32 @@ public struct CredentialOperations: Sendable {
       coolingCount: coolingCount)
   }
 
-  private func registeredProvider(
-    in state: CredentialState, provider: ProviderID, profile: String
+  func registeredProvider(
+    in state: CredentialState, provider: ProviderID, profile: String,
+    expectedRegistrationID: UUID? = nil
   ) throws -> ProviderState {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
-    guard let entry = state.providers[provider.rawValue], entry.profiles[profile] != nil else {
+    let entry = state.providers[provider.rawValue]
+    let record = entry?.profiles[profile]
+    if let expectedRegistrationID, record?.registrationID != expectedRegistrationID {
+      throw CredentialError.registrationChanged(provider: provider, profile: profile)
+    }
+    guard let entry, record != nil else {
       throw CredentialError.unknownProfile(provider: provider, profile: profile)
     }
     return entry
   }
 
   private func updateProfile<T>(
-    provider: ProviderID, profile: String, _ update: (inout ProfileRecord, Date) throws -> T
+    provider: ProviderID, profile: String, expectedRegistrationID: UUID?,
+    _ update: (inout ProfileRecord, Date) throws -> T
   ) throws -> T {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
     return try withCredentialLock {
       var state = try readState()
-      var entry = try registeredProvider(in: state, provider: provider, profile: profile)
+      var entry = try registeredProvider(
+        in: state, provider: provider, profile: profile,
+        expectedRegistrationID: expectedRegistrationID)
       let now = clock.now()
       let result = try update(&entry.profiles[profile]!, now)
       state.providers[provider.rawValue] = entry

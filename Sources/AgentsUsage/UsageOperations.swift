@@ -17,13 +17,18 @@ public struct UsageOperations: Sendable {
     return credentials.paths.supportsApp ? [.cli, .app] : [.cli]
   }
 
-  func registration(_ provider: ProviderID, _ profile: String, _ domain: CredentialDomain?) throws
-    -> Registration
-  {
+  func registration(
+    _ provider: ProviderID, _ profile: String, _ domain: CredentialDomain?,
+    expectedRegistrationID: UUID? = nil
+  ) throws -> Registration {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
     let matches = try domains(domain).compactMap { current in
       try credentials.withRegistrations(current) { rows, _ in
-        rows.first { $0.provider == provider && $0.profile == profile }
+        let row = rows.first { $0.provider == provider && $0.profile == profile }
+        if let expectedRegistrationID, row?.id != expectedRegistrationID {
+          throw UsageError.registrationChanged
+        }
+        return row
       }
     }
     guard let row = matches.first else {

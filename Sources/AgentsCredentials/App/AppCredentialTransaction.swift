@@ -11,9 +11,20 @@ struct AppCredentialTransaction {
   let apps: any DesktopController
   let provider: ProviderID
 
-  func run(_ change: AppChange, reload: Bool) throws {
+  func run(
+    _ change: AppChange, reload: Bool, expectedRegistrationID: UUID?, recoveryOnly: Bool
+  ) throws {
     try store.locked { index in
       let record = index[provider]
+      if let expectedRegistrationID {
+        guard case .use(let name) = change, record.profiles[name]?.slot == expectedRegistrationID
+        else { throw AppCredentialError.conflict }
+      }
+      if recoveryOnly {
+        guard case .rollback = change, record.pending != nil else {
+          throw AppCredentialError.conflict
+        }
+      }
       if let pending = index.pendingProvider {
         guard case .rollback = change, pending == provider.rawValue else {
           throw AppCredentialError.pending

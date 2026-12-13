@@ -13,7 +13,8 @@ public enum AppCredentialError: String, Error, LocalizedError {
   case missing = "No non-empty native credential found."
   case unavailable = "App credential storage is unavailable or unsafe."
   case interaction = "Keychain access requires user interaction. No prompt was opened."
-  case conflict = "The native login changed during the switch. Its current state was preserved."
+  case conflict =
+    "Credential state changed. Check the current login and profile status before retrying."
   case differentHome = "CODEX_HOME differs from the desktop Codex home. Unset it before switching."
   case ambiguous = "Ambiguous or unsupported native credential storage."
   case ephemeral = "Codex ephemeral credentials cannot be switched."

@@ -81,12 +81,12 @@ extension CredentialOperations {
     let provider = registration.provider
     let profile = registration.profile
     let (spec, lease) = try withCredentialLock {
-      guard registration.domain == .cli,
-        try readState().providers[provider.rawValue]?.profiles[profile]?.registrationID
-          == registration.id
-      else {
+      guard registration.domain == .cli else {
         throw CredentialError.unknownProfile(provider: provider, profile: profile)
       }
+      _ = try registeredProvider(
+        in: readState(), provider: provider, profile: profile,
+        expectedRegistrationID: registration.id)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let lease = try leases.acquire(provider: provider, profile: profile)
       return (try launchSpec(provider, account: account, command: command), lease)

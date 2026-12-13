@@ -3,10 +3,12 @@ import Foundation
 
 extension UsageOperations {
   public func refresh(
-    provider: ProviderID, profile: String, domain: CredentialDomain = .cli
+    provider: ProviderID, profile: String, domain: CredentialDomain = .cli,
+    expectedRegistrationID: UUID? = nil
   ) throws {
     guard domain == .cli, provider != .claude else { throw UsageError.unsupportedRefresh }
-    let row = try registration(provider, profile, domain)
+    let row = try registration(
+      provider, profile, domain, expectedRegistrationID: expectedRegistrationID)
     let command =
       provider == .agy ? ["agy", "usage", "--json"] : ProviderID.nativeCodex + ["app-server"]
     var snapshot: UsageSnapshot?
@@ -43,6 +45,8 @@ extension UsageOperations {
     }
     do {
       try credentials.runBounded(row, command: command, exchange: exchange)
+    } catch CredentialError.registrationChanged {
+      throw UsageError.registrationChanged
     } catch is TransportError {
       throw diagnostic ?? UsageError.failed
     } catch {

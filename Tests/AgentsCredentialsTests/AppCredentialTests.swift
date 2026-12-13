@@ -245,6 +245,89 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
   #expect(try CodexAuthAdapter.store(quoted) == .keyring)
 }
 
+@Test func appMutationsRejectReplacedOrRemovedSlot() throws {
+  try fixture { cli, app, keys in
+    let other = cli.mocks.operations(cli.root)
+    keys.seed("first")
+    try app.save(.agy, profile: "work")
+    let old = try #require(try app.list().first?.registrationID)
+    keys.seed("replacement")
+    try other.save(.agy, profile: "work", force: true)
+    let current = try #require(try other.list().first?.registrationID)
+    try #require(current != old)
+    keys.seed("native")
+
+    func rejectStaleRequests(_ id: UUID) throws {
+      let index = try Data(contentsOf: app.store.index)
+      let writes = keys.state.withLock { $0.writes }
+      let events = cli.mocks.apps.state.withLock { $0.events }
+      #expect(throws: AppCredentialError.conflict) {
+        try app.change(.agy, .use("work"), reload: true, expectedRegistrationID: id)
+      }
+      #expect(throws: AppCredentialError.conflict) {
+        try app.remove(.agy, profile: "work", expectedRegistrationID: id)
+      }
+      #expect(try Data(contentsOf: app.store.index) == index)
+      #expect(keys.state.withLock { $0.writes == writes })
+      #expect(cli.mocks.apps.state.withLock { $0.events == events })
+    }
+
+    try rejectStaleRequests(old)
+    #expect(try keys.read(agyItem) == secret("native"))
+    try app.change(.agy, .use("work"), expectedRegistrationID: current)
+    #expect(try keys.read(agyItem) == secret("replacement"))
+    try app.remove(.agy, profile: "work", expectedRegistrationID: current)
+    #expect(try app.list().isEmpty)
+    try rejectStaleRequests(current)
+  }
+}
+
+@Test func recoveryOnlyCannotFallThroughToOrdinaryRollback() throws {
+  try fixture { cli, app, keys in
+    keys.seed("target")
+    try app.save(.agy, profile: "work")
+    keys.seed("original")
+    try app.change(.agy, .use("work"))
+    keys.seed("before")
+    // Fail the second switch's commit and its compensating native write.
+    cli.mocks.files.state.withLock {
+      $0.writes = []
+      $0.failures = [2]
+    }
+    keys.state.withLock {
+      $0.writes = []
+      $0.failures = [4]
+    }
+    #expect(throws: AppCredentialError.recoveryRequired) { try app.change(.agy, .use("work")) }
+    try #require(try app.status(provider: .agy).providers.first?.pending == true)
+    #expect(throws: AppCredentialError.conflict) {
+      try app.change(.claude, .rollback, recoveryOnly: true)
+    }
+    let other = cli.mocks.operations(cli.root)
+    try other.change(.agy, .rollback, recoveryOnly: true)
+    #expect(try keys.read(agyItem) == secret("before"))
+
+    let index = try Data(contentsOf: app.store.index)
+    let writes = keys.state.withLock { $0.writes }
+    let events = cli.mocks.apps.state.withLock { $0.events }
+    #expect(throws: AppCredentialError.conflict) {
+      try app.change(.agy, .rollback, reload: true, recoveryOnly: true)
+    }
+    #expect(throws: AppCredentialError.conflict) {
+      try app.change(.agy, .restore, recoveryOnly: true)
+    }
+    #expect(throws: AppCredentialError.conflict) {
+      try app.change(.agy, .rollback, expectedRegistrationID: UUID())
+    }
+    #expect(try Data(contentsOf: app.store.index) == index)
+    #expect(keys.state.withLock { $0.writes == writes })
+    #expect(cli.mocks.apps.state.withLock { $0.events == events })
+    #expect(try keys.read(agyItem) == secret("before"))
+    try app.change(.agy, .rollback)
+    #expect(try keys.read(agyItem) == secret("original"))
+  }
+}
+
 @Test func failedForceSavePreservesPreviousSnapshot() throws {
   try fixture { cli, host, keys in
     keys.seed("base")

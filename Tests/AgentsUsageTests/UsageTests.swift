@@ -39,7 +39,7 @@ private func fixture(
         read -r line
         case "$line" in *account/rateLimits/read*) ;; *) exit 4 ;; esac
         /usr/bin/tail -n +2 "$OUTPUT" ;;
-      'usage --json') /bin/cat "$OUTPUT" ;;
+      'usage --json') : > "$OUTPUT.launched"; /bin/cat "$OUTPUT" ;;
       *) echo fixture > "${GEMINI_HOME:-${CODEX_HOME:-$CLAUDE_CONFIG_DIR}}/auth" ;;
     esac
     """
@@ -201,6 +201,54 @@ private func checkCache(_ credential: CredentialOperations) throws {
       try usage.ingest(provider: .agy, profile: "work", data: Data(status.utf8))
     }
     #expect(try Data(contentsOf: moved) == original)
+  }
+}
+
+@Test func refreshRejectsReplacementBeforeLaunchAndSnapshotCommit() throws {
+  let response = """
+    {"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+      {"name":"Gemini Models","buckets":[{"id":"credits","remaining_amount":33}]}
+    ]}}}
+    """
+  try fixture(.agy, response: [Data(response.utf8)]) { credentials, usage, _ in
+    let paths = credentials.paths
+    let root = URL(fileURLWithPath: credentials.currentDirectory)
+    let launched = root.appendingPathComponent("output.launched")
+    let other = CredentialOperations(
+      paths: paths, clock: FixedClock(now), environment: ["PATH": root.path],
+      currentDirectory: root.path)
+    let selected = try usage.registration(.agy, "work", .cli)
+    try other.remove(provider: .agy, profile: "work")
+    #expect(throws: UsageError.registrationChanged) {
+      try usage.refresh(provider: .agy, profile: "work", expectedRegistrationID: selected.id)
+    }
+    let current = try other.login(provider: .agy, profile: "work")
+    try #require(current != selected.id)
+    try usage.ingest(
+      provider: .agy, profile: "work", domain: .cli,
+      data: Data(#"{"quota":{"credits":{"remaining_amount":15}}}"#.utf8))
+    let cache = try Data(contentsOf: paths.usageSnapshots)
+    #expect(throws: UsageError.registrationChanged) {
+      try usage.refresh(
+        provider: .agy, profile: "work", domain: .cli, expectedRegistrationID: selected.id)
+    }
+
+    // A replacement can also happen between lookup and exclusive lease acquisition.
+    do {
+      try credentials.runBounded(selected, command: ["agy", "usage", "--json"]) { _ in
+        Issue.record("A stale registration reached the provider.")
+      }
+      Issue.record("A stale registration acquired the lease.")
+    } catch CredentialError.registrationChanged(provider: .agy, profile: "work") {}
+    #expect(throws: UsageError.registrationChanged) {
+      try usage.store.save(UsageSnapshot(), for: selected)
+    }
+    #expect(!FileManager.default.fileExists(atPath: launched.path))
+    #expect(try Data(contentsOf: paths.usageSnapshots) == cache)
+    try usage.refresh(provider: .agy, profile: "work", expectedRegistrationID: current)
+    #expect(FileManager.default.fileExists(atPath: launched.path))
+    let report = try #require(try usage.cachedReport(domain: .cli).first)
+    #expect(report.registrationID == current && report.quota.first?.remainingAmount == 33)
   }
 }
 

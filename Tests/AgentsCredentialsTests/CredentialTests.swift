@@ -43,6 +43,47 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
   }
 }
 
+@Test func cliMutationsRejectRecreatedRegistration() throws {
+  try fixture { root, paths, client in
+    let other = CredentialOperations(
+      paths: paths, clock: testClock, environment: ["PATH": root.path], currentDirectory: root.path)
+    let old = try client.login(provider: .codex, profile: "one")
+    try other.remove(provider: .codex, profile: "one")
+    func expectChanged(_ action: () throws -> Void) throws {
+      do {
+        try action()
+        Issue.record("A stale registration was accepted.")
+      } catch CredentialError.registrationChanged(provider: .codex, profile: "one") {}
+    }
+    try expectChanged {
+      try client.remove(provider: .codex, profile: "one", expectedRegistrationID: old)
+    }
+    let current = try other.login(provider: .codex, profile: "one")
+    try #require(current != old)
+    let until = try other.cooldown(
+      provider: .codex, profile: "one", duration: 60, reason: "busy",
+      expectedRegistrationID: current)
+    let state = try Data(contentsOf: paths.state)
+    try expectChanged {
+      _ = try client.cooldown(
+        provider: .codex, profile: "one", duration: 30, expectedRegistrationID: old)
+    }
+    try expectChanged {
+      try client.clearCooldown(provider: .codex, profile: "one", expectedRegistrationID: old)
+    }
+    try expectChanged {
+      try client.remove(provider: .codex, profile: "one", expectedRegistrationID: old)
+    }
+    #expect(try Data(contentsOf: paths.state) == state)
+    let live = try #require(try client.status().first)
+    #expect(live.ready && live.registrationID == current && live.cooldownUntil == until)
+    try client.clearCooldown(provider: .codex, profile: "one", expectedRegistrationID: current)
+    #expect(try client.status().first?.cooldownUntil == nil)
+    try client.remove(provider: .codex, profile: "one", expectedRegistrationID: current)
+    #expect(try client.status().isEmpty)
+  }
+}
+
 @Test func selectionCooldownAndLeases() throws {
   try fixture { root, paths, credential in
     for name in ["beta", "alpha", "gamma"] { try credential.login(provider: .codex, profile: name) }

@@ -70,15 +70,27 @@ public struct AppCredentialOperations: Sendable {
     }
   }
 
-  public func change(_ provider: ProviderID, _ change: AppChange, reload: Bool = false) throws {
+  /// Bind a use request to a saved slot, or restrict rollback to a pending recovery.
+  public func change(
+    _ provider: ProviderID, _ change: AppChange, reload: Bool = false,
+    expectedRegistrationID: UUID? = nil, recoveryOnly: Bool = false
+  ) throws {
     if provider == .codex { _ = try store.host.paths.checkedCodexHome() }
     try AppCredentialTransaction(store: store, apps: apps, provider: provider).run(
-      change, reload: reload)
+      change, reload: reload, expectedRegistrationID: expectedRegistrationID,
+      recoveryOnly: recoveryOnly)
   }
 
-  public func remove(_ provider: ProviderID, profile: String) throws {
+  public func remove(
+    _ provider: ProviderID, profile: String, expectedRegistrationID: UUID? = nil
+  ) throws {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
     try store.locked { index in
+      if let expectedRegistrationID,
+        index[provider].profiles[profile]?.slot != expectedRegistrationID
+      {
+        throw AppCredentialError.conflict
+      }
       guard index.pendingProvider == nil else { throw AppCredentialError.pending }
       var next = index
       guard let saved = next[provider].profiles.removeValue(forKey: profile) else {

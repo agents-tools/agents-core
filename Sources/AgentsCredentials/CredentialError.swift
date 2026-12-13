@@ -9,6 +9,7 @@ public enum CredentialError: Error, LocalizedError, Sendable {
   case nativeExecutableUnavailable
   case nativeFailed(status: Int32)
   case unknownProfile(provider: ProviderID, profile: String)
+  case registrationChanged(provider: ProviderID, profile: String)
   case profileBusy(provider: ProviderID, profile: String)
   case noAvailableProfile(
     provider: ProviderID, earliestRecovery: Date?, busyCount: Int, coolingCount: Int)
@@ -33,6 +34,8 @@ public enum CredentialError: Error, LocalizedError, Sendable {
     case .nativeFailed(let status): "Native command failed (status \(status))."
     case .unknownProfile(let provider, _):
       "The requested \(provider.rawValue) profile is not registered."
+    case .registrationChanged(let provider, _):
+      "The \(provider.rawValue) registration changed. Refresh the profile list and try again."
     case .profileBusy(let provider, let profile):
       "Profile \(provider.rawValue)-\(profile) is already in use."
     case .noAvailableProfile(let provider, let recovery, let busy, let cooling):
