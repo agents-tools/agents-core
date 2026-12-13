@@ -4,6 +4,7 @@
 #include <spawn.h>
 #include <string.h>
 #if defined(__APPLE__)
+#include <libproc.h>
 #include <sys/sysctl.h>
 #include <sys/proc.h>
 #else
@@ -122,14 +123,27 @@ cleanup:
   return result;
 }
 
-int platform_duplex_observe(pid_t pid, bool *exited) {
+int platform_child_observe(pid_t pid, bool nonblocking, struct platform_child_status *status) {
+  if (pid <= 0) return EINVAL;
   siginfo_t info;
   memset(&info, 0, sizeof(info));
   int result;
-  do { result = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOHANG | WNOWAIT); }
+  do { result = waitid(P_PID, (id_t)pid, &info, WEXITED | WNOWAIT | (nonblocking ? WNOHANG : 0)); }
   while (result < 0 && errno == EINTR);
   if (result < 0) return errno;
-  *exited = info.si_pid == pid;
+  *status = (struct platform_child_status){
+    .pid = info.si_pid, .code = info.si_code, .status = info.si_status,
+    .exited = info.si_pid == pid && info.si_code == CLD_EXITED,
+    .signaled = info.si_pid == pid && (info.si_code == CLD_KILLED || info.si_code == CLD_DUMPED)
+  };
+  return 0;
+}
+
+int platform_duplex_observe(pid_t pid, bool *exited) {
+  struct platform_child_status status;
+  int result = platform_child_observe(pid, true, &status);
+  if (result) return result;
+  *exited = status.pid == pid;
   return 0;
 }
 
@@ -259,13 +273,14 @@ complete:
   return result;
 }
 
-static int duplex_proc_state(char *stat, char *state, long *group, long *threads) {
+static int duplex_proc_state(char *stat, char *state, long *group, long *threads,
+                             uint64_t *start_ticks) {
   // comm may contain spaces and ')'; the final ')' ends that field.
   char *fields = strrchr(stat, ')');
   if (!fields) return EINVAL;
   char *saved = NULL;
   char *field = strtok_r(fields + 1, " \n", &saved);
-  for (int index = 0; index <= 17; index++, field = strtok_r(NULL, " \n", &saved)) {
+  for (int index = 0; index <= (start_ticks ? 19 : 17); index++, field = strtok_r(NULL, " \n", &saved)) {
     if (!field) return EINVAL;
     if (index == 0) {
       if (strlen(field) != 1) return EINVAL;
@@ -276,11 +291,66 @@ static int duplex_proc_state(char *stat, char *state, long *group, long *threads
       long number = strtol(field, &end, 10);
       if (errno || end == field || *end != 0 || (index == 17 ? number <= 0 : number < 0)) return EINVAL;
       if (index == 2) *group = number; else *threads = number;
+    } else if (index == 19) {
+      // Token zero is field 3 (state), so field 22 is token 19.
+      char *end;
+      errno = 0;
+      unsigned long long ticks = strtoull(field, &end, 10);
+      if (errno || *field < '0' || *field > '9' || *end) return EINVAL;
+      *start_ticks = ticks;
     }
   }
   return 0;
 }
 #endif
+
+int platform_process_identity_read(pid_t pid, struct platform_process_identity *identity) {
+  if (pid <= 0) return EINVAL;
+  struct platform_process_identity value = {.pid = pid};
+#if defined(__APPLE__)
+  struct proc_bsdinfo info;
+  // A nonzero argument includes unreaped zombies in the lookup.
+  errno = 0;
+  int size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, sizeof(info));
+  if (size != sizeof(info)) return errno ? errno : EIO;
+  value.start_seconds = info.pbi_start_tvsec;
+  value.start_microseconds = info.pbi_start_tvusec;
+  value.zombie = info.pbi_status == SZOMB;
+#else
+  struct timespec start;
+  if (clock_gettime(CLOCK_MONOTONIC, &start) < 0) return errno;
+  char path[64], record[4096];
+  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
+  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) {
+    int error = errno;
+    if (error != ENOENT) return error;
+    // A hidden process or an unavailable procfs is not proof of death.
+    return kill(pid, 0) < 0 ? errno : EACCES;
+  }
+  int result = duplex_proc_read_record(fd, record, sizeof(record), &start);
+  close(fd);
+  if (result) return result;
+  char state;
+  long group, threads;
+  result = duplex_proc_state(record, &state, &group, &threads, &value.start_ticks);
+  if (result) return result;
+  value.zombie = state == 'Z' && threads == 1;
+  fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return errno;
+  result = duplex_proc_read_record(fd, record, sizeof(record), &start);
+  close(fd);
+  if (result) return result;
+  if (strlen(record) != 37 || record[36] != '\n') return EINVAL;
+  for (int i = 0; i < 36; i++) {
+    bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+    if (dash ? record[i] != '-' : !strchr("0123456789abcdef", record[i])) return EINVAL;
+  }
+  memcpy(value.boot_id, record, 36);
+#endif
+  *identity = value;
+  return 0;
+}
 
 int platform_duplex_group_quiescent(pid_t pid, bool *quiescent) {
   *quiescent = false;
@@ -360,7 +430,7 @@ int platform_duplex_group_quiescent(pid_t pid, bool *quiescent) {
     if (result) break;
     char state;
     long group, threads;
-    result = duplex_proc_state(stat, &state, &group, &threads);
+    result = duplex_proc_state(stat, &state, &group, &threads, NULL);
     if (result) break;
     if (group != pid) continue;
     if (isLeader) leaderSeen = true;

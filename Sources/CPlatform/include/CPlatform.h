@@ -2,6 +2,8 @@
 #define CORE_CPLATFORM_H
 
 #include "DuplexProcess.h"
+#include "RegisteredProcess.h"
+#include "SHA256.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -28,6 +30,14 @@
 bool platform_zip_member(const unsigned char *input, size_t inputSize, unsigned int method,
                          unsigned char *output, size_t outputSize, unsigned int expectedCRC);
 int platform_flock(int descriptor, int operation);
+struct timespec platform_stat_mtime(const struct stat *info);
+// Borrowed directory fds. Includes equality. Returns a POSIX error on failure.
+int platform_directory_contains(int ancestor, int directory, bool *contains);
+// Probe one existing lease entry. ENOENT means absent. On success with busy
+// false, length is the marker size read under the shared lock. A NULL buffer
+// requests only contention status. The lock is released before returning.
+int platform_probe_lease(int directory, const char *name, bool *busy,
+                         void *marker, size_t capacity, size_t *length);
 void platform_raise_open_file_limit(void);
 int platform_access(int directory, const char *name, int mode);
 const char *platform_entry_name(const struct dirent *entry);

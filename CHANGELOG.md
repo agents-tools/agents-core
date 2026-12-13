@@ -6,6 +6,27 @@ publication follows the [release checklist](Documentation/Reference/Release.md).
 
 ## Unreleased
 
+## 0.3.8
+
+### Added
+
+- Use `AgentsCredentials` for isolated Codex, Claude and Antigravity CLI
+  profiles on macOS and Linux, plus transactional desktop login switching
+  and Keychain backups on macOS.
+- Use `AgentsUsage` for registration-scoped quota snapshots, local session
+  metrics, status-line ingestion and explicit provider refresh. Both new
+  libraries use first-party process and SHA-256 support in `CPlatform`.
+
+### Changed
+
+- The Swift package and repository are now `agents-core`. Change the dependency
+  URL from `https://github.com/agents-tools/core.git` to
+  `https://github.com/agents-tools/agents-core.git` and use
+  `package: "agents-core"` in product dependencies. Existing product names
+  and Swift imports stay the same.
+- New SPDX documents use the namespace
+  `https://github.com/agents-tools/agents-core/spdxdocs/<digest>`.
+
 ## 0.3.7
 
 ### Added

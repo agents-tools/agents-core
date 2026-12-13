@@ -1,7 +1,7 @@
 # Release Checklist
 
-`agents-tools/core` releases are Git tags consumed by `agents-tools/cli` and
-`skill-cli/cli`. Release in this order: **core → both CLIs → both Homebrew
+`agents-tools/agents-core` releases are Git tags consumed by `agents-tools/cli` and
+`skill-cli/cli`. Release in this order: **agents-core → both CLIs → both Homebrew
 taps**. Each CLI owns its version and executable release; each tap distributes
 its CLI release.
 
@@ -39,7 +39,7 @@ changelog entry in the requirement's final delivery candidate.
 - [ ] Confirm Swift tools 6.3 and the macOS 15 minimum in `Package.swift`, and
   the single latest stable Xcode compiler in
   [the validation configuration](../../.github/swift-package.json).
-- [ ] Start in a clean task-owned or detached worktree of `agents-tools/core`
+- [ ] Start in a clean task-owned or detached worktree of `agents-tools/agents-core`
   at the accepted `origin/master` commit. Confirm there are no staged,
   modified or untracked files, then resolve the current default-branch head:
 
@@ -98,7 +98,7 @@ changelog entry in the requirement's final delivery candidate.
 - [ ] Recheck `git status --short` for a clean tree and `git rev-parse HEAD`
   against `release_commit`. If the release commit changes, repeat preflight.
 
-## Publish Core
+## Publish agents-core
 
 - [ ] Create a signed annotated tag on the checked release commit. `-s`
   creates the annotated signature using the configured SSH signing key:
@@ -131,21 +131,21 @@ changelog entry in the requirement's final delivery candidate.
 
 ## Release Consumers and Taps
 
-- [ ] In **both** `agents-tools/cli` and `skill-cli/cli`, update the core
-  dependency in `Package.swift` to the published core version. While core is
+- [ ] In **both** `agents-tools/cli` and `skill-cli/cli`, update the agents-core
+  dependency in `Package.swift` to the published agents-core version. While agents-core is
   `0.x`, use the minor-bounded range `"X.Y.Z"..<"X.(Y+1).0"`: substitute the
   released version and the next minor version, with patch zero. For example:
 
   ```swift
-  .package(url: "https://github.com/agents-tools/core.git", "0.2.3"..<"0.3.0")
+  .package(url: "https://github.com/agents-tools/agents-core.git", "0.2.3"..<"0.3.0")
   ```
 
   This permits compatible patch updates while excluding breaking minor
-  releases. When core reaches `1.0.0`, change the rule to `from:` for the
+  releases. When agents-core reaches `1.0.0`, change the rule to `from:` for the
   published version, allowing updates up to the next major version:
 
   ```swift
-  .package(url: "https://github.com/agents-tools/core.git", from: "X.Y.Z")
+  .package(url: "https://github.com/agents-tools/agents-core.git", from: "X.Y.Z")
   ```
 
   Resolve dependencies and update each repository's tracked resolution file

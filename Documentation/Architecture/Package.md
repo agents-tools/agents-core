@@ -2,10 +2,11 @@
 
 ## Purpose and Consumers
 
-`core` supplies symbolic agent declarations, source linking, skill and instruction
-management, resolved state and recoverable application. Both `agents-tools/cli`
-and `skill-cli/cli` consume its public products. Consumers own command parsing,
-terminal/UI presentation and executable distribution.
+`agents-core` supplies symbolic agent declarations, source linking, skill and
+instruction management, resolved state and recoverable application.
+`agents-tools/cli`, `agents-tools/app` and `skill-cli/cli` consume its public
+products. Consumers own command parsing, terminal/UI presentation and
+executable distribution.
 
 ## Target Boundaries
 
@@ -14,12 +15,21 @@ AgentsManifest → AgentsCore, TreeSitterYAML, TreeSitter, Yams
 AgentsSkills → AgentsCore, AgentsManifest, Yams
 AgentsInstructions → AgentsCore, AgentsManifest, Markdown
 Components → AgentsCore, AgentsManifest, AgentsSkills, AgentsInstructions, NativeDocuments, MCP
-AgentsUpdates → AgentsCore, AgentsManifest, AgentsSkills, AgentsInstructions, Components, NativeDocuments
+AgentsUpdates → AgentsCore, AgentsManifest, AgentsSkills, AgentsInstructions, CPlatform, Components, NativeDocuments
 NativeDocuments → AgentsCore, TOMLSemantics, TreeSitterTOML, TreeSitter
 TOMLSemantics → Foundation
 TreeSitterTOML → (vendored C grammar)
 AgentsCore → CPlatform, CSQLite, Crypto, Markdown, TOMLSemantics, Yams
+AgentsUsage → AgentsCredentials
+AgentsCredentials → CPlatform, Security and AppKit (frameworks on macOS only)
+CPlatform → system libraries and frameworks
 ```
+
+`CPlatform` supplies OS primitives and streaming SHA-256 without Swift package
+dependencies. For registered launches, the caller records the gated child's
+identity under its lease before authorizing execution. CPlatform owns the
+gate, execution error channel and process observation. The caller owns the
+lease format and must reap the child even if registration or execution fails.
 
 `TreeSitterYAML` is an internal C target containing the pinned, unmodified YAML
 parser/scanner and headers, with upstream license and per-file provenance.
@@ -28,6 +38,56 @@ The runtime is a normal SwiftPM dependency. Consumers never receive parser types
 SwiftPM builds `ManifestTestProcess`, `StateTestProcess` and `MCPTestProcess`
 as standalone fixture executables. Tests locate and launch them from the build
 products directory. Test bundles link the support libraries they import.
+
+## AgentsCredentials
+
+`AgentsCredentials` and `AgentsUsage` have no external SwiftPM dependencies.
+Their private directories use mode `0700` and metadata and locks use `0600`.
+Both domains have a `state.json` registration index and a separate
+`usage-snapshots.json` under their own lock.
+
+- On macOS and Linux, `CredentialPaths` prefers the injected root, then an
+  absolute `AGENTS_CREDENTIALS_DIR`, then `$HOME/.agents/credentials/cli/`,
+  falling back to the real user's home. XDG settings do not affect these paths.
+  The CLI root must be physically disjoint from the App root. It contains
+  `.cli.lock`, `profiles/<provider>/<profile>/`, `leases/` and `bin/`.
+- On macOS, the App root is always `~/.agents/credentials/app/` relative to the
+  home returned by `getpwuid_r(getuid())`. Its `.app.lock` serializes changes.
+  The index references UUID slots in Keychain services named
+  `agents.app-auth.<provider>`. Access is noninteractive. Linux rejects live
+  App operations with `AppCredentialError.unsupported`.
+
+`CredentialOperations` leases one profile across native login or execution.
+The gated child starts only after its PID and exact start identity are recorded.
+A surviving provider keeps its registration busy after a launcher crash.
+Automatic selection skips busy and cooling profiles, then uses least recent
+execution and name order. Status, doctor and previews leave stale markers
+intact. Explicit shim sync targets the supplied CLI and manages only
+`<provider>-auto` and `<provider>-<profile>` links.
+
+`AppCredentialOperations` saves native logins, stages recovery slots before
+switching and verifies writes. Rollback handles an interrupted transaction
+or the previous login. Restore selects the original login. Reload requests
+a desktop quit and relaunch. A failed relaunch can follow a committed change.
+The native login is shared with default CLI clients. Removing a registration
+only changes its own domain.
+
+## AgentsUsage
+
+`UsageOperations` reads registrations through package-scoped APIs. The
+snapshot key includes domain, provider, profile and registration UUID. CLI
+profiles receive a UUID at creation and App snapshots use their slot UUID.
+Writes check that identity again under the domain lock. Deletion or App
+replacement invalidates the old observation immediately. The next write
+omits unregistered entries. No credential operation calls into usage code.
+
+`cachedReport()` reads persisted observations only. `report()` also scans
+isolated Codex and Claude session logs, bounded per profile to 50,000 entries,
+512 MiB, depth 16 and 1 MiB per line. Combined reports keep separate rows
+for identical names. Claude and Antigravity status-line input is limited to
+256 KiB and requires an explicit domain for an ambiguous name. Only explicit
+CLI refresh starts Codex or Antigravity. It has a 30-second deadline and
+1 MiB output limit. Failed refreshes leave the previous observation intact.
 
 ## NativeDocuments
 

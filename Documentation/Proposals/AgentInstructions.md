@@ -60,7 +60,7 @@ The skill implementation this package starts from has related gaps:
 
 | Product | Repository | Executable | Scope |
 | --- | --- | --- | --- |
-| Core library | `agents-tools/core` | — | Modules `AgentsCore` (sources, declaration, lock, cache, watch), `AgentsSkills`, `AgentsInstructions` |
+| Core library | `agents-tools/agents-core` | — | Modules `AgentsCore` (sources, declaration, lock, cache, watch), `AgentsSkills`, `AgentsInstructions` |
 | agents | `agents-tools/cli` | `agents` | Skills, instructions and watch |
 | skill | `skill-cli/cli` | `skill` | Skills and watch only; depends on `AgentsCore` and `AgentsSkills` |
 

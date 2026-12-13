@@ -1,7 +1,7 @@
 ---
-description: Keep agents-tools/core's modules, dependency direction and public surface within their boundaries.
+description: Keep agents-tools/agents-core's modules, dependency direction and public surface within their boundaries.
 ---
-# core Agent Guide
+# agents-core Agent Guide
 
 ## Task Route
 

@@ -9,7 +9,7 @@ short description for the tagline, repository About field and social card:
 ## Header
 
 The linked [framework logo](../../.github/assets/logo/logo.svg) is generated
-from the `core` icon entry in the [organization DESIGN][design]. Static badges
+from the `agents-core` icon entry in the [organization DESIGN][design]. Static badges
 use its `ink` token for the value background and `social-preview-muted` for
 the label background.
 CI uses the workflow's live status badge. Badge labels and links derive from
@@ -65,7 +65,7 @@ rendered and checked locally with the github-readme-design toolchain against
 checkout's framework logo SVG at `.github/assets/logo/logo.svg`.
 
 Follow the toolchain's [local renderer commands][toolchain], selecting repository
-`core` and output directory `.github/assets/social-preview`. Keep temporary
+`agents-core` and output directory `.github/assets/social-preview`. Keep temporary
 inputs under ignored `.build/`, review and commit the rendered PNG, then remove
 the temporary inputs.
 

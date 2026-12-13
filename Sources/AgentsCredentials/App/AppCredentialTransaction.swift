@@ -1,0 +1,217 @@
+import Foundation
+
+public enum AppChange: Sendable {
+  case use(String)
+  case rollback
+  case restore
+}
+
+struct AppCredentialTransaction {
+  let store: AppCredentialStore
+  let apps: any DesktopController
+  let provider: ProviderID
+
+  func run(_ change: AppChange, reload: Bool) throws {
+    try store.locked { index in
+      let record = index[provider]
+      if let pending = index.pendingProvider {
+        guard case .rollback = change, pending == provider.rawValue else {
+          throw AppCredentialError.pending
+        }
+      }
+      let targetSlot: UUID
+      let target: SecretBlob?
+      let profile: String?
+      switch change {
+      case .use(let name):
+        guard ProviderID.isValidProfileName(name) else { throw CredentialError.invalidProfileName }
+        guard let saved = record.profiles[name] else {
+          throw CredentialError.unknownProfile(provider: provider, profile: name)
+        }
+        guard let login = try store.snapshot(provider, saved.slot) else {
+          throw AppCredentialError.invalidSlot
+        }
+        targetSlot = saved.slot
+        target = login
+        profile = name
+      case .rollback, .restore:
+        let slot: UUID?
+        if case .restore = change {
+          slot = record.original
+        } else {
+          slot = record.pending?.slot ?? record.previous
+        }
+        guard let slot else { throw AppCredentialError.invalidSlot }
+        targetSlot = slot
+        target = try store.snapshot(provider, slot)
+        profile = matchingProfile(target, record: record)
+      }
+
+      let stopped = try apps.quiesce(provider, reload: reload)
+      let retired: [UUID]
+      do {
+        let native = try store.host.resolve(provider)
+        if let pending = record.pending {
+          try recover(pending, backup: target, profile: profile, native: native, index: index)
+          retired = pending.slots
+        } else {
+          retired = try apply(
+            target, targetSlot: targetSlot, profile: profile, native: native, index: index,
+            change: change)
+        }
+      } catch {
+        if let stopped, (error as? AppCredentialError) != .recoveryRequired {
+          try? apps.relaunch(stopped)
+        }
+        throw error
+      }
+      let cleanup = Result { try store.discard(provider, retired) }
+      if let stopped {
+        do { try apps.relaunch(stopped) } catch { throw AppCredentialError.appliedRelaunchFailed }
+      }
+      try cleanup.get()
+    }
+  }
+
+  private func recover(
+    _ pending: PreparedSwitch, backup: SecretBlob?, profile: String?, native: NativeSlot,
+    index: AppCredentialIndex
+  ) throws {
+    guard pending.backend == native.identity else { throw AppCredentialError.recoveryRequired }
+    var conflict = false
+    do {
+      if let backup {
+        try store.host.apply(backup, to: native)
+      } else if pending.phase != .inserted {
+        // A competing writer can insert identical bytes. Without a recorded
+        // insertion, leave any live credential alone.
+        conflict = try store.host.metadata(native) != nil
+      } else if let live = try store.host.read(native) {
+        if let slot = pending.targetSlot, index[provider].slots.contains(slot),
+          try store.snapshot(provider, slot) == live
+        {
+          try store.host.apply(nil, to: native)
+        } else {
+          conflict = true
+        }
+      }
+    } catch { throw AppCredentialError.recoveryRequired }
+
+    var recovered = index
+    recovered[provider].pending = nil
+    recovered[provider].observation = store.observation(profile, at: native)
+    try clearPending(recovered)
+    if conflict {
+      try store.discard(provider, pending.slots)
+      throw AppCredentialError.conflict
+    }
+  }
+
+  private func clearPending(_ index: AppCredentialIndex) throws {
+    do {
+      try store.persist(index)
+    } catch {
+      // A directory sync can fail after rename. Once the marker is gone, another
+      // rollback would select the previous backup instead of the interrupted switch.
+      guard let visible = try? store.load(), visible.providers[provider.rawValue] != nil else {
+        throw AppCredentialError.uncertainPersistence
+      }
+      if visible[provider].pending != nil { throw AppCredentialError.recoveryRequired }
+      throw AppCredentialError.uncertainPersistence
+    }
+  }
+
+  private func matchingProfile(_ credential: SecretBlob?, record: AppRecord) -> String? {
+    guard let credential else { return nil }
+    for name in record.profiles.keys.sorted() {
+      if let saved = record.profiles[name],
+        (try? store.snapshot(provider, saved.slot)) == credential
+      {
+        return name
+      }
+    }
+    return nil
+  }
+
+  private func apply(
+    _ target: SecretBlob?, targetSlot: UUID, profile: String?, native: NativeSlot,
+    index: AppCredentialIndex,
+    change: AppChange
+  ) throws -> [UUID] {
+    let before = try store.host.read(native)
+    let record = index[provider]
+    var prepared = index
+    var pending = try store.staging(provider) { backup in
+      let original = try record.original == nil ? backup(before) : nil
+      let previous: UUID?
+      if case .use = change { previous = try backup(before) } else { previous = nil }
+      let pending = try PreparedSwitch(
+        phase: .prepared, slot: backup(before), backend: native.identity, targetSlot: targetSlot,
+        nextPrevious: previous, firstOriginal: original)
+      prepared[provider].pending = pending
+      try store.persist(prepared)
+      return pending
+    }
+
+    var final = index
+    final[provider].original = record.original ?? pending.firstOriginal
+    final[provider].previous = pending.nextPrevious ?? record.previous
+    final[provider].lastApplied = profile
+    do {
+      _ = try apps.quiesce(provider, reload: false)
+      guard try store.host.resolve(provider) == native, try store.host.read(native) == before else {
+        throw AppCredentialError.busy
+      }
+    } catch {
+      try clearPending(index)
+      try store.discard(provider, pending.slots)
+      throw error
+    }
+    do {
+      if before == nil {
+        if let target {
+          let insertion = try store.host.insert(target, into: native)
+          pending.phase = .inserted
+          prepared[provider].pending = pending
+          try store.persist(prepared)
+          guard insertion == .complete else { throw AppCredentialError.unavailable }
+        }
+        guard try store.host.read(native) == target else { throw AppCredentialError.unavailable }
+      } else {
+        try store.host.apply(target, to: native)
+      }
+      final[provider].observation = store.observation(profile, at: native)
+      try store.persist(final)
+    } catch
+      where pending.phase == .prepared
+      && (before == nil || error as? AppCredentialError == .conflict)
+    {
+      // No successful insertion means we have no authority to delete anything.
+      try clearPending(index)
+      try store.discard(provider, pending.slots)
+      throw error
+    } catch {
+      // A failed directory sync can leave the final index visible after rename.
+      // Re-establish the recovery marker before attempting a compensating write.
+      let visible = try? store.load()[provider].pending
+      if visible?.slot != pending.slot || visible?.phase != pending.phase {
+        do { try store.persist(prepared) } catch {
+          guard (try? store.load()[provider].pending?.slot) == pending.slot else {
+            throw AppCredentialError.uncertainPersistence
+          }
+          throw AppCredentialError.recoveryRequired
+        }
+      }
+      do {
+        try store.host.apply(before, to: native)
+      } catch { throw AppCredentialError.recoveryRequired }
+      var restored = index
+      restored[provider].observation = store.observation(
+        matchingProfile(before, record: record), at: native)
+      try clearPending(restored)
+      try store.discard(provider, pending.slots)
+      throw AppCredentialError.rolledBack
+    }
+    return [pending.slot, pending.nextPrevious == nil ? nil : record.previous].compactMap { $0 }
+  }
+}
