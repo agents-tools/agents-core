@@ -4,18 +4,25 @@ import Testing
 @testable import AgentsCredentials
 @testable import AgentsUsage
 
+#if os(macOS)
+  import Darwin
+#else
+  import Glibc
+#endif
+
 private let now = Date(timeIntervalSince1970: 1_800_000_000)
 private let secret = "SENTINEL_SECRET_TOKEN_9F8E7D6C5B4A"
 private let email = "test@example.org"
 
 private func fixture(
-  _ provider: ProviderID, response: [Data] = [],
+  _ provider: ProviderID, response: [Data] = [], relocated: Bool = false,
   _ body: (CredentialOperations, UsageOperations, URL) throws -> Void
 ) throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: root) }
-  let paths = try CredentialPaths(realHome: root)
+  let paths = try CredentialPaths(
+    root: relocated ? root.appendingPathComponent("relocated-cli") : nil, realHome: root)
   let program = root.appendingPathComponent(provider.rawValue)
   let output = root.appendingPathComponent("output")
   try response.reduce(Data(), +).write(to: output)
@@ -36,7 +43,13 @@ private func fixture(
       *) echo fixture > "${GEMINI_HOME:-${CODEX_HOME:-$CLAUDE_CONFIG_DIR}}/auth" ;;
     esac
     """
-  try Data(script.utf8).write(to: program)
+  // Only the writer process opens the executable for writing. Concurrent forks
+  // in the test runner could otherwise inherit that descriptor and cause ETXTBSY.
+  let writer = try Process.run(
+    URL(fileURLWithPath: "/bin/sh"),
+    arguments: ["-c", #"umask 077; printf '%s' "$1" > "$2""#, "sh", script, program.path])
+  writer.waitUntilExit()
+  try #require(writer.terminationStatus == 0)
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
   let credential = CredentialOperations(
     paths: paths, clock: FixedClock(now), environment: ["PATH": root.path, "OUTPUT": output.path],
@@ -445,9 +458,12 @@ private func checkCache(_ credential: CredentialOperations) throws {
 }
 
 @Test func domainSeparatedObservationsAndRecreatedProfiles() throws {
-  try fixture(.agy) { credentials, usage, _ in
+  try fixture(.agy, relocated: true) { credentials, usage, _ in
     let paths = credentials.paths
     let app = paths.appRoot
+    try FileManager.default.createDirectory(
+      at: app.deletingLastPathComponent(), withIntermediateDirectories: true,
+      attributes: [.posixPermissions: 0o700])
     try CredentialPaths.ensureDirectory(app, mode: 0o700)
     let appLock = FileLock(url: app.appendingPathComponent(".app.lock"))
     func register(_ id: UUID) throws {
@@ -476,6 +492,9 @@ private func checkCache(_ credential: CredentialOperations) throws {
     #expect(reports.last?.registrationID == slot)
     #expect(try usage.cachedReport() == reports)
     let appCache = app.appendingPathComponent("usage-snapshots.json")
+    #expect(paths.usageSnapshots == paths.root.appendingPathComponent("usage-snapshots.json"))
+    #expect(FileManager.default.fileExists(atPath: paths.usageSnapshots.path))
+    #expect(appCache != paths.usageSnapshots)
     let original = try Data(contentsOf: appCache)
     let old = try usage.registration(.agy, "work", .cli)
     try credentials.remove(provider: .agy, profile: "work")
@@ -518,5 +537,41 @@ private func checkCache(_ credential: CredentialOperations) throws {
       try UsageParsing.statusLine(
         Data(repeating: 32, count: UsageOperations.inputLimit + 1), provider: .agy, at: now)
     }
+  }
+}
+
+@Test func cachedReadsLeaveNewerSessionJSONLUntouched() throws {
+  let response = """
+    {"id":1,"result":{}}
+    {"id":2,"result":{"rateLimits":{"primary":{"usedPercent":35,"windowDurationMins":300}}}}
+
+    """
+  try fixture(.codex, response: [Data(response.utf8)]) { _, usage, account in
+    try usage.refresh(provider: .codex, profile: "work")
+    let folder = try makeDirectory(account, ".codex/sessions")
+    let file = folder.appendingPathComponent("rollout-sentinel.jsonl")
+    let event = """
+      {"type":"event_msg","timestamp":1800000001,"payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":137}},"rate_limits":{"limit_id":"codex","primary":{"used_percent":12,"window_minutes":300}}}}
+      """
+    try Data(event.utf8).write(to: file)
+
+    // An old access time also detects a reader that scans and discards the result.
+    let old = timespec(tv_sec: 1_000_000_000, tv_nsec: 0)
+    try #require(utimensat(AT_FDCWD, file.path, [old, old], 0) == 0)
+    let cached = try #require(try usage.cachedReport(domain: .cli).first)
+    #expect(cached.localUsage == nil)
+    #expect(cached.quota.map(\.remainingPercent) == [65])
+    let quota = try usage.readCachedQuotaSnapshot(provider: .codex, profile: "work", domain: .cli)
+    #expect(quota == cached.quota)
+    let info = try #require(try CredentialPaths.itemInfo(file))
+    #if os(macOS)
+      #expect(info.st_atimespec.tv_sec == old.tv_sec)
+    #else
+      #expect(info.st_atim.tv_sec == old.tv_sec)
+    #endif
+
+    let full = try #require(try usage.report(domain: .cli).first)
+    #expect(full.localUsage?.totalTokens == 137)
+    #expect(full.quota.map(\.remainingPercent) == [88])
   }
 }

@@ -4,6 +4,16 @@ import Testing
 
 @testable import AgentsCredentials
 
+private func writeScript(_ script: String, to program: URL) throws {
+  // Only the writer process opens the executable for writing. Concurrent forks
+  // in the test runner could otherwise inherit that descriptor and cause ETXTBSY.
+  let writer = try Process.run(
+    URL(fileURLWithPath: "/bin/sh"),
+    arguments: ["-c", #"umask 077; printf '%s' "$1" > "$2""#, "sh", script, program.path])
+  writer.waitUntilExit()
+  try #require(writer.terminationStatus == 0)
+}
+
 private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws -> Void) throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -16,7 +26,7 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     test "$1" = -c && test "$2" = 'cli_auth_credentials_store="file"' || exit 17
     echo test > "$CODEX_HOME/auth.json"
     """
-  try Data(script.utf8).write(to: program)
+  try writeScript(script, to: program)
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
   let operations = CredentialOperations(
     paths: paths, clock: testClock, environment: ["PATH": root.path], currentDirectory: root.path)
@@ -236,7 +246,7 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     #expect(try operations.list().isEmpty)
     try operations.login(provider: .codex, profile: "one")
     let bad = root.appendingPathComponent("bad")
-    try Data("#!/missing/interpreter\n".utf8).write(to: bad)
+    try writeScript("#!/missing/interpreter\n", to: bad)
     #expect(chmod(bad.path, 0o700) == 0)
     do {
       try operations.exec(provider: .codex, requested: .auto, command: [bad.path])
@@ -273,6 +283,21 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
   }
 }
 
+@Test func accountFingerprintRejectsHardlinksAndWritableFiles() throws {
+  try fixture { root, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let account = try paths.accountDirectory(provider: .codex, profile: "one")
+    let auth = account.appendingPathComponent(".codex/auth.json")
+    let link = root.appendingPathComponent("auth-link")
+    try FileManager.default.linkItem(at: auth, to: link)
+    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+    try FileManager.default.removeItem(at: link)
+    #expect(try accountFingerprint(at: account) != nil)
+    #expect(chmod(auth.path, 0o666) == 0)
+    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+  }
+}
+
 @Test func boundedRefreshStopsDescendantsAfterEOF() throws {
   try fixture { root, paths, operations in
     try operations.login(provider: .codex, profile: "one")
@@ -302,4 +327,96 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     let code = platform_process_identity_read(pid, &identity)
     #expect(code == ESRCH || (code == 0 && identity.zombie))
   }
+}
+
+@Test func accountPermissionsProtectEveryLevelOfTheProfile() throws {
+  try fixture { _, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let account = try paths.accountDirectory(provider: .codex, profile: "one")
+    let directory = account.appendingPathComponent(".codex")
+    let auth = directory.appendingPathComponent("auth.json")
+    let expected = try #require(try accountFingerprint(at: account))
+    try #require(chmod(directory.path, 0o755) == 0)
+    for mode: mode_t in [0o600, 0o644] {
+      try #require(chmod(auth.path, mode) == 0)
+      #expect(try accountFingerprint(at: account) == expected)
+    }
+    for mode: mode_t in [0o620, 0o602, 0o622, 0o666, 0o777] {
+      try #require(chmod(auth.path, mode) == 0)
+      #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+    }
+    try #require(chmod(auth.path, 0o600) == 0)
+    for mode: mode_t in [0o775, 0o757, 0o777] {
+      try #require(chmod(directory.path, mode) == 0)
+      #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+    }
+    try #require(chmod(directory.path, 0o755) == 0)
+    try #require(chmod(account.path, 0o755) == 0)
+    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+  }
+}
+
+@Test func survivingProviderKeepsLeaseAfterLauncherDeath() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let paths = try CredentialPaths(realHome: root)
+  let operations = CredentialOperations(paths: paths, environment: [:], currentDirectory: root.path)
+  try operations.login(
+    provider: .codex, profile: "one",
+    command: ["/bin/sh", "-c", #"echo fixture > "$CODEX_HOME/auth.json""#])
+  let hold = root.appendingPathComponent("hold")
+  try Data().write(to: hold)
+  defer { _ = unlink(hold.path) }
+
+  // Exit without unwinding the launcher's lease once the real child has executed.
+  try await #require(processExitsWith: .exitCode(42)) { [root = root as URL] in
+    let launcher = CredentialOperations(
+      paths: try CredentialPaths(realHome: root), environment: [:], currentDirectory: root.path)
+    let script = """
+      exec </dev/null >/dev/null 2>&1
+      echo $$ > provider-pid
+      : > ready
+      i=0
+      while [ -e hold ] && [ "$i" -lt 300 ]; do
+        /bin/sleep 0.05
+        i=$((i + 1))
+      done
+      """
+    DispatchQueue.global().async {
+      let ready = root.appendingPathComponent("ready")
+      let deadline = ContinuousClock.now + .seconds(5)
+      while ContinuousClock.now < deadline {
+        if FileManager.default.fileExists(atPath: ready.path) { _exit(42) }
+        usleep(10_000)
+      }
+      _exit(1)
+    }
+    try launcher.exec(
+      provider: .codex, requested: .profile("one"), command: ["/bin/sh", "-c", script])
+  }
+
+  let url = try paths.leaseFile(provider: .codex, profile: "one")
+  let marker = try Data(contentsOf: url)
+  let pid = try JSONDecoder().decode(LeaseMarker.self, from: marker).pid
+  let text = try String(contentsOf: root.appendingPathComponent("provider-pid"), encoding: .utf8)
+  #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == String(pid))
+  // No descriptor keeps the flock alive. Only the persisted identity can block reuse.
+  let lock = try #require(try FileLock(url: url).tryAcquireExclusiveLock())
+  lock.release()
+  #expect(try operations.status().first?.activeLease == true)
+  do {
+    try operations.exec(provider: .codex, requested: .profile("one"), command: ["/usr/bin/true"])
+    Issue.record("A second provider acquired the surviving provider's lease.")
+  } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
+  #expect(try Data(contentsOf: url) == marker)
+
+  try FileManager.default.removeItem(at: hold)
+  let deadline = ContinuousClock.now + .seconds(5)
+  while try LeaseMarker.active(marker) {
+    guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  try operations.exec(provider: .codex, requested: .auto, command: ["/usr/bin/true"])
+  #expect(try Data(contentsOf: url).isEmpty)
 }

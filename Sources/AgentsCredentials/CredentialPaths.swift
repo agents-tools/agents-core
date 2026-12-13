@@ -113,7 +113,6 @@ public struct CredentialPaths: Sendable {
     if shared {
       if let info = try itemInfo(base) {
         try validate(info, type: S_IFDIR)
-        guard info.st_mode & 0o022 == 0 else { throw CredentialError.unsafeFilesystemItem }
       }
       if create {
         try ensureDirectory(parent, mode: 0o700)
@@ -167,18 +166,31 @@ public struct CredentialPaths: Sendable {
   // through a replaced path component. The caller owns the final descriptor.
   package static func openAccountDirectory(_ account: URL, components: [String] = []) -> Int32? {
     let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
+    func checked(_ fd: Int32, mode: mode_t?) -> Int32? {
+      guard fd >= 0 else { return nil }
+      var info = stat()
+      guard fstat(fd, &info) == 0, (try? validate(info, type: S_IFDIR, mode: mode)) != nil else {
+        close(fd)
+        return nil
+      }
+      return fd
+    }
+
     let parent = account.deletingLastPathComponent()
     let profiles = parent.deletingLastPathComponent()
     let base = profiles.deletingLastPathComponent()
-    var fd = open(base.path, flags)
-    guard fd >= 0 else { return nil }
-    for component in [
+    guard var fd = checked(open(base.path, flags), mode: 0o700) else { return nil }
+    let privatePath = [
       profiles.lastPathComponent, parent.lastPathComponent, account.lastPathComponent,
-    ] + components {
+    ]
+    for (index, component) in (privatePath + components).enumerated() {
       let next = openat(fd, component, flags)
       close(fd)
-      guard next >= 0 else { return nil }
-      fd = next
+      // Providers may create readable directories below the private profile.
+      guard let validated = checked(next, mode: index < privatePath.count ? 0o700 : nil) else {
+        return nil
+      }
+      fd = validated
     }
     return fd
   }
@@ -196,6 +208,7 @@ public struct CredentialPaths: Sendable {
 
   package static func validate(_ info: stat, type: mode_t, mode: mode_t? = nil) throws {
     guard info.st_mode & S_IFMT == type, info.st_uid == geteuid(),
+      info.st_mode & 0o022 == 0,
       type != S_IFREG || info.st_nlink == 1,
       mode == nil || info.st_mode & 0o7777 == mode
     else { throw CredentialError.unsafeFilesystemItem }

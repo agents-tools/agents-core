@@ -25,7 +25,6 @@ package struct AtomicFileStore: Sendable {
       throw CredentialError.filesystem(operation: "inspect credential metadata", code: errno)
     }
     try CredentialPaths.validate(info, type: S_IFREG, mode: configuration ? nil : 0o600)
-    guard info.st_mode & 0o022 == 0 else { throw CredentialError.unsafeFilesystemItem }
     do {
       return try file.readToEnd() ?? Data()
     } catch {
