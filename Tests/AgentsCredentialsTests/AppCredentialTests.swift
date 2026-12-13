@@ -282,7 +282,9 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
   }
 }
 
-@Test func recoveryOnlyCannotFallThroughToOrdinaryRollback() throws {
+private func withPendingSwitch(
+  _ body: (Fixture, AppCredentialOperations, MockKeychainBackend) throws -> Void
+) throws {
   try fixture { cli, app, keys in
     keys.seed("target")
     try app.save(.agy, profile: "work")
@@ -300,21 +302,27 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
     }
     #expect(throws: AppCredentialError.recoveryRequired) { try app.change(.agy, .use("work")) }
     try #require(try app.status(provider: .agy).providers.first?.pending == true)
+    try body(cli, app, keys)
+  }
+}
+
+@Test func recoveryOnlyCannotFallThroughToOrdinaryRollback() throws {
+  try withPendingSwitch { cli, app, keys in
     #expect(throws: AppCredentialError.conflict) {
-      try app.change(.claude, .rollback, recoveryOnly: true)
+      try app.change(.claude, .rollback, rollbackMode: .recoveryOnly)
     }
     let other = cli.mocks.operations(cli.root)
-    try other.change(.agy, .rollback, recoveryOnly: true)
+    try other.change(.agy, .rollback, rollbackMode: .recoveryOnly)
     #expect(try keys.read(agyItem) == secret("before"))
 
     let index = try Data(contentsOf: app.store.index)
     let writes = keys.state.withLock { $0.writes }
     let events = cli.mocks.apps.state.withLock { $0.events }
     #expect(throws: AppCredentialError.conflict) {
-      try app.change(.agy, .rollback, reload: true, recoveryOnly: true)
+      try app.change(.agy, .rollback, reload: true, rollbackMode: .recoveryOnly)
     }
     #expect(throws: AppCredentialError.conflict) {
-      try app.change(.agy, .restore, recoveryOnly: true)
+      try app.change(.agy, .restore, rollbackMode: .recoveryOnly)
     }
     #expect(throws: AppCredentialError.conflict) {
       try app.change(.agy, .rollback, expectedRegistrationID: UUID())
@@ -324,6 +332,37 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
     #expect(cli.mocks.apps.state.withLock { $0.events == events })
     #expect(try keys.read(agyItem) == secret("before"))
     try app.change(.agy, .rollback)
+    #expect(try keys.read(agyItem) == secret("original"))
+  }
+}
+
+@Test func ordinaryOnlyCannotRecoverAnInterruptedSwitch() throws {
+  try withPendingSwitch { cli, other, keys in
+    let app = cli.mocks.operations(cli.root)
+    let index = try Data(contentsOf: app.store.index)
+    let files = cli.mocks.files.state.withLock { $0.writes }
+    let writes = keys.state.withLock { $0.writes }
+    let events = cli.mocks.apps.state.withLock { $0.events }
+    #expect(throws: AppCredentialError.conflict) {
+      try app.change(.agy, .rollback, reload: true, rollbackMode: .ordinaryOnly)
+    }
+    #expect(throws: AppCredentialError.pending) {
+      try app.change(.claude, .rollback, rollbackMode: .ordinaryOnly)
+    }
+    #expect(try Data(contentsOf: app.store.index) == index)
+    #expect(cli.mocks.files.state.withLock { $0.writes == files })
+    #expect(keys.state.withLock { $0.writes == writes })
+    #expect(cli.mocks.apps.state.withLock { $0.events == events })
+    #expect(try keys.read(agyItem) == secret("target"))
+
+    try other.change(.agy, .rollback)
+    #expect(try keys.read(agyItem) == secret("before"))
+    for change in [AppChange.use("work"), .restore] {
+      #expect(throws: AppCredentialError.conflict) {
+        try app.change(.agy, change, rollbackMode: .ordinaryOnly)
+      }
+    }
+    try app.change(.agy, .rollback, rollbackMode: .ordinaryOnly)
     #expect(try keys.read(agyItem) == secret("original"))
   }
 }

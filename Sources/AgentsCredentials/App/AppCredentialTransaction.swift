@@ -6,13 +6,20 @@ public enum AppChange: Sendable {
   case restore
 }
 
+/// The transaction checks the caller's rollback intent under the app lock.
+public enum AppRollbackMode: Sendable {
+  case any
+  case recoveryOnly
+  case ordinaryOnly
+}
+
 struct AppCredentialTransaction {
   let store: AppCredentialStore
   let apps: any DesktopController
   let provider: ProviderID
 
   func run(
-    _ change: AppChange, reload: Bool, expectedRegistrationID: UUID?, recoveryOnly: Bool
+    _ change: AppChange, reload: Bool, expectedRegistrationID: UUID?, rollbackMode: AppRollbackMode
   ) throws {
     try store.locked { index in
       let record = index[provider]
@@ -20,8 +27,15 @@ struct AppCredentialTransaction {
         guard case .use(let name) = change, record.profiles[name]?.slot == expectedRegistrationID
         else { throw AppCredentialError.conflict }
       }
-      if recoveryOnly {
+      switch rollbackMode {
+      case .any:
+        break
+      case .recoveryOnly:
         guard case .rollback = change, record.pending != nil else {
+          throw AppCredentialError.conflict
+        }
+      case .ordinaryOnly:
+        guard case .rollback = change, record.pending == nil else {
           throw AppCredentialError.conflict
         }
       }

@@ -70,15 +70,15 @@ public struct AppCredentialOperations: Sendable {
     }
   }
 
-  /// Bind a use request to a saved slot, or restrict rollback to a pending recovery.
+  /// Bind a use request to a saved slot or a rollback to the confirmed recovery state.
   public func change(
     _ provider: ProviderID, _ change: AppChange, reload: Bool = false,
-    expectedRegistrationID: UUID? = nil, recoveryOnly: Bool = false
+    expectedRegistrationID: UUID? = nil, rollbackMode: AppRollbackMode = .any
   ) throws {
     if provider == .codex { _ = try store.host.paths.checkedCodexHome() }
     try AppCredentialTransaction(store: store, apps: apps, provider: provider).run(
       change, reload: reload, expectedRegistrationID: expectedRegistrationID,
-      recoveryOnly: recoveryOnly)
+      rollbackMode: rollbackMode)
   }
 
   public func remove(
