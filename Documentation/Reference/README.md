@@ -1,6 +1,6 @@
 # Reference
 
-This directory holds supporting reference material for `core`.
+This directory holds supporting reference material for `agents-core`.
 
 ## Guides
 

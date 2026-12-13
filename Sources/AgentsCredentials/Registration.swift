@@ -1,0 +1,96 @@
+import CPlatform
+import Foundation
+
+package struct Registration: Sendable {
+  package let domain: CredentialDomain
+  package let provider: ProviderID
+  package let profile: String
+  package let id: UUID
+  package let account: URL?
+  package let cooldownUntil: Date?
+  package let cooldownReason: String?
+}
+
+extension CredentialOperations {
+  // The registration and its sidecar must be read or replaced under the same lock.
+  // Never run a provider or scan session logs inside the callback.
+  package func withRegistrations<T>(
+    _ domain: CredentialDomain, writing: Bool = false,
+    _ body: ([Registration], URL) throws -> T
+  ) throws -> T {
+    let directory: URL
+    let lock: FileLock
+    switch domain {
+    case .cli:
+      directory = paths.root
+      guard try paths.requireExistingRoot() else { return try body([], directory) }
+      lock = FileLock(url: paths.cliLock)
+    case .app:
+      guard paths.supportsApp else { throw AppCredentialError.unsupported }
+      directory = paths.appRoot
+      try CredentialPaths.checkParents(of: directory, create: false)
+      guard let info = try CredentialPaths.itemInfo(directory) else {
+        return try body([], directory)
+      }
+      try CredentialPaths.validate(info, type: S_IFDIR, mode: 0o700)
+      lock = FileLock(url: directory.appendingPathComponent(".app.lock"))
+    }
+    func perform() throws -> T {
+      var rows: [Registration] = []
+      switch domain {
+      case .cli:
+        let state = try readState()
+        for id in ProviderID.allCases {
+          for (name, record) in state.providers[id.rawValue]?.profiles ?? [:] {
+            rows.append(
+              Registration(
+                domain: domain, provider: id, profile: name, id: record.registrationID,
+                account: try? paths.requireAccount(provider: id, profile: name),
+                cooldownUntil: record.cooldownUntil, cooldownReason: record.cooldownReason))
+          }
+        }
+      case .app:
+        if let data = try files.read(from: directory.appendingPathComponent("state.json")) {
+          let index = try AppCredentialStore.decodeIndex(data)
+          for id in ProviderID.allCases {
+            for (name, saved) in index[id].profiles {
+              rows.append(
+                Registration(
+                  domain: domain, provider: id, profile: name, id: saved.slot,
+                  account: nil, cooldownUntil: nil, cooldownReason: nil))
+            }
+          }
+        }
+      }
+      return try body(rows, directory)
+    }
+    if !writing, try CredentialPaths.itemInfo(lock.url) == nil {
+      guard try CredentialPaths.itemInfo(directory.appendingPathComponent("state.json")) == nil
+      else {
+        throw CredentialError.unsafeFilesystemItem
+      }
+      return try body([], directory)
+    }
+    return try writing ? lock.withExclusiveLock(perform) : lock.reading(perform)
+  }
+
+  package func runBounded(
+    _ registration: Registration, command: [String],
+    exchange: (any ProviderStreams) throws -> Void
+  ) throws {
+    let provider = registration.provider
+    let profile = registration.profile
+    let (spec, lease) = try withCredentialLock {
+      guard registration.domain == .cli else {
+        throw CredentialError.unknownProfile(provider: provider, profile: profile)
+      }
+      _ = try registeredProvider(
+        in: readState(), provider: provider, profile: profile,
+        expectedRegistrationID: registration.id)
+      let account = try paths.requireAccount(provider: provider, profile: profile)
+      let lease = try leases.acquire(provider: provider, profile: profile)
+      return (try launchSpec(provider, account: account, command: command), lease)
+    }
+    try runner.runBounded(spec, lease: lease, exchange: exchange)
+  }
+}

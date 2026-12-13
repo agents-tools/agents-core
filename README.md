@@ -1,20 +1,20 @@
 <p align="center">
-  <a href="https://github.com/agents-tools/core">
-    <img src=".github/assets/logo/logo.svg" width="160" alt="core logo">
+  <a href="https://github.com/agents-tools/agents-core">
+    <img src=".github/assets/logo/logo.svg" width="160" alt="agents-core logo">
   </a>
 </p>
 
-<h1 align="center">core</h1>
+<h1 align="center">agents-core</h1>
 
 <p align="center">
-  Swift libraries behind agents and skill: sources, locks, skills, instructions
-  and watch.
+  Swift libraries behind agents and skill: sources, locks, skills, instructions,
+  watch, credentials and usage.
 </p>
 
 <p align="center">
-  <a href="https://github.com/agents-tools/core/actions/workflows/ci.yml">
+  <a href="https://github.com/agents-tools/agents-core/actions/workflows/ci.yml">
     <img
-      src="https://github.com/agents-tools/core/actions/workflows/ci.yml/badge.svg?branch=master"
+      src="https://github.com/agents-tools/agents-core/actions/workflows/ci.yml/badge.svg?branch=master"
       alt="CI">
   </a>
   <a href="Package.swift">
@@ -70,6 +70,11 @@ command parsing, terminal output and executable distribution.
 - **AgentsUpdates**: previews and applies the declared configuration in one
   recoverable transaction. It also exposes source import, component inspection
   and explicit MCP connection tests to CLI and GUI consumers.
+- **AgentsCredentials** manages isolated CLI profiles on macOS and Linux and
+  transactional desktop login snapshots on macOS.
+- **AgentsUsage** reads local session metrics and cached quota observations
+  for each registration. Both account libraries have zero external SwiftPM
+  dependencies.
 
 ## Quick look
 
@@ -98,28 +103,58 @@ Add the package and the products your target uses to `Package.swift`:
 
 ```swift
 dependencies: [
-  .package(url: "https://github.com/agents-tools/core.git", branch: "master")
+  .package(url: "https://github.com/agents-tools/agents-core.git", branch: "master")
 ],
 targets: [
   .executableTarget(
     name: "YourCLI",
     dependencies: [
-      .product(name: "AgentsManifest", package: "core"),
-      .product(name: "AgentsCore", package: "core"),
-      .product(name: "AgentsSkills", package: "core"),
-      .product(name: "AgentsInstructions", package: "core"),
-      .product(name: "AgentsUpdates", package: "core"),
+      .product(name: "AgentsManifest", package: "agents-core"),
+      .product(name: "AgentsCore", package: "agents-core"),
+      .product(name: "AgentsSkills", package: "agents-core"),
+      .product(name: "AgentsInstructions", package: "agents-core"),
+      .product(name: "AgentsUpdates", package: "agents-core"),
+      .product(name: "AgentsCredentials", package: "agents-core"),
+      .product(name: "AgentsUsage", package: "agents-core"),
     ]
   )
 ]
 ```
 
-No tagged release is available yet. Use `branch: "master"` until tagged releases
-are published, then replace the branch dependency with a tagged release
-requirement. Pin a reviewed revision when reproducibility is required. Use
-`.package(path: "../core")` for local integration.
+Use a [tagged release](Documentation/Reference/Release.md) or pin a reviewed
+revision for reproducible builds. Use
+`.package(path: "../agents-core")` for local integration.
 
 ## Usage
+
+### Credentials and usage
+
+Use a cached report for menu bar polling. Call `report()` to include local
+Codex and Claude session logs. Neither read starts a provider or signs in.
+
+```swift
+import AgentsCredentials
+import AgentsUsage
+
+let credentials = CredentialOperations(paths: try CredentialPaths())
+let profiles = try credentials.status()
+let usage = UsageOperations(credentials: credentials)
+let cached = try usage.cachedReport(domain: .cli)
+let detailed = try usage.report()
+```
+
+CLI profiles live in `~/.agents/credentials/cli/`. Supply an explicit root or
+an absolute `AGENTS_CREDENTIALS_DIR` to relocate them. Only an explicit
+`syncShims(executablePath:)` installs suffixed links to the `agents` CLI.
+
+On macOS, `try AppCredentialOperations.live()` manages desktop snapshots using
+the login Keychain and `~/.agents/credentials/app/` in the real user's home.
+Switching a native login also affects default CLI commands that use it.
+Linux reports `AppCredentialError.unsupported` for App operations.
+
+Use the domain and registration UUID to identify a row. Specify the domain
+when ingesting a status line for a name registered in both domains. See the
+[account storage and locking rules](Documentation/Architecture/Package.md#agentscredentials).
 
 ### State and lifecycle
 
@@ -413,7 +448,7 @@ selected ref's head commit. See the
 
 ## License
 
-core is available under the [MIT License](LICENSE).
+agents-core is available under the [MIT License](LICENSE).
 
 [contributing]:
   https://github.com/agents-tools/.github/blob/master/CONTRIBUTING.md

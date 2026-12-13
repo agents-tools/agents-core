@@ -2,9 +2,9 @@
 
 Status: accepted.
 
-Addresses core issues [14](https://github.com/agents-tools/core/issues/14),
-[15](https://github.com/agents-tools/core/issues/15) and
-[16](https://github.com/agents-tools/core/issues/16).
+Addresses agents-core issues [14](https://github.com/agents-tools/agents-core/issues/14),
+[15](https://github.com/agents-tools/agents-core/issues/15) and
+[16](https://github.com/agents-tools/agents-core/issues/16).
 
 ## Context
 

@@ -4,7 +4,7 @@
 import PackageDescription
 
 let package = Package(
-  name: "core",
+  name: "agents-core",
   platforms: [
     .macOS(.v15)
   ],
@@ -14,6 +14,8 @@ let package = Package(
     .library(name: "AgentsSkills", targets: ["AgentsSkills"]),
     .library(name: "AgentsInstructions", targets: ["AgentsInstructions"]),
     .library(name: "AgentsUpdates", targets: ["AgentsUpdates"]),
+    .library(name: "AgentsCredentials", targets: ["AgentsCredentials"]),
+    .library(name: "AgentsUsage", targets: ["AgentsUsage"]),
   ],
   dependencies: [
     .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
@@ -46,6 +48,15 @@ let package = Package(
         .linkedFramework("IOKit", .when(platforms: [.macOS])),
         .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
       ]),
+    .target(
+      name: "AgentsCredentials", dependencies: ["CPlatform"],
+      linkerSettings: [
+        .linkedFramework("Security", .when(platforms: [.macOS])),
+        .linkedFramework("AppKit", .when(platforms: [.macOS])),
+      ]),
+    .target(name: "AgentsUsage", dependencies: ["AgentsCredentials"]),
+    .testTarget(name: "AgentsCredentialsTests", dependencies: ["AgentsCredentials", "CPlatform"]),
+    .testTarget(name: "AgentsUsageTests", dependencies: ["AgentsUsage", "AgentsCredentials"]),
     .target(name: "CSQLite", linkerSettings: [.linkedLibrary("sqlite3")]),
     .target(
       name: "TreeSitterYAML", exclude: ["LICENSE", "provenance.json"],

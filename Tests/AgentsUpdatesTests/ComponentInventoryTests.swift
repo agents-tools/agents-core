@@ -26,8 +26,9 @@ struct ComponentInventoryTests {
     #expect(creation["created"] as? String == "2024-01-01T00:00:00Z")
     #expect(creation["creators"] as? [String] == ["Tool: agents"])
     let namespace = try #require(document["documentNamespace"] as? String)
-    #expect(URL(string: namespace)?.scheme == "https")
-    #expect(URL(string: namespace)?.fragment == nil)
+    let prefix = "https://github.com/agents-tools/agents-core/spdxdocs/"
+    #expect(namespace.hasPrefix(prefix))
+    #expect(namespace.dropFirst(prefix.count).wholeMatch(of: /[0-9a-f]{64}/) != nil)
 
     let packages = try #require(document["packages"] as? [[String: Any]])
     let ids = packages.compactMap { $0["SPDXID"] as? String }

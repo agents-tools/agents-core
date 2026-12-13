@@ -1,6 +1,12 @@
 # Documentation
 
-This directory indexes repository-native documentation for `core`.
+This directory indexes repository-native documentation for `agents-core`.
+
+[AgentsCredentials](Architecture/Package.md#agentscredentials) and
+[AgentsUsage](Architecture/Package.md#agentsusage) have no external SwiftPM
+dependencies. Their architecture covers isolated CLI accounts on macOS and
+Linux, macOS desktop snapshots, and separate usage caches under
+`~/.agents/credentials/cli/` and `~/.agents/credentials/app/`.
 
 ## Areas
 
@@ -14,7 +20,7 @@ This directory indexes repository-native documentation for `core`.
   [presentation reproduction](Reference/Presentation.md) and
   [user source access settings](Reference/UserSourceAccess.md)
 
-The [README logos](../.github/assets/logo/) are generated from the `core` entry
+The [README logos](../.github/assets/logo/) are generated from the `agents-core` entry
 in [the organization DESIGN][design]. The committed
 [social preview](../.github/assets/social-preview/social-preview.png) uses the
 same logo and is rendered and checked locally with the github-readme-design
