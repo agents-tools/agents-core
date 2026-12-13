@@ -20,7 +20,8 @@ private func fixture(_ body: (Fixture, AppCredentialOperations, MockKeychainBack
   defer { try? FileManager.default.removeItem(at: item.root) }
   try body(item, item.mocks.operations(item.root), item.mocks.keychain)
 }
-@Test func failedBackupsAndWritesNeverAdvanceIndex() throws {
+
+@Test func failedBackupsAndWritesNeverMarkTheTargetApplied() throws {
   for failure in 1...4 {
     for corrupt in [false, true] {
       try fixture { _, host, keys in
@@ -32,12 +33,21 @@ private func fixture(_ body: (Fixture, AppCredentialOperations, MockKeychainBack
           if corrupt { $0.corrupt = [failure] } else { $0.failures = [failure] }
         }
         #expect(throws: AppCredentialError.self) { try host.change(.agy, .use("work")) }
-        // An unexpected native value cannot be distinguished from an external login.
-        let expected = corrupt && failure == 4 ? sentinel + "wrong" : "base"
-        #expect(try keys.read(agyItem) == secret(expected))
         let record = try host.store.load()[.agy]
-        #expect(record.pending == nil && record.original == nil && record.lastApplied == nil)
-        #expect(keys.state.withLock { $0.values.count == 2 })
+        #expect(record.pending == nil && record.lastApplied == nil)
+        if corrupt && failure == 4 {
+          #expect(try keys.read(agyItem) == secret(sentinel + "wrong"))
+          let original = try #require(record.original)
+          let previous = try #require(record.previous)
+          #expect(try host.store.snapshot(.agy, original) == secret("base"))
+          #expect(try host.store.snapshot(.agy, previous) == secret("base"))
+          #expect(keys.state.withLock { $0.values.count == 4 })
+          try host.change(.agy, .restore)
+        } else {
+          #expect(record.original == nil && record.previous == nil)
+          #expect(keys.state.withLock { $0.values.count == 2 })
+        }
+        #expect(try keys.read(agyItem) == secret("base"))
       }
     }
   }
@@ -336,7 +346,10 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
     #expect(try keys.read(agyItem) == secret("newer"))
     let record = try next.store.load()[.agy]
     #expect(record.pending == nil && record.observation == nil)
-    #expect(keys.state.withLock { $0.values.count == 2 })
+    #expect(record.original == pending.firstOriginal && record.previous == pending.nextPrevious)
+    #expect(keys.state.withLock { $0.values.count == 4 })
+    try cli.mocks.operations(cli.root).change(.agy, .rollback)
+    #expect(try keys.read(agyItem) == secret("before"))
   }
 }
 
@@ -352,7 +365,61 @@ func compensationPreservesReplacementBeforeVerification(initiallyEmpty: Bool) th
     #expect(keys.state.withLock { $0.writes.filter { $0 == agyItem }.count == 1 })
     let record = try host.store.load()[.agy]
     #expect(record.pending == nil && record.observation == nil)
-    #expect(keys.state.withLock { $0.values.count == 2 })
+    if initiallyEmpty {
+      #expect(record.original == nil && record.previous == nil)
+      #expect(keys.state.withLock { $0.values.count == 2 })
+    } else {
+      #expect(keys.state.withLock { $0.values.count == 4 })
+      try host.change(.agy, .rollback)
+      #expect(try keys.read(agyItem) == secret("before"))
+    }
+  }
+}
+
+@Test(arguments: [AppChange.use("work"), .rollback, .restore])
+func conflictKeepsOriginalAndLatestLogin(change: AppChange) throws {
+  try fixture { cli, host, keys in
+    keys.seed("target")
+    try host.save(.agy, profile: "work")
+    keys.seed("original")
+    try host.change(.agy, .use("work"))
+    let saved = try host.store.load()[.agy]
+    keys.seed("before")
+    keys.state.withLock { $0.replaceAfterWrite = agyItem }
+    #expect(throws: AppCredentialError.conflict) { try host.change(.agy, change) }
+    #expect(try keys.read(agyItem) == secret("newer"))
+    let next = cli.mocks.operations(cli.root)
+    let record = try next.store.load()[.agy]
+    #expect(record.original == saved.original && record.previous != saved.previous)
+    #expect(record.pending == nil && record.observation == nil)
+    #expect(keys.state.withLock { $0.values.count == 4 })
+    try next.change(.agy, .rollback)
+    #expect(try keys.read(agyItem) == secret("before"))
+    try next.change(.agy, .restore)
+    #expect(try keys.read(agyItem) == secret("original"))
+  }
+}
+
+@Test func failedConflictIndexWriteKeepsStagedBackupsRecoverable() throws {
+  try fixture { cli, host, keys in
+    keys.seed("target")
+    try host.save(.agy, profile: "work")
+    keys.seed("before")
+    keys.state.withLock { $0.replaceAfterWrite = agyItem }
+    cli.mocks.files.state.withLock {
+      $0.writes = []
+      $0.failures = [2]
+    }
+    #expect(throws: AppCredentialError.recoveryRequired) { try host.change(.agy, .use("work")) }
+    let next = cli.mocks.operations(cli.root)
+    let pending = try #require(try next.store.load()[.agy].pending)
+    for slot in pending.slots {
+      #expect(try next.store.snapshot(.agy, slot) == secret("before"))
+    }
+    #expect(throws: AppCredentialError.conflict) { try next.change(.agy, .rollback) }
+    #expect(try keys.read(agyItem) == secret("newer"))
+    try next.change(.agy, .restore)
+    #expect(try keys.read(agyItem) == secret("before"))
   }
 }
 

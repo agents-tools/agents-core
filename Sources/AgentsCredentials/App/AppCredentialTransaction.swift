@@ -92,14 +92,35 @@ struct AppCredentialTransaction {
       }
     } catch { throw AppCredentialError.recoveryRequired }
 
+    guard restored else {
+      try finishConflict(pending, before: backup, index: index)
+    }
     var recovered = index
     recovered[provider].pending = nil
-    recovered[provider].observation = restored ? store.observation(profile, at: native) : nil
+    recovered[provider].observation = store.observation(profile, at: native)
     try clearPending(recovered)
-    if !restored {
-      try store.discard(provider, pending.slots)
-      throw AppCredentialError.conflict
+  }
+
+  private func finishConflict(
+    _ pending: PreparedSwitch, before: SecretBlob?, index: AppCredentialIndex
+  ) throws -> Never {
+    var record = index[provider]
+    record.pending = nil
+    record.observation = nil
+    // A competing login and a corrupt write look alike. Keep the verified
+    // pre-write login for explicit recovery without marking the switch applied.
+    var retired = pending.slots
+    if before != nil {
+      if let previous = record.previous { retired.append(previous) }
+      record.original = record.original ?? pending.firstOriginal
+      // Rollback and restore stage only the transaction backup.
+      record.previous = pending.nextPrevious ?? pending.slot
     }
+    var cleared = index
+    cleared[provider] = record
+    try clearPending(cleared)
+    try store.discard(provider, retired.filter { !record.slots.contains($0) })
+    throw AppCredentialError.conflict
   }
 
   // The app lock cannot exclude native sign-ins. Undo only a value we intended
@@ -197,10 +218,9 @@ struct AppCredentialTransaction {
       }
       final[provider].observation = store.observation(profile, at: native)
       try store.persist(final)
-    } catch
-      where pending.phase == .prepared
-      && (before == nil || error as? AppCredentialError == .conflict)
-    {
+    } catch AppCredentialError.conflict where pending.phase == .prepared {
+      try finishConflict(pending, before: before, index: index)
+    } catch let error where pending.phase == .prepared && before == nil {
       // No successful insertion means we have no authority to delete anything.
       try clearPending(index)
       try store.discard(provider, pending.slots)
@@ -221,12 +241,15 @@ struct AppCredentialTransaction {
       do {
         restored = try compensate(before: before, target: target, at: native)
       } catch { throw AppCredentialError.recoveryRequired }
+      guard restored else {
+        try finishConflict(pending, before: before, index: index)
+      }
       var cleared = index
-      cleared[provider].observation =
-        restored ? store.observation(matchingProfile(before, record: record), at: native) : nil
+      cleared[provider].observation = store.observation(
+        matchingProfile(before, record: record), at: native)
       try clearPending(cleared)
       try store.discard(provider, pending.slots)
-      throw restored ? AppCredentialError.rolledBack : AppCredentialError.conflict
+      throw AppCredentialError.rolledBack
     }
     return [pending.slot, pending.nextPrevious == nil ? nil : record.previous].compactMap { $0 }
   }
