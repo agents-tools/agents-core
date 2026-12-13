@@ -117,20 +117,12 @@ int platform_registered_start(struct platform_registered_process *process,
   if (report[1] >= 0) close(report[1]);
   pthread_mutex_unlock(&fork_lock);
   if (!result && new_group && setpgid(pid, pid) < 0) result = errno;
-  if (!result) result = platform_process_identity_read(pid, &process->identity);
-  if (!result && process->identity.zombie) result = ESRCH;
 #if defined(__linux__)
-  // The gated leader cannot have descendants. Check cleanup visibility now,
-  // leaving process enumeration and its time budget to termination.
-  if (!result && new_group) {
-    int proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
-    if (proc < 0) result = errno;
-    else {
-      result = platform_duplex_check_proc_view(proc, NULL);
-      close(proc);
-    }
-  }
+  if (!result) result = platform_registered_child_identity(pid, new_group, &process->identity);
+#else
+  if (!result) result = platform_process_identity_read(pid, &process->identity);
 #endif
+  if (!result && process->identity.zombie) result = ESRCH;
   if (result) {
     if (gate[1] >= 0) close(gate[1]);
     if (report[0] >= 0) close(report[0]);

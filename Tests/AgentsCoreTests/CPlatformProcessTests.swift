@@ -235,6 +235,24 @@ struct CPlatformProcessTests {
   }
 
   #if os(Linux)
+    @Test func gatedChildIdentityRequiresMatchingParentAndGroup() throws {
+      var child = try start("exit 0")
+      defer { cleanup(&child) }
+      let pid = child.identity.pid
+      try #require(getpgid(pid) == getpgrp())
+      try #require(getpgid(pid) != pid)
+      var identity = platform_process_identity()
+      #expect(platform_registered_child_identity(pid, true, &identity) == ENOTSUP)
+      #expect(platform_registered_child_identity(getpid(), false, &identity) == ENOTSUP)
+      #expect(identity.pid == 0 && identity.start_ticks == 0)
+
+      // Only the group changes while the child remains gated.
+      try #require(setpgid(pid, pid) == 0)
+      try #require(platform_registered_child_identity(pid, true, &identity) == 0)
+      #expect(identity.pid == pid && identity.start_ticks == child.identity.start_ticks)
+      #expect(!identity.zombie)
+    }
+
     @Test func groupedLaunchChecksMountVisibilityWithoutScanningPIDs() throws {
       let proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
       try #require(proc >= 0)

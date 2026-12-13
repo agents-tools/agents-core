@@ -19,6 +19,12 @@ struct platform_process_identity {
 #endif
 };
 int platform_process_identity_read(pid_t pid, struct platform_process_identity *identity);
+#if defined(__linux__)
+// Read the gated child's identity only if procfs agrees on the PID namespace,
+// parent and (when requested) new process group. Failure leaves identity untouched.
+int platform_registered_child_identity(pid_t pid, bool new_group,
+                                       struct platform_process_identity *identity);
+#endif
 
 struct platform_registered_process {
   struct platform_process_identity identity;

@@ -221,17 +221,47 @@ int platform_duplex_proc_mount_options(char *line, unsigned long long mountID) {
   return 0;
 }
 
-int platform_duplex_check_proc_view(int proc, const struct timespec *start) {
+static int duplex_proc_check_namespace(int proc) {
   struct statfs filesystem;
   if (fstatfs(proc, &filesystem) < 0) return errno;
   if (filesystem.f_type != PROC_SUPER_MAGIC) return ENOTSUP;
+
+  // An ancestor's procfs reports multiple NStgid entries even when the
+  // caller happens to have the same numeric PID in both namespaces.
+  int fd = openat(proc, "self/status", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  if (fd < 0) return errno;
+  FILE *status = fdopen(fd, "r");
+  if (!status) { int error = errno; close(fd); return error; }
+  // The preceding Groups line can span many buffers on systems with large
+  // supplementary group lists. Bound the total status read to 1 MiB.
+  int result = EOVERFLOW;
+  char line[1024];
+  for (size_t i = 0; i < 1024; i++) {
+    if (!fgets(line, sizeof(line), status)) {
+      result = ferror(status) ? EIO : ENOTSUP;
+      break;
+    }
+    if (strncmp(line, "NStgid:", 7) != 0) continue;
+    long pid;
+    char extra;
+    result = strchr(line, '\n') && sscanf(line + 7, "%ld %c", &pid, &extra) == 1 && pid == getpid()
+             ? 0 : ENOTSUP;
+    break;
+  }
+  fclose(status);
+  return result;
+}
+
+int platform_duplex_check_proc_view(int proc, const struct timespec *start) {
+  int error = duplex_proc_check_namespace(proc);
+  if (error) return error;
   // fdinfo identifies this open proc root, including bind mounts/overmounts.
   char path[64], descriptorInfo[1024];
   int length = snprintf(path, sizeof(path), "self/fdinfo/%d", proc);
   if (length < 0 || (size_t)length >= sizeof(path)) return EOVERFLOW;
   int fd = openat(proc, path, O_RDONLY | O_CLOEXEC);
   if (fd < 0) return errno;
-  int error = duplex_proc_read_record(fd, descriptorInfo, sizeof(descriptorInfo), start);
+  error = duplex_proc_read_record(fd, descriptorInfo, sizeof(descriptorInfo), start);
   close(fd);
   if (error) return error;
   unsigned long long mountID = 0;
@@ -274,8 +304,13 @@ complete:
   return result;
 }
 
-static int duplex_proc_state(char *stat, char *state, long *group, long *threads,
-                             uint64_t *start_ticks) {
+static int duplex_proc_state(char *stat, pid_t pid, pid_t parent, char *state, long *group,
+                             long *threads, uint64_t *start_ticks) {
+  char *end;
+  errno = 0;
+  long observed = strtol(stat, &end, 10);
+  if (errno || end == stat || strncmp(end, " (", 2) != 0) return EINVAL;
+  if (observed != pid) return ENOTSUP;
   // comm may contain spaces and ')'; the final ')' ends that field.
   char *fields = strrchr(stat, ')');
   if (!fields) return EINVAL;
@@ -286,15 +321,15 @@ static int duplex_proc_state(char *stat, char *state, long *group, long *threads
     if (index == 0) {
       if (strlen(field) != 1) return EINVAL;
       *state = field[0];
-    } else if (index == 2 || index == 17) {
-      char *end;
+    } else if ((index == 1 && parent) || index == 2 || index == 17) {
       errno = 0;
       long number = strtol(field, &end, 10);
       if (errno || end == field || *end != 0 || (index == 17 ? number <= 0 : number < 0)) return EINVAL;
-      if (index == 2) *group = number; else *threads = number;
+      if (index == 1 && number != parent) return ENOTSUP;
+      if (index == 2) *group = number;
+      if (index == 17) *threads = number;
     } else if (index == 19) {
       // Token zero is field 3 (state), so field 22 is token 19.
-      char *end;
       errno = 0;
       unsigned long long ticks = strtoull(field, &end, 10);
       if (errno || *field < '0' || *field > '9' || *end) return EINVAL;
@@ -303,41 +338,32 @@ static int duplex_proc_state(char *stat, char *state, long *group, long *threads
   }
   return 0;
 }
-#endif
 
-int platform_process_identity_read(pid_t pid, struct platform_process_identity *identity) {
-  if (pid <= 0) return EINVAL;
+static int duplex_proc_identity_at(int proc, pid_t pid, pid_t parent, bool new_group,
+                                   struct platform_process_identity *identity) {
+  int result = new_group ? platform_duplex_check_proc_view(proc, NULL)
+                         : duplex_proc_check_namespace(proc);
+  if (result) return result;
   struct platform_process_identity value = {.pid = pid};
-#if defined(__APPLE__)
-  struct proc_bsdinfo info;
-  // A nonzero argument includes unreaped zombies in the lookup.
-  errno = 0;
-  int size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, sizeof(info));
-  if (size != sizeof(info)) return errno ? errno : EIO;
-  value.start_seconds = info.pbi_start_tvsec;
-  value.start_microseconds = info.pbi_start_tvusec;
-  value.zombie = info.pbi_status == SZOMB;
-#else
-  // Identity needs only two size-bounded records. Scheduling delays between
-  // their reads must not consume a process-table scan budget.
   char path[64], record[4096];
-  snprintf(path, sizeof(path), "/proc/%d/stat", pid);
-  int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  snprintf(path, sizeof(path), "%d/stat", pid);
+  int fd = openat(proc, path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) {
     int error = errno;
     if (error != ENOENT) return error;
     // A hidden process or an unavailable procfs is not proof of death.
     return kill(pid, 0) < 0 ? errno : EACCES;
   }
-  int result = duplex_proc_read_record(fd, record, sizeof(record), NULL);
+  result = duplex_proc_read_record(fd, record, sizeof(record), NULL);
   close(fd);
   if (result) return result;
   char state;
   long group, threads;
-  result = duplex_proc_state(record, &state, &group, &threads, &value.start_ticks);
+  result = duplex_proc_state(record, pid, parent, &state, &group, &threads, &value.start_ticks);
   if (result) return result;
+  if (new_group && group != pid) return ENOTSUP;
   value.zombie = state == 'Z' && threads == 1;
-  fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+  fd = openat(proc, "sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) return errno;
   result = duplex_proc_read_record(fd, record, sizeof(record), NULL);
   close(fd);
@@ -348,9 +374,44 @@ int platform_process_identity_read(pid_t pid, struct platform_process_identity *
     if (dash ? record[i] != '-' : !strchr("0123456789abcdef", record[i])) return EINVAL;
   }
   memcpy(value.boot_id, record, 36);
-#endif
   *identity = value;
   return 0;
+}
+
+static int duplex_proc_identity_read(pid_t pid, pid_t parent, bool new_group,
+                                     struct platform_process_identity *identity) {
+  int proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW);
+  if (proc < 0) return errno;
+  int result = duplex_proc_identity_at(proc, pid, parent, new_group, identity);
+  close(proc);
+  return result;
+}
+
+int platform_registered_child_identity(pid_t pid, bool new_group,
+                                       struct platform_process_identity *identity) {
+  if (pid <= 0) return EINVAL;
+  return duplex_proc_identity_read(pid, getpid(), new_group, identity);
+}
+#endif
+
+int platform_process_identity_read(pid_t pid, struct platform_process_identity *identity) {
+  if (pid <= 0) return EINVAL;
+#if defined(__APPLE__)
+  struct platform_process_identity value = {.pid = pid};
+  struct proc_bsdinfo info;
+  // A nonzero argument includes unreaped zombies in the lookup.
+  errno = 0;
+  int size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 1, &info, sizeof(info));
+  if (size != sizeof(info)) return errno ? errno : EIO;
+  value.start_seconds = info.pbi_start_tvsec;
+  value.start_microseconds = info.pbi_start_tvusec;
+  value.zombie = info.pbi_status == SZOMB;
+  *identity = value;
+  return 0;
+#else
+  // A surviving provider can be reparented after its launcher dies.
+  return duplex_proc_identity_read(pid, 0, false, identity);
+#endif
 }
 
 int platform_duplex_group_quiescent(pid_t pid, bool *quiescent) {
@@ -422,7 +483,7 @@ int platform_duplex_group_quiescent(pid_t pid, bool *quiescent) {
     }
     char state;
     long group, threads;
-    if (!result) result = duplex_proc_state(stat, &state, &group, &threads, NULL);
+    if (!result) result = duplex_proc_state(stat, (pid_t)entryPID, 0, &state, &group, &threads, NULL);
     // A task being reaped can yield an empty stat or a dead record with
     // pgrp -1 and zero threads. It could have forked, so restart the entire
     // pass. Never ignore an unreadable leader or a persistently invalid record.
