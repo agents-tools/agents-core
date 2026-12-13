@@ -127,6 +127,35 @@ struct CPlatformProcessTests {
     }
   }
 
+  @Test func registeredProviderDoesNotKeepCallerPipeOpen() throws {
+    try withDirectory { root, _ in
+      let hold = root.appendingPathComponent("hold")
+      try #require(mkfifo(hold.path, 0o600) == 0)
+      let channel = Pipe()
+      // F_DUPFD deliberately creates a writer without FD_CLOEXEC.
+      let writer = fcntl(channel.fileHandleForWriting.fileDescriptor, F_DUPFD, 64)
+      try #require(writer >= 64)
+      let inherited = FileHandle(fileDescriptor: writer, closeOnDealloc: true)
+      defer { try? inherited.close() }
+      try channel.fileHandleForWriting.close()
+      try #require(fcntl(writer, F_GETFD) & FD_CLOEXEC == 0)
+      var child = try start("read -r release <hold", directory: root.path)
+      defer { cleanup(&child) }
+      try #require(platform_registered_finish(&child, true) == 0)
+      try inherited.close()
+
+      // EOF must arrive while the provider is still blocked opening the FIFO.
+      let reader = channel.fileHandleForReading.fileDescriptor
+      var event = pollfd(fd: reader, events: Int16(POLLIN), revents: 0)
+      try #require(poll(&event, 1, 1_000) == 1)
+      var byte: UInt8 = 0
+      #expect(read(reader, &byte, 1) == 0)
+      var status = platform_child_status()
+      try #require(platform_child_observe(child.identity.pid, true, &status) == 0)
+      #expect(status.pid == 0)
+    }
+  }
+
   @Test func registrationFailureCancelsLaunch() throws {
     var child = try start("exit 0")
     defer { cleanup(&child) }

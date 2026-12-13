@@ -356,32 +356,16 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
   }
 }
 
-@Test func survivingProviderKeepsLeaseAfterLauncherDeath() async throws {
-  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
-  defer { try? FileManager.default.removeItem(at: root) }
-  let paths = try CredentialPaths(realHome: root)
-  let operations = CredentialOperations(paths: paths, environment: [:], currentDirectory: root.path)
-  try operations.login(
-    provider: .codex, profile: "one",
-    command: ["/bin/sh", "-c", #"echo fixture > "$CODEX_HOME/auth.json""#])
-  let hold = root.appendingPathComponent("hold")
-  try Data().write(to: hold)
-  defer { _ = unlink(hold.path) }
-
+private func exitAfterProviderStarts(_ root: URL) async throws {
   // Exit without unwinding the launcher's lease once the real child has executed.
   try await #require(processExitsWith: .exitCode(42)) { [root = root as URL] in
     let launcher = CredentialOperations(
       paths: try CredentialPaths(realHome: root), environment: [:], currentDirectory: root.path)
     let script = """
-      exec </dev/null >/dev/null 2>&1
+      exec <hold >/dev/null 2>&1
       echo $$ > provider-pid
       : > ready
-      i=0
-      while [ -e hold ] && [ "$i" -lt 300 ]; do
-        /bin/sleep 0.05
-        i=$((i + 1))
-      done
+      read -r release || exit 0
       """
     DispatchQueue.global().async {
       let ready = root.appendingPathComponent("ready")
@@ -395,15 +379,47 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     try launcher.exec(
       provider: .codex, requested: .profile("one"), command: ["/bin/sh", "-c", script])
   }
+}
 
+@Test func survivingProviderKeepsLeaseAfterLauncherDeath() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let paths = try CredentialPaths(realHome: root)
+  let operations = CredentialOperations(paths: paths, environment: [:], currentDirectory: root.path)
+  try operations.login(
+    provider: .codex, profile: "one",
+    command: ["/bin/sh", "-c", #"echo fixture > "$CODEX_HOME/auth.json""#])
+  let hold = root.appendingPathComponent("hold")
+  try #require(mkfifo(hold.path, 0o600) == 0)
+  let fd = open(hold.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
+  try #require(fd >= 0)
+  let release = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+  async let launcher: Void = exitAfterProviderStarts(root)
+  defer { try? release.close() }
+
+  // The provider announces readiness only after opening the FIFO. Acquiring
+  // the lock then proves the launcher has released it, independently of when
+  // Swift Testing finishes collecting the exit test's output.
   let url = try paths.leaseFile(provider: .codex, profile: "one")
+  let ready = root.appendingPathComponent("ready")
+  let startedBy = ContinuousClock.now + .seconds(10)
+  while true {
+    if FileManager.default.fileExists(atPath: ready.path),
+      let lock = try FileLock(url: url).tryAcquireExclusiveLock()
+    {
+      lock.release()
+      break
+    }
+    guard ContinuousClock.now < startedBy else { throw POSIXError(.ETIMEDOUT) }
+    try await Task.sleep(for: .milliseconds(5))
+  }
   let marker = try Data(contentsOf: url)
   let pid = try JSONDecoder().decode(LeaseMarker.self, from: marker).pid
   let text = try String(contentsOf: root.appendingPathComponent("provider-pid"), encoding: .utf8)
   #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == String(pid))
   // No descriptor keeps the flock alive. Only the persisted identity can block reuse.
-  let lock = try #require(try FileLock(url: url).tryAcquireExclusiveLock())
-  lock.release()
+  try #require(try LeaseMarker.active(marker))
   #expect(try operations.status().first?.activeLease == true)
   do {
     try operations.exec(provider: .codex, requested: .profile("one"), command: ["/usr/bin/true"])
@@ -411,7 +427,8 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
   } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
   #expect(try Data(contentsOf: url) == marker)
 
-  try FileManager.default.removeItem(at: hold)
+  try release.close()
+  try await launcher
   let deadline = ContinuousClock.now + .seconds(5)
   while try LeaseMarker.active(marker) {
     guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
