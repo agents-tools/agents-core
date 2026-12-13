@@ -13,6 +13,14 @@ int platform_duplex_spawn(pid_t *pid, const char *executable, char *const argv[]
                           size_t inherited_count, int descriptors[3]);
 // Observe without reaping, reserving the leader's identity for group cleanup.
 int platform_duplex_observe(pid_t pid, bool *exited);
+#if defined(__linux__)
+struct timespec;
+// Validate the open proc mount without enumerating processes. Only cleanup
+// supplies a monotonic start time for the group scan budget.
+int platform_duplex_check_proc_view(int proc, const struct timespec *start);
+// Parses one mutable mountinfo line. ENOENT selects the next mount.
+int platform_duplex_proc_mount_options(char *line, unsigned long long mountID);
+#endif
 // Requires the leader to remain owned and unreaped; failure leaves false.
 int platform_duplex_group_quiescent(pid_t pid, bool *quiescent);
 int platform_duplex_signal(pid_t pid, int signal);

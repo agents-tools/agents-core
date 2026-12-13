@@ -174,6 +174,7 @@ ssize_t platform_duplex_write(int descriptor, const void *bytes, size_t count) {
 
 #if !defined(__APPLE__)
 static int duplex_proc_scan_budget(const struct timespec *start) {
+  if (!start) return 0;
   struct timespec now;
   if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) return errno;
   time_t seconds = now.tv_sec - start->tv_sec;
@@ -202,7 +203,7 @@ static int duplex_proc_read_record(int fd, char *record, size_t capacity,
 }
 
 // mountinfo escapes whitespace in paths; its post-separator options are tokens.
-static int duplex_proc_mount_options(char *line, unsigned long long mountID) {
+int platform_duplex_proc_mount_options(char *line, unsigned long long mountID) {
   char *end;
   errno = 0;
   unsigned long long identifier = strtoull(line, &end, 10);
@@ -220,7 +221,7 @@ static int duplex_proc_mount_options(char *line, unsigned long long mountID) {
   return 0;
 }
 
-static int duplex_proc_complete_view(int proc, const struct timespec *start) {
+int platform_duplex_check_proc_view(int proc, const struct timespec *start) {
   struct statfs filesystem;
   if (fstatfs(proc, &filesystem) < 0) return errno;
   if (filesystem.f_type != PROC_SUPER_MAGIC) return ENOTSUP;
@@ -259,7 +260,7 @@ static int duplex_proc_complete_view(int proc, const struct timespec *start) {
     for (ssize_t i = 0; i < count; i++) {
       if (chunk[i] == '\n') {
         line[used] = 0;
-        result = duplex_proc_mount_options(line, mountID);
+        result = platform_duplex_proc_mount_options(line, mountID);
         if (result != ENOENT) goto complete;
         used = 0;
       } else {
@@ -317,8 +318,8 @@ int platform_process_identity_read(pid_t pid, struct platform_process_identity *
   value.start_microseconds = info.pbi_start_tvusec;
   value.zombie = info.pbi_status == SZOMB;
 #else
-  struct timespec start;
-  if (clock_gettime(CLOCK_MONOTONIC, &start) < 0) return errno;
+  // Identity needs only two size-bounded records. Scheduling delays between
+  // their reads must not consume a process-table scan budget.
   char path[64], record[4096];
   snprintf(path, sizeof(path), "/proc/%d/stat", pid);
   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
@@ -328,7 +329,7 @@ int platform_process_identity_read(pid_t pid, struct platform_process_identity *
     // A hidden process or an unavailable procfs is not proof of death.
     return kill(pid, 0) < 0 ? errno : EACCES;
   }
-  int result = duplex_proc_read_record(fd, record, sizeof(record), &start);
+  int result = duplex_proc_read_record(fd, record, sizeof(record), NULL);
   close(fd);
   if (result) return result;
   char state;
@@ -338,7 +339,7 @@ int platform_process_identity_read(pid_t pid, struct platform_process_identity *
   value.zombie = state == 'Z' && threads == 1;
   fd = open("/proc/sys/kernel/random/boot_id", O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
   if (fd < 0) return errno;
-  result = duplex_proc_read_record(fd, record, sizeof(record), &start);
+  result = duplex_proc_read_record(fd, record, sizeof(record), NULL);
   close(fd);
   if (result) return result;
   if (strlen(record) != 37 || record[36] != '\n') return EINVAL;
@@ -385,7 +386,7 @@ int platform_duplex_group_quiescent(pid_t pid, bool *quiescent) {
   if (clock_gettime(CLOCK_MONOTONIC, &start) < 0) {
     int error = errno; closedir(processes); return error;
   }
-  int result = duplex_proc_complete_view(dirfd(processes), &start);
+  int result = platform_duplex_check_proc_view(dirfd(processes), &start);
   if (result) { closedir(processes); return result; }
   bool leaderSeen = false;
   size_t entries = 0;
@@ -419,18 +420,19 @@ int platform_duplex_group_quiescent(pid_t pid, bool *quiescent) {
       result = duplex_proc_read_record(fd, stat, sizeof(stat), &start);
       close(fd);
     }
-    // A vanished process could have been a group member and forked. Discard the pass.
-    if (!isLeader && (result == ENOENT || result == ESRCH) && pass < 8) {
+    char state;
+    long group, threads;
+    if (!result) result = duplex_proc_state(stat, &state, &group, &threads, NULL);
+    // A task being reaped can yield an empty stat or a dead record with
+    // pgrp -1 and zero threads. It could have forked, so restart the entire
+    // pass. Never ignore an unreadable leader or a persistently invalid record.
+    if (!isLeader && (result == ENOENT || result == ESRCH || result == EINVAL) && pass < 8) {
       pass++;
       rewinddir(processes);
       leaderSeen = false;
       entries = 0;
       continue;
     }
-    if (result) break;
-    char state;
-    long group, threads;
-    result = duplex_proc_state(stat, &state, &group, &threads, NULL);
     if (result) break;
     if (group != pid) continue;
     if (isLeader) leaderSeen = true;

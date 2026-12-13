@@ -235,6 +235,31 @@ struct CPlatformProcessTests {
   }
 
   #if os(Linux)
+    @Test func groupedLaunchChecksMountVisibilityWithoutScanningPIDs() throws {
+      let proc = open("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+      try #require(proc >= 0)
+      defer { close(proc) }
+      var expired = timespec(tv_sec: -1, tv_nsec: 0)
+      #expect(platform_duplex_check_proc_view(proc, &expired) == EAGAIN)
+      #expect(platform_duplex_check_proc_view(proc, nil) == 0)
+      #expect(lseek(proc, 0, SEEK_CUR) == 0)
+      try withDirectory { _, directory in
+        #expect(platform_duplex_check_proc_view(directory, nil) == ENOTSUP)
+      }
+
+      func check(_ line: String) -> Int32 {
+        var buffer = Array(line.utf8CString)
+        return platform_duplex_proc_mount_options(&buffer, 42)
+      }
+      let prefix = "42 1 0:4 / /proc rw - proc proc rw"
+      #expect(check(prefix) == 0)
+      #expect(check(prefix + ",hidepid=0") == 0)
+      for value in ["1", "2", "invisible", "ptraceable"] {
+        #expect(check(prefix + ",hidepid=" + value + ",gid=100") == ENOTSUP)
+      }
+      #expect(check("42 1 0:4 / /proc rw") == EINVAL)
+    }
+
     @Test func processNameWithSpacesAndParentheses() throws {
       var child = try start("printf 'a ) ( b)) c' > /proc/self/comm")
       defer { cleanup(&child) }
