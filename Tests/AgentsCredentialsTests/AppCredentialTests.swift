@@ -32,7 +32,9 @@ private func fixture(_ body: (Fixture, AppCredentialOperations, MockKeychainBack
           if corrupt { $0.corrupt = [failure] } else { $0.failures = [failure] }
         }
         #expect(throws: AppCredentialError.self) { try host.change(.agy, .use("work")) }
-        #expect(try keys.read(agyItem) == secret("base"))
+        // An unexpected native value cannot be distinguished from an external login.
+        let expected = corrupt && failure == 4 ? sentinel + "wrong" : "base"
+        #expect(try keys.read(agyItem) == secret(expected))
         let record = try host.store.load()[.agy]
         #expect(record.pending == nil && record.original == nil && record.lastApplied == nil)
         #expect(keys.state.withLock { $0.values.count == 2 })
@@ -285,12 +287,13 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
       keys.state.withLock {
         $0.writes = []
         // The second switch stages previous and pending before the native write.
-        $0.corrupt = [3]
         if !automatic { $0.failures = [4] }
       }
       cli.mocks.files.state.withLock {
         $0.writes = []
-        $0.postRenameFailures = [2]
+        // Fail the final commit, then fail directory sync while clearing the marker.
+        $0.failures = [2]
+        $0.postRenameFailures = [3]
       }
       if automatic {
         #expect(throws: AppCredentialError.uncertainPersistence) {
@@ -308,6 +311,48 @@ func codexInsertionSyncFailureRestoresAbsentLogin(deleteFails: Bool) throws {
       #expect(record.pending == nil && record.previous == previous)
       #expect(try host.store.snapshot(.agy, previous) == secret("previous"))
     }
+  }
+}
+
+@Test func pendingRollbackPreservesNewerLoginOverNonemptyBackup() throws {
+  try fixture { cli, host, keys in
+    keys.seed("target")
+    try host.save(.agy, profile: "work")
+    keys.seed("before")
+    keys.state.withLock {
+      $0.writes = []
+      $0.failures = [5]
+    }
+    cli.mocks.files.state.withLock {
+      $0.writes = []
+      $0.failures = [2]
+    }
+    #expect(throws: AppCredentialError.recoveryRequired) { try host.change(.agy, .use("work")) }
+    let pending = try #require(try host.store.load()[.agy].pending)
+    #expect(try host.store.snapshot(.agy, pending.slot) == secret("before"))
+    keys.seed("newer")
+    let next = cli.mocks.operations(cli.root)
+    #expect(throws: AppCredentialError.conflict) { try next.change(.agy, .rollback) }
+    #expect(try keys.read(agyItem) == secret("newer"))
+    let record = try next.store.load()[.agy]
+    #expect(record.pending == nil && record.observation == nil)
+    #expect(keys.state.withLock { $0.values.count == 2 })
+  }
+}
+
+@Test(arguments: [true, false])
+func compensationPreservesReplacementBeforeVerification(initiallyEmpty: Bool) throws {
+  try fixture { _, host, keys in
+    keys.seed("target")
+    try host.save(.agy, profile: "work")
+    keys.seed(initiallyEmpty ? nil : "before")
+    keys.state.withLock { $0.replaceAfterWrite = agyItem }
+    #expect(throws: AppCredentialError.conflict) { try host.change(.agy, .use("work")) }
+    #expect(try keys.read(agyItem) == secret("newer"))
+    #expect(keys.state.withLock { $0.writes.filter { $0 == agyItem }.count == 1 })
+    let record = try host.store.load()[.agy]
+    #expect(record.pending == nil && record.observation == nil)
+    #expect(keys.state.withLock { $0.values.count == 2 })
   }
 }
 
@@ -477,7 +522,7 @@ func pendingRollbackCanUndoItsOwnInsertion(failedIndexWrite: Int) throws {
     let owned = DesktopProcess.activity(.codex, desktop: 10, bundle: bundle, processes: [server])
     #expect(owned.helpers && !owned.independent)
     for path in [
-      "/bin/claude", "/home/user/.local/share/claude/versions/1.2.3",
+      "/bin/claude", "/fixture/.local/share/claude/versions/1.2.3",
       "/modules/@anthropic-ai/claude-code/cli.js",
     ] {
       let process = DesktopProcess(pid: 20, parent: 1, executable: path)

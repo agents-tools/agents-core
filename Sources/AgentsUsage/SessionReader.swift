@@ -21,7 +21,11 @@ private struct SessionFiles {
   }
 
   private mutating func walk(_ fd: Int32, depth: Int, visit: (FileHandle, Date, Int) -> Void) {
-    guard let directory = fdopendir(fd) else {
+    var directoryInfo = stat()
+    guard fstat(fd, &directoryInfo) == 0,
+      (try? CredentialPaths.validate(directoryInfo, type: S_IFDIR)) != nil,
+      let directory = fdopendir(fd)
+    else {
       close(fd)
       return
     }
@@ -49,7 +53,7 @@ private struct SessionFiles {
       guard file >= 0 else { continue }
       let handle = FileHandle(fileDescriptor: file, closeOnDealloc: true)
       defer { try? handle.close() }
-      guard fstat(file, &info) == 0, info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
+      guard fstat(file, &info) == 0, (try? CredentialPaths.validate(info, type: S_IFREG)) != nil,
         info.st_size > 0, info.st_size <= bytes
       else { continue }
       bytes -= Int(info.st_size)

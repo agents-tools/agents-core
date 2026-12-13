@@ -17,7 +17,8 @@ struct CPlatformProcessTests {
     _ script: String, executable: String = "/bin/sh", directory: String = "/",
     streams: [Int32]? = nil, group: Bool = false
   ) throws -> platform_registered_process {
-    var args = [executable, "-c", script].map { strdup($0) } + [nil]
+    let arguments: [String] = [executable, "-c", script]
+    var args: [UnsafeMutablePointer<CChar>?] = arguments.map { strdup($0) } + [nil]
     var env = [strdup("TEST_VALUE=registered"), nil]
     defer {
       for pointer in args + env { free(pointer) }
@@ -153,7 +154,8 @@ struct CPlatformProcessTests {
     #expect(platform_registered_finish(&child, true) == EPIPE)
   }
 
-  @Test func refreshStreamsAndGroupCleanup() throws {
+  @Test(arguments: [Int32(0), ENOTSUP, EACCES, EPERM])
+  func refreshStreamsAndGroupCleanup(inspectionError: Int32) throws {
     let input = open("/dev/null", O_RDONLY | O_CLOEXEC)
     try #require(input >= 0)
     defer { close(input) }
@@ -178,8 +180,24 @@ struct CPlatformProcessTests {
     #expect(read(pipeFDs[0], &byte, 1) == 1)
     #expect(byte == 120)
     #expect(poll(&descriptor, 1, 0) == 0)
-    try #require(platform_terminate_group(pid, 20, 2_000) == 0)
-    child.identity.pid = 0
+    let result: Int32
+    if inspectionError == 0 {
+      result = platform_terminate_group(pid, 20, 2_000)
+    } else {
+      // Simulate losing process visibility after launch. A permanent failure
+      // must force termination even though the descendant ignores SIGTERM.
+      let probe: @convention(c) (pid_t, UnsafeMutablePointer<Bool>?) -> Int32
+      switch inspectionError {
+      case ENOTSUP: probe = { _, _ in ENOTSUP }
+      case EACCES: probe = { _, _ in EACCES }
+      default: probe = { _, _ in EPERM }
+      }
+      let start = ContinuousClock.now
+      result = platform_terminate_group_with_probe(pid, 5_000, 2_000, probe)
+      #expect(start.duration(to: .now) < .seconds(2))
+    }
+    if result == 0 || result == inspectionError { child.identity.pid = 0 }
+    try #require(result == inspectionError)
     let waited = waitpid(pid, nil, WNOHANG)
     let error = errno
     #expect(waited == -1 && error == ECHILD)

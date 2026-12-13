@@ -48,7 +48,12 @@ struct platform_child_status {
 // A nonblocking call with no exit to report succeeds with pid zero.
 int platform_child_observe(pid_t pid, bool nonblocking, struct platform_child_status *status);
 // Requires exclusive wait ownership of a child started with new_group. Keeps
-// the leader unreaped through the final group signal. On timeout retry cleanup.
+// the leader unreaped through the final group signal. ETIMEDOUT retains wait
+// ownership. Inspection errors are returned after SIGKILL and leader reaping.
 int platform_terminate_group(pid_t pid, unsigned int grace_ms, unsigned int reap_ms);
+
+// The probe returns an errno or sets quiet on success, as for platform_duplex_group_quiescent.
+int platform_terminate_group_with_probe(pid_t pid, unsigned int grace_ms, unsigned int reap_ms,
+                                        int (*probe)(pid_t, bool *));
 
 #endif

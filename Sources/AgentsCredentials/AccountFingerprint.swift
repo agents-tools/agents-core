@@ -1,6 +1,10 @@
 import CPlatform
 import Foundation
 
+#if os(macOS)
+  import CryptoKit
+#endif
+
 func accountFingerprint(at root: URL) throws -> String? {
   let files = try accountFiles(in: root, components: []).sorted {
     $0.utf8.lexicographicallyPrecedes($1.utf8)
@@ -89,20 +93,30 @@ private func accountFiles(in root: URL, components: [String]) throws -> [String]
 }
 
 package struct CredentialDigest {
-  private var state = platform_sha256()
-  init() { platform_sha256_init(&state) }
+  #if os(macOS)
+    private var state = SHA256()
 
-  mutating func update(bufferPointer: UnsafeRawBufferPointer) {
-    platform_sha256_update(&state, bufferPointer.baseAddress, bufferPointer.count)
-  }
+    mutating func update(bufferPointer: UnsafeRawBufferPointer) {
+      state.update(bufferPointer: bufferPointer)
+    }
+
+    mutating func finalize() -> [UInt8] { Array(state.finalize()) }
+  #else
+    private var state = platform_sha256()
+    init() { platform_sha256_init(&state) }
+
+    mutating func update(bufferPointer: UnsafeRawBufferPointer) {
+      platform_sha256_update(&state, bufferPointer.baseAddress, bufferPointer.count)
+    }
+
+    mutating func finalize() -> [UInt8] {
+      var bytes = [UInt8](repeating: 0, count: 32)
+      platform_sha256_final(&state, &bytes)
+      return bytes
+    }
+  #endif
 
   mutating func update(data: Data) { data.withUnsafeBytes { update(bufferPointer: $0) } }
-
-  mutating func finalize() -> [UInt8] {
-    var bytes = [UInt8](repeating: 0, count: 32)
-    platform_sha256_final(&state, &bytes)
-    return bytes
-  }
 
   package static func hash(data: Data) -> [UInt8] {
     var digest = Self()

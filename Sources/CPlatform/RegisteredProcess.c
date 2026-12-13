@@ -119,6 +119,14 @@ int platform_registered_start(struct platform_registered_process *process,
   if (!result && new_group && setpgid(pid, pid) < 0) result = errno;
   if (!result) result = platform_process_identity_read(pid, &process->identity);
   if (!result && process->identity.zombie) result = ESRCH;
+#if defined(__linux__)
+  // Refuse grouped execution while the child is still gated if the proc mount
+  // hides processes. The gated leader is live, so only the inspection error matters.
+  if (!result && new_group) {
+    bool quiet;
+    result = platform_duplex_group_quiescent(pid, &quiet);
+  }
+#endif
   if (result) {
     if (gate[1] >= 0) close(gate[1]);
     if (report[0] >= 0) close(report[0]);
@@ -165,7 +173,12 @@ static int64_t monotonic_ms(void) {
 }
 
 int platform_terminate_group(pid_t pid, unsigned int grace_ms, unsigned int reap_ms) {
-  if (pid <= 1) return EINVAL;
+  return platform_terminate_group_with_probe(pid, grace_ms, reap_ms, platform_duplex_group_quiescent);
+}
+
+int platform_terminate_group_with_probe(pid_t pid, unsigned int grace_ms, unsigned int reap_ms,
+                                        int (*probe)(pid_t, bool *)) {
+  if (pid <= 1 || !probe) return EINVAL;
   bool exited;
   int result = platform_duplex_observe(pid, &exited);
   if (result) return result;
@@ -174,23 +187,28 @@ int platform_terminate_group(pid_t pid, unsigned int grace_ms, unsigned int reap
   if (result) return result;
   int64_t deadline = monotonic_ms() + (killed ? reap_ms : grace_ms);
   for (;;) {
-    // A wrapper may exit while a descendant still owns account files. Keep
-    // the group ID reserved until the kernel confirms no live members.
-    bool quiet;
+    // Keep the leader reserved until the last group signal. A failed
+    // inspection is neither evidence of a live member nor proof of exit.
     result = platform_duplex_observe(pid, &exited);
     if (result) return result;
-    if (exited && !platform_duplex_group_quiescent(pid, &quiet) && quiet) {
-      pid_t waited = waitpid(pid, NULL, WNOHANG);
-      if (waited == pid) return 0;
-      if (waited < 0 && errno != EINTR) return errno;
-    }
-    if (monotonic_ms() >= deadline) {
-      if (killed) return ETIMEDOUT;
+    bool quiet = false;
+    int inspection = exited ? probe(pid, &quiet) : 0;
+    bool denied = inspection == ENOTSUP || inspection == EACCES || inspection == EPERM;
+    bool expired = monotonic_ms() >= deadline;
+    if (!killed && (denied || (expired && !quiet))) {
       result = platform_duplex_signal(pid, SIGKILL);
       if (result) return result;
       killed = true;
       deadline = monotonic_ms() + reap_ms;
+      if (!denied) continue;
     }
+    if (exited && (quiet || denied || (inspection && expired))) {
+      pid_t waited;
+      do { waited = waitpid(pid, NULL, WNOHANG); } while (waited < 0 && errno == EINTR);
+      if (waited == pid) return inspection;
+      if (waited < 0) return errno;
+    }
+    if (killed && expired) return ETIMEDOUT;
     poll(NULL, 0, 5);
   }
 }

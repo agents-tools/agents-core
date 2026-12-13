@@ -153,7 +153,7 @@ Source IDs are normalized and provider-qualified, so the forms cannot collide:
 | Kind | ID |
 | --- | --- |
 | Git | `host[:port]/path`, host lowercased, without scheme, user or `.git` (`github.com/owner/repo`) |
-| Local | `local:` followed by the absolute path (`local:/Users/me/rules`) |
+| Local | `local:` followed by the absolute path (`local:/example/rules`) |
 | Well-known | The index URL with its scheme (`https://example.com`) |
 
 Two declared sources that normalize to the same ID are an error.
@@ -266,11 +266,11 @@ let agents = Agents(
       "url": "https://github.com/swift-library/skills.git",
       "requirement": { "from": "1.0.0" }
     },
-    "local:/Users/me/Developer/rules": {
+    "local:/example/Developer/rules": {
       "kind": "local",
       "requirement": { "branch": "main" }
     },
-    "local:/Users/me/Developer/my-skills": {
+    "local:/example/Developer/my-skills": {
       "kind": "local",
       "path": "skills"
     },
@@ -288,7 +288,7 @@ let agents = Agents(
       "installs": { "codex": "link", "claude-code": "link" }
     },
     "pdf-forms": {
-      "source": "local:/Users/me/Developer/my-skills",
+      "source": "local:/example/Developer/my-skills",
       "path": "skills/pdf-forms",
       "installs": { "codex": "edit", "claude-code": "edit" }
     },
@@ -313,7 +313,7 @@ let agents = Agents(
       },
       {
         "name": "canonical-artifacts",
-        "source": "local:/Users/me/Developer/rules",
+        "source": "local:/example/Developer/rules",
         "revision": "a03a475f0c1d2e3b4a5968778695a4b3c2d1e0f9",
         "path": "instructions/canonical-artifacts.md",
         "hash": "sha256:…"
@@ -330,7 +330,7 @@ let agents = Agents(
         "sections": [
           {
             "name": "weekly-nutrition-export",
-            "source": "local:/Users/me/Developer/rules",
+            "source": "local:/example/Developer/rules",
             "revision": "a03a475f0c1d2e3b4a5968778695a4b3c2d1e0f9",
             "path": "instructions/weekly-nutrition-export.md",
             "hash": "sha256:…"
@@ -594,7 +594,7 @@ github.com/anthropics/skills  3 commits since a1b2c3d (now 9f8e7d6)
   + new      pdf-forms
   ~ changed  frontend-design   4 files
   - removed  legacy-docx
-local:/Users/me/Developer/rules  up to date
+local:/example/Developer/rules  up to date
 ```
 
 A Git subscription follows the source's declared branch, or its default

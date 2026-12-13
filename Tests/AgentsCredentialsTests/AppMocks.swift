@@ -20,6 +20,7 @@ final class MockKeychainBackend: KeychainBackend {
     var revisions: [KeychainItem: Int] = [:]
     var reads: [KeychainItem] = []
     var competingInsert: KeychainItem?
+    var replaceAfterWrite: KeychainItem?
   }
   let state = Mutex(State())
 
@@ -59,6 +60,11 @@ final class MockKeychainBackend: KeychainBackend {
       if $0.failures.contains(n) { throw NSError(domain: sentinel, code: 2) }
       $0.revisions[item, default: 0] += 1
       $0.values[item] = $0.corrupt.contains(n) ? secret(sentinel + "wrong") : value
+      if item == $0.replaceAfterWrite {
+        $0.replaceAfterWrite = nil
+        $0.values[item] = secret("newer")
+        $0.revisions[item, default: 0] += 1
+      }
     }
   }
 

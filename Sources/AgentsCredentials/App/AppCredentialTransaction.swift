@@ -78,33 +78,48 @@ struct AppCredentialTransaction {
     index: AppCredentialIndex
   ) throws {
     guard pending.backend == native.identity else { throw AppCredentialError.recoveryRequired }
-    var conflict = false
+    let restored: Bool
     do {
-      if let backup {
-        try store.host.apply(backup, to: native)
-      } else if pending.phase != .inserted {
-        // A competing writer can insert identical bytes. Without a recorded
-        // insertion, leave any live credential alone.
-        conflict = try store.host.metadata(native) != nil
-      } else if let live = try store.host.read(native) {
-        if let slot = pending.targetSlot, index[provider].slots.contains(slot),
-          try store.snapshot(provider, slot) == live
-        {
-          try store.host.apply(nil, to: native)
-        } else {
-          conflict = true
+      if backup == nil && pending.phase != .inserted {
+        // Even identical bytes may belong to another writer until insertion is recorded.
+        restored = try store.host.metadata(native) == nil
+      } else {
+        guard let slot = pending.targetSlot, index[provider].slots.contains(slot) else {
+          throw AppCredentialError.recoveryRequired
         }
+        let target = try store.snapshot(provider, slot)
+        restored = try compensate(before: backup, target: target, at: native)
       }
     } catch { throw AppCredentialError.recoveryRequired }
 
     var recovered = index
     recovered[provider].pending = nil
-    recovered[provider].observation = store.observation(profile, at: native)
+    recovered[provider].observation = restored ? store.observation(profile, at: native) : nil
     try clearPending(recovered)
-    if conflict {
+    if !restored {
       try store.discard(provider, pending.slots)
       throw AppCredentialError.conflict
     }
+  }
+
+  // The app lock cannot exclude native sign-ins. Undo only a value we intended
+  // to install, and leave an already restored login untouched.
+  private func compensate(before: SecretBlob?, target: SecretBlob?, at native: NativeSlot) throws
+    -> Bool
+  {
+    let live = try store.host.read(native)
+    if live == before { return true }
+    guard live == target else { return false }
+    if live == nil, let before {
+      do {
+        guard try store.host.insert(before, into: native) == .complete,
+          try store.host.read(native) == before
+        else { throw AppCredentialError.recoveryRequired }
+      } catch AppCredentialError.conflict { return false }
+    } else {
+      try store.host.apply(before, to: native)
+    }
+    return true
   }
 
   private func clearPending(_ index: AppCredentialIndex) throws {
@@ -202,15 +217,16 @@ struct AppCredentialTransaction {
           throw AppCredentialError.recoveryRequired
         }
       }
+      let restored: Bool
       do {
-        try store.host.apply(before, to: native)
+        restored = try compensate(before: before, target: target, at: native)
       } catch { throw AppCredentialError.recoveryRequired }
-      var restored = index
-      restored[provider].observation = store.observation(
-        matchingProfile(before, record: record), at: native)
-      try clearPending(restored)
+      var cleared = index
+      cleared[provider].observation =
+        restored ? store.observation(matchingProfile(before, record: record), at: native) : nil
+      try clearPending(cleared)
       try store.discard(provider, pending.slots)
-      throw AppCredentialError.rolledBack
+      throw restored ? AppCredentialError.rolledBack : AppCredentialError.conflict
     }
     return [pending.slot, pending.nextPrevious == nil ? nil : record.previous].compactMap { $0 }
   }

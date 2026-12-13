@@ -278,10 +278,13 @@ struct NativeRunner {
     }
     let code = platform_terminate_group(pid, 100, 1000)
     if code == ETIMEDOUT {
-      // Retain the lease until every member is gone even if cleanup outlives the request.
+      // A killed leader may still be in kernel I/O. Keep its lease through
+      // reaping without continuously polling an unavailable process table.
       DispatchQueue.global().async {
         defer { lease.release() }
-        while platform_terminate_group(pid, 0, 1000) == ETIMEDOUT {}
+        if platform_terminate_group(pid, 0, 1000) == ETIMEDOUT {
+          while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
+        }
       }
     }
     guard code == 0 else { throw TransportError.failed }

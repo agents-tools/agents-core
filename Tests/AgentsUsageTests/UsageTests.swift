@@ -575,3 +575,31 @@ private func checkCache(_ credential: CredentialOperations) throws {
     #expect(full.quota.map(\.remainingPercent) == [88])
   }
 }
+
+@Test func sessionReaderSkipsWritableDirectoriesAndFiles() throws {
+  try fixture(.codex) { _, usage, account in
+    let folder = try makeDirectory(account, ".codex/sessions/2026/01")
+    let file = folder.appendingPathComponent("rollout-event.jsonl")
+    let event = """
+      {"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":137}}}}
+      """
+    try Data(event.utf8).write(to: file)
+    func tokens() throws -> Int? {
+      try usage.readLocalUsage(provider: .codex, profile: "work", domain: .cli)?.totalTokens
+    }
+    try #require(chmod(file.path, 0o644) == 0)
+    try #require(chmod(folder.path, 0o755) == 0)
+    #expect(try tokens() == 137)
+    for mode: mode_t in [0o777, 0o775, 0o757] {
+      try #require(chmod(folder.path, mode) == 0)
+      #expect(try tokens() == nil)
+    }
+    try #require(chmod(folder.path, 0o755) == 0)
+    for mode: mode_t in [0o666, 0o620, 0o602] {
+      try #require(chmod(file.path, mode) == 0)
+      #expect(try tokens() == nil)
+    }
+    try #require(chmod(file.path, 0o600) == 0)
+    #expect(try tokens() == 137)
+  }
+}
