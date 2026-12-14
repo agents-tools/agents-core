@@ -22,7 +22,6 @@ struct ProviderState: Codable, Equatable, Sendable {
 
 struct ProfileRecord: Codable, Equatable, Sendable {
   var displayHint: String?
-  var fingerprint: String?
   let registrationID: UUID
   let createdAt: Date
   var lastLoginAt: Date?

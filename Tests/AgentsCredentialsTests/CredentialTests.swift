@@ -14,7 +14,10 @@ private func writeScript(_ script: String, to program: URL) throws {
   try #require(writer.terminationStatus == 0)
 }
 
-private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws -> Void) throws {
+private func fixture(
+  authentication: AuthenticationEvidence = AuthenticationEvidence { _ in false },
+  _ body: (URL, CredentialPaths, CredentialOperations) throws -> Void
+) throws {
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
   defer { try? FileManager.default.removeItem(at: root) }
@@ -24,12 +27,14 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     #!/bin/sh
     set -eu
     test "$1" = -c && test "$2" = 'cli_auth_credentials_store="file"' || exit 17
-    echo test > "$CODEX_HOME/auth.json"
+    umask 077
+    echo '{}' > "$CODEX_HOME/auth.json"
     """
   try writeScript(script, to: program)
   try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: program.path)
   let operations = CredentialOperations(
-    paths: paths, clock: testClock, environment: ["PATH": root.path], currentDirectory: root.path)
+    paths: paths, clock: testClock, environment: ["PATH": root.path],
+    currentDirectory: root.path, authentication: authentication)
   try body(root, paths, operations)
 }
 @Test func durationFormsAndInvalidInput() throws {
@@ -84,43 +89,42 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
   }
 }
 
-@Test func selectionCooldownAndLeases() throws {
+@Test func explicitLaunchPreservesCooldownsAndLeases() throws {
   try fixture { root, paths, credential in
-    for name in ["beta", "alpha", "gamma"] { try credential.login(provider: .codex, profile: name) }
-    #expect(try credential.selectProfile(provider: .codex, requested: .auto) == "alpha")
-    try credential.exec(provider: .codex, requested: .auto, command: ["codex"]) { _ in }
-    #expect(try credential.selectProfile(provider: .codex, requested: .auto) == "beta")
+    try credential.login(provider: .codex, profile: "beta")
     let lease = try LeaseStore(paths: paths).acquire(provider: .codex, profile: "beta")
     defer { lease.release() }
     #expect(throws: CredentialError.self) {
       try credential.remove(provider: .codex, profile: "beta")
     }
-    #expect(throws: CredentialError.self) {
-      try credential.exec(provider: .codex, requested: .profile("beta"), command: ["codex"]) { _ in
-      }
-    }
-    #expect(try credential.selectProfile(provider: .codex, requested: .auto) == "gamma")
-    let deadline = try credential.cooldown(
-      provider: .codex, profile: "gamma", duration: 30, reason: "rate-limit")
-    _ = try credential.cooldown(provider: .codex, profile: "alpha", duration: 60)
     do {
-      _ = try credential.selectProfile(provider: .codex, requested: .auto)
-      Issue.record("Expected unavailable profiles")
-    } catch let error as CredentialError {
-      guard case .noAvailableProfile(_, let earliest, let busy, let cooling) = error else {
-        Issue.record("Unexpected error: \(error)")
-        return
-      }
-      #expect(earliest == deadline)
-      #expect(busy == 1 && cooling == 2)
-    }
-    let later = CredentialOperations(
-      paths: paths, clock: FixedClock(deadline),
-      executablePath: "/bin/true", currentDirectory: root.appendingPathComponent("work").path)
-    #expect(try later.selectProfile(provider: .codex, requested: .auto) == "gamma")
+      try credential.exec(provider: .codex, profile: "beta", command: ["codex"])
+      Issue.record("A second launch acquired the profile's lease.")
+    } catch CredentialError.profileBusy(provider: .codex, profile: "beta") {}
+    lease.release()
+
+    let deadline = try credential.cooldown(
+      provider: .codex, profile: "beta", duration: 30, reason: "rate-limit")
+    let row = try #require(try credential.status().first)
+    #expect(!row.available)
+    #expect(row.remainingCooldownSeconds == 30)
+    #expect(row.cooldownUntil == deadline)
+    #expect(row.cooldownReason == "rate-limit")
+    let workdir = root.appendingPathComponent("work")
+    try FileManager.default.createDirectory(at: workdir, withIntermediateDirectories: false)
+    let command = ["/bin/sh", "-ec", #"test "${PWD##*/}" = work"#]
+    let preview = try credential.exec(
+      provider: .codex, profile: "beta", workdir: "work", printEnvOnly: true, command: command)
+    #expect(preview?.workdir == canonicalPath(workdir.path))
+    #expect(preview?.profile == "beta")
+    #expect(try credential.status().first?.lastUsedAt == nil)
+    try credential.exec(provider: .codex, profile: "beta", workdir: "work", command: command)
+    #expect(try credential.status().first?.lastUsedAt == testClock.now())
+    try credential.clearCooldown(provider: .codex, profile: "beta")
+    #expect(try credential.status().first?.available == true)
     for reason in ["", "bad\nline", "bad\u{001B}", String(repeating: "a", count: 65)] {
       #expect(throws: CredentialError.self) {
-        try credential.cooldown(provider: .codex, profile: "alpha", duration: 1, reason: reason)
+        try credential.cooldown(provider: .codex, profile: "beta", duration: 1, reason: reason)
       }
     }
   }
@@ -224,7 +228,7 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     #expect(try operations.status().first?.activeLease == false)
     _ = operations.doctor()
     _ = try operations.exec(
-      provider: .codex, requested: .auto, printEnvOnly: true, command: ["codex"])
+      provider: .codex, profile: "one", printEnvOnly: true, command: ["codex"])
     #expect(try Data(contentsOf: url) == stale)
     #expect(try Data(contentsOf: paths.state) == state)
     #expect(platform_flock(fd, LOCK_UN) == 0)
@@ -268,18 +272,99 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     let bare = paths.bin.appendingPathComponent("codex")
     try FileManager.default.createSymbolicLink(at: bare, withDestinationURL: cli)
     let plan = try operations.plannedShims()
-    #expect(plan == ["agy-auto", "claude-auto", "codex-auto", "codex-one"])
+    #expect(plan == ["codex-one"])
+    let retired = paths.bin.appendingPathComponent("codex-auto")
+    try FileManager.default.createSymbolicLink(at: retired, withDestinationURL: cli)
+    let retiredIndirect = paths.bin.appendingPathComponent("agy-auto")
+    try FileManager.default.createSymbolicLink(
+      atPath: retiredIndirect.path, withDestinationPath: "codex-one")
+    let foreign = paths.bin.appendingPathComponent("claude-auto")
+    let foreignDirectory = root.appendingPathComponent("foreign")
+    try FileManager.default.createDirectory(
+      at: foreignDirectory, withIntermediateDirectories: false)
+    let foreignExecutable = foreignDirectory.appendingPathComponent("agents")
+    try FileManager.default.copyItem(at: cli, to: foreignExecutable)
+    try FileManager.default.createSymbolicLink(at: foreign, withDestinationURL: foreignExecutable)
+    try FileManager.default.createSymbolicLink(
+      at: paths.bin.appendingPathComponent("claude-unmanaged"),
+      withDestinationURL: foreignExecutable)
+    try FileManager.default.createSymbolicLink(
+      at: paths.bin.appendingPathComponent("codex-removed"), withDestinationURL: cli)
+    let unrelated = paths.bin.appendingPathComponent("agy-unmanaged")
+    try FileManager.default.copyItem(at: cli, to: unrelated)
     #expect(try operations.syncShims(executablePath: cli.path) == plan)
     #expect(try operations.shims.destination(for: "codex") == cli.path)
+    #expect(try CredentialPaths.itemInfo(retired) == nil)
+    #expect(try CredentialPaths.itemInfo(retiredIndirect) == nil)
+    #expect(try operations.shims.destination(for: "claude-auto") == foreignExecutable.path)
+    #expect(try operations.shims.destination(for: "claude-unmanaged") == foreignExecutable.path)
+    #expect(try operations.shims.destination(for: "codex-removed") == nil)
+    #expect(FileManager.default.isExecutableFile(atPath: unrelated.path))
+    for provider in ProviderID.allCases {
+      let name = paths.bin.appendingPathComponent(provider.rawValue + "-auto").path
+      #expect(ShimManager.isRetiredAutoInvocationName(name))
+      #expect(ShimManager.parseInvocationName(name) == nil)
+    }
+    #expect(!ShimManager.isRetiredAutoInvocationName("codex-auto-work"))
     #expect(ShimManager.parseInvocationName("codex") == nil)
     #expect(ShimManager.parseInvocationName("codex-one") == .profile(.codex, "one"))
     #expect(throws: CredentialError.self) {
-      try operations.exec(provider: .codex, requested: .auto, command: [bare.path])
+      try operations.exec(provider: .codex, profile: "one", command: [bare.path])
     }
   }
 }
 
-@Test func launchFailureDiffersFromExitAndSymlinksAreRefused() throws {
+@Test func syncRejectsForeignExecutableAtExpectedAlias() throws {
+  try fixture { root, paths, operations in
+    try operations.login(provider: .codex, profile: "first")
+    try operations.login(provider: .codex, profile: "one")
+    let current = root.appendingPathComponent("agents")
+    try FileManager.default.copyItem(at: root.appendingPathComponent("codex"), to: current)
+    let foreign = root.appendingPathComponent("foreign/agents")
+    try FileManager.default.createDirectory(
+      at: foreign.deletingLastPathComponent(), withIntermediateDirectories: false)
+    try FileManager.default.copyItem(at: current, to: foreign)
+    let alias = paths.bin.appendingPathComponent("codex-one")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: foreign)
+
+    do {
+      _ = try operations.syncShims(executablePath: current.path)
+      Issue.record("Sync accepted an alias pointing to a foreign executable.")
+    } catch CredentialError.shimConflict {}
+    #expect(try operations.shims.destination(for: "codex-one") == foreign.path)
+    #expect(try CredentialPaths.itemInfo(paths.bin.appendingPathComponent("codex-first")) == nil)
+  }
+}
+
+@Test func syncReconcilesOwnedAliasesAfterInstalledSymlinkMoves() throws {
+  try fixture { root, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let previous = root.appendingPathComponent("Cellar/agents/0.3.7/bin/agents")
+    let current = root.appendingPathComponent("Cellar/agents/0.3.8/bin/agents")
+    let installed = root.appendingPathComponent("bin/agents")
+    for path in [previous, current, installed] {
+      try FileManager.default.createDirectory(
+        at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+    let fixtureExecutable = root.appendingPathComponent("codex")
+    for path in [previous, current] {
+      try FileManager.default.copyItem(at: fixtureExecutable, to: path)
+    }
+    try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: previous)
+    #expect(try operations.syncShims(executablePath: installed.path) == ["codex-one"])
+    let retired = paths.bin.appendingPathComponent("codex-auto")
+    try FileManager.default.createSymbolicLink(at: retired, withDestinationURL: installed)
+
+    try FileManager.default.removeItem(at: installed)
+    try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: current)
+    #expect(try operations.syncShims(executablePath: current.path) == ["codex-one"])
+    #expect(try operations.shims.destination(for: "codex-one") == current.path)
+    #expect(try CredentialPaths.itemInfo(retired) == nil)
+    #expect(try operations.syncShims(executablePath: current.path) == ["codex-one"])
+  }
+}
+
+@Test func launchFailureDiffersFromChildExit() throws {
   try fixture { root, paths, operations in
     #expect(throws: CredentialError.self) {
       try operations.login(provider: .agy, profile: "empty", command: ["/bin/sh", "-c", "exit 0"])
@@ -290,52 +375,182 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
     try writeScript("#!/missing/interpreter\n", to: bad)
     #expect(chmod(bad.path, 0o700) == 0)
     do {
-      try operations.exec(provider: .codex, requested: .auto, command: [bad.path])
+      try operations.exec(provider: .codex, profile: "one", command: [bad.path])
       Issue.record("Missing interpreter accepted")
     } catch CredentialError.filesystem(_, ENOENT) {}
     do {
       try operations.exec(
-        provider: .codex, requested: .auto, command: ["/bin/sh", "-c", "exit 126"])
+        provider: .codex, profile: "one", command: ["/bin/sh", "-c", "exit 126"])
       Issue.record("Exit 126 treated as success")
     } catch CredentialError.nativeFailed(status: 126) {}
     #expect(try operations.status().first?.activeLease == false)
-    let account = try paths.accountDirectory(provider: .codex, profile: "one")
-    try FileManager.default.createSymbolicLink(
-      at: account.appendingPathComponent("link"), withDestinationURL: root)
-    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+
   }
 }
 
-@Test func doctorDetectsDriftWithoutReportingCredentials() throws {
-  try fixture { _, paths, operations in
+private let agyAuth = ".gemini/antigravity-cli/antigravity-oauth-token"
+
+private func fakeAgyLogin(_ operations: CredentialOperations, profile: String = "one") throws {
+  try operations.login(
+    provider: .agy, profile: profile,
+    command: [
+      "/bin/sh", "-ec",
+      #"""
+      umask 077
+      cd "$GEMINI_HOME"
+      /bin/mkdir -p antigravity-cli/log antigravity-cli/cache
+      cd antigravity-cli
+      echo fixture > log/cli-1.log
+      /bin/ln -s log/cli-1.log cli.log
+      echo cache > cache/entry
+      echo token > antigravity-oauth-token
+      /bin/chmod 755 .
+      """#,
+    ])
+}
+
+private func syncAliases(in root: URL, using operations: CredentialOperations) throws {
+  let cli = root.appendingPathComponent("agents")
+  try FileManager.default.copyItem(at: root.appendingPathComponent("codex"), to: cli)
+  _ = try operations.syncShims(executablePath: cli.path)
+}
+
+@Test func doctorAcceptsProviderRuntimeFilesAndTokenRefresh() throws {
+  try fixture { root, paths, operations in
+    try fakeAgyLogin(operations)
     try operations.login(provider: .codex, profile: "one")
-    let account = try paths.accountDirectory(provider: .codex, profile: "one")
-    let auth = account.appendingPathComponent(".codex/auth.json")
-    let before = try #require(try accountFingerprint(at: account))
-    #expect(operations.doctor().contains { $0.item == "codex-one auth" && $0.outcome == .pass })
-    try Data(sentinel.utf8).write(to: auth)
+    try syncAliases(in: root, using: operations)
+    for (provider, relative) in [(ProviderID.agy, agyAuth), (.codex, ".codex/auth.json")] {
+      let account = try paths.accountDirectory(provider: provider, profile: "one")
+      let auth = account.appendingPathComponent(relative)
+      let handle = try FileHandle(forWritingTo: auth)
+      try handle.truncate(atOffset: 0)
+      try handle.write(contentsOf: Data(sentinel.utf8))
+      try handle.close()
+    }
     let checks = operations.doctor()
-    #expect(checks.contains { $0.item == "codex-one auth" && $0.outcome == .warning })
+    #expect(checks.contains { $0.item == "agy-one auth" && $0.outcome == .pass })
+    #expect(checks.contains { $0.item == "codex-one auth" && $0.outcome == .pass })
+    #expect(checks.allSatisfy { $0.outcome == .pass })
     let report = try JSONEncoder().encode(checks)
     #expect(!String(decoding: report, as: UTF8.self).contains(sentinel))
-    #expect(!String(decoding: report, as: UTF8.self).contains(before))
-    try FileManager.default.removeItem(at: auth)
-    #expect(operations.doctor().contains { $0.item == "codex-one auth" && $0.outcome == .fail })
   }
 }
 
-@Test func accountFingerprintRejectsHardlinksAndWritableFiles() throws {
+@Test func runtimeLogsAloneDoNotVerifyAuthentication() throws {
   try fixture { root, paths, operations in
-    try operations.login(provider: .codex, profile: "one")
-    let account = try paths.accountDirectory(provider: .codex, profile: "one")
-    let auth = account.appendingPathComponent(".codex/auth.json")
-    let link = root.appendingPathComponent("auth-link")
-    try FileManager.default.linkItem(at: auth, to: link)
-    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
-    try FileManager.default.removeItem(at: link)
-    #expect(try accountFingerprint(at: account) != nil)
-    #expect(chmod(auth.path, 0o666) == 0)
-    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
+    let logsOnly = [
+      "/bin/sh", "-ec", #"echo fixture > "$GEMINI_HOME/cli.log""#,
+    ]
+    do {
+      try operations.login(provider: .agy, profile: "logs-only", command: logsOnly)
+      Issue.record("A log file registered an unauthenticated profile.")
+    } catch CredentialError.loginProducedNoAuthFiles {}
+    #expect(try operations.status().isEmpty)
+
+    try fakeAgyLogin(operations)
+    try syncAliases(in: root, using: operations)
+    let account = try paths.accountDirectory(provider: .agy, profile: "one")
+    try FileManager.default.removeItem(at: account.appendingPathComponent(agyAuth))
+    #expect(operations.doctor().filter { $0.outcome != .pass }.map(\.item) == ["agy-one auth"])
+    #expect(operations.doctor().contains { $0.item == "agy-one auth" && $0.outcome == .fail })
+  }
+}
+
+private enum UnsafeAuthentication: CaseIterable {
+  case fileSymlink, geminiSymlink, cliSymlink, hardLink, readableFile, writableFile
+  case writableGemini, writableCLI, emptyFile, fifo
+
+  func apply(in account: URL, target: URL) throws {
+    let gemini = account.appendingPathComponent(".gemini")
+    let cli = gemini.appendingPathComponent("antigravity-cli")
+    let auth = account.appendingPathComponent(agyAuth)
+    switch self {
+    case .fileSymlink, .geminiSymlink, .cliSymlink:
+      let path = self == .fileSymlink ? auth : (self == .geminiSymlink ? gemini : cli)
+      try FileManager.default.moveItem(at: path, to: target)
+      try FileManager.default.createSymbolicLink(at: path, withDestinationURL: target)
+    case .hardLink: try FileManager.default.linkItem(at: auth, to: target)
+    case .readableFile: try #require(chmod(auth.path, 0o644) == 0)
+    case .writableFile: try #require(chmod(auth.path, 0o620) == 0)
+    case .writableGemini: try #require(chmod(gemini.path, 0o720) == 0)
+    case .writableCLI: try #require(chmod(cli.path, 0o702) == 0)
+    case .emptyFile: try Data().write(to: auth)
+    case .fifo:
+      try FileManager.default.removeItem(at: auth)
+      try #require(mkfifo(auth.path, 0o600) == 0)
+    }
+  }
+}
+
+@Test(arguments: UnsafeAuthentication.allCases)
+private func unsafeAuthenticationFailsLoginAndDoctor(_ unsafe: UnsafeAuthentication) throws {
+  try fixture { root, paths, operations in
+    try fakeAgyLogin(operations)
+    try syncAliases(in: root, using: operations)
+    let account = try paths.accountDirectory(provider: .agy, profile: "one")
+    try unsafe.apply(in: account, target: root.appendingPathComponent("target"))
+    #expect(throws: CredentialError.self) {
+      try operations.login(provider: .agy, profile: "one", command: ["/usr/bin/true"])
+    }
+    #expect(operations.doctor().contains { $0.item == "agy-one auth" && $0.outcome == .fail })
+  }
+}
+
+@Test func doctorReadsLegacyRegistrationWithoutChangingState() throws {
+  try fixture { root, paths, operations in
+    let registration = try operations.login(provider: .codex, profile: "one")
+    try syncAliases(in: root, using: operations)
+    let fingerprint = "sha256:" + String(repeating: "a", count: 64)
+    let legacy = Data(
+      """
+      {"schemaVersion":1,"updatedAt":"2026-01-02T03:04:05Z","providers":{"codex":{"profiles":{
+      "one":{"fingerprint":"\(fingerprint)","registrationID":"\(registration.uuidString)",
+      "createdAt":"2026-01-02T03:04:05Z"}}}}}
+      """.utf8)
+    try legacy.write(to: paths.state)
+    let checks = operations.doctor()
+    #expect(checks.contains { $0.item == "codex-one auth" && $0.outcome == .pass })
+    #expect(checks.allSatisfy { $0.outcome == .pass })
+    #expect(try Data(contentsOf: paths.state) == legacy)
+    #expect(try operations.status().first?.registrationID == registration)
+    #expect(try operations.login(provider: .codex, profile: "one") == registration)
+  }
+}
+
+@Test func claudeVerifiesProfileScopedKeychainMetadataUnderDoctorReadLock() throws {
+  try fixture { root, paths, operations in
+    let configuration = try paths.accountDirectory(provider: .claude, profile: "keychain")
+      .appendingPathComponent(".claude")
+    let digest = CredentialDigest.hash(data: Data(configuration.path.utf8))
+      .map { String(format: "%02x", $0) }.joined()
+    let service = "Claude Code-credentials-" + digest.prefix(8)
+    let login = CredentialOperations(
+      paths: paths, environment: [:], currentDirectory: root.path,
+      authentication: AuthenticationEvidence { $0 == service })
+    let id = try login.login(provider: .claude, profile: "keychain", command: ["/usr/bin/true"])
+    try syncAliases(in: root, using: operations)
+
+    let doctor = CredentialOperations(
+      paths: paths, environment: [:], currentDirectory: root.path,
+      authentication: AuthenticationEvidence { requested in
+        let writer = try FileLock(url: paths.cliLock).tryAcquireExclusiveLock()
+        #expect(writer == nil)
+        writer?.release()
+        return requested == service
+      })
+    #expect(doctor.doctor().contains { $0.item == "claude-keychain auth" && $0.outcome == .pass })
+    #expect(try doctor.status().first?.registrationID == id)
+    #expect(
+      operations.doctor().contains { $0.item == "claude-keychain auth" && $0.outcome == .fail })
+
+    try operations.login(
+      provider: .claude, profile: "file",
+      command: [
+        "/bin/sh", "-ec", #"umask 077; echo '{}' > "$CLAUDE_CONFIG_DIR/.credentials.json""#,
+      ])
+    _ = try operations.syncShims(executablePath: root.appendingPathComponent("agents").path)
+    #expect(doctor.doctor().allSatisfy { $0.outcome == .pass })
   }
 }
 
@@ -370,33 +585,6 @@ private func fixture(_ body: (URL, CredentialPaths, CredentialOperations) throws
   }
 }
 
-@Test func accountPermissionsProtectEveryLevelOfTheProfile() throws {
-  try fixture { _, paths, operations in
-    try operations.login(provider: .codex, profile: "one")
-    let account = try paths.accountDirectory(provider: .codex, profile: "one")
-    let directory = account.appendingPathComponent(".codex")
-    let auth = directory.appendingPathComponent("auth.json")
-    let expected = try #require(try accountFingerprint(at: account))
-    try #require(chmod(directory.path, 0o755) == 0)
-    for mode: mode_t in [0o600, 0o644] {
-      try #require(chmod(auth.path, mode) == 0)
-      #expect(try accountFingerprint(at: account) == expected)
-    }
-    for mode: mode_t in [0o620, 0o602, 0o622, 0o666, 0o777] {
-      try #require(chmod(auth.path, mode) == 0)
-      #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
-    }
-    try #require(chmod(auth.path, 0o600) == 0)
-    for mode: mode_t in [0o775, 0o757, 0o777] {
-      try #require(chmod(directory.path, mode) == 0)
-      #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
-    }
-    try #require(chmod(directory.path, 0o755) == 0)
-    try #require(chmod(account.path, 0o755) == 0)
-    #expect(throws: CredentialError.self) { try accountFingerprint(at: account) }
-  }
-}
-
 private func exitAfterProviderStarts(_ root: URL) async throws {
   // Exit without unwinding the launcher's lease once the real child has executed.
   try await #require(processExitsWith: .exitCode(42)) { [root = root as URL] in
@@ -418,7 +606,7 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
       _exit(1)
     }
     try launcher.exec(
-      provider: .codex, requested: .profile("one"), command: ["/bin/sh", "-c", script])
+      provider: .codex, profile: "one", command: ["/bin/sh", "-c", script])
   }
 }
 
@@ -430,7 +618,7 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
   let operations = CredentialOperations(paths: paths, environment: [:], currentDirectory: root.path)
   try operations.login(
     provider: .codex, profile: "one",
-    command: ["/bin/sh", "-c", #"echo fixture > "$CODEX_HOME/auth.json""#])
+    command: ["/bin/sh", "-c", #"umask 077; echo '{}' > "$CODEX_HOME/auth.json""#])
   let hold = root.appendingPathComponent("hold")
   try #require(mkfifo(hold.path, 0o600) == 0)
   let fd = open(hold.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
@@ -463,7 +651,7 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
   try #require(try LeaseMarker.active(marker))
   #expect(try operations.status().first?.activeLease == true)
   do {
-    try operations.exec(provider: .codex, requested: .profile("one"), command: ["/usr/bin/true"])
+    try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
     Issue.record("A second provider acquired the surviving provider's lease.")
   } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
   #expect(try Data(contentsOf: url) == marker)
@@ -475,6 +663,6 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
     guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
     try await Task.sleep(for: .milliseconds(10))
   }
-  try operations.exec(provider: .codex, requested: .auto, command: ["/usr/bin/true"])
+  try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
   #expect(try Data(contentsOf: url).isEmpty)
 }

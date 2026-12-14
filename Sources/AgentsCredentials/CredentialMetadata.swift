@@ -11,9 +11,7 @@ extension CredentialOperations {
         throw CredentialError.invalidMetadata(file: "state.json")
       }
       for (name, record) in entry.profiles {
-        guard ProviderID.isValidProfileName(name),
-          record.cooldownReason.map(Self.validTag) ?? true,
-          record.fingerprint.map({ $0.wholeMatch(of: /sha256:[0-9a-f]{64}/) != nil }) ?? true
+        guard ProviderID.isValidProfileName(name), record.cooldownReason.map(Self.validTag) ?? true
         else { throw CredentialError.invalidMetadata(file: "state.json") }
         if let hint = record.displayHint {
           state.providers[provider]?.profiles[name]?.displayHint = redactedHint(hint)

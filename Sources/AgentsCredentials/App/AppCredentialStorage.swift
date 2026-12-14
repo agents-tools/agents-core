@@ -125,9 +125,15 @@ protocol KeychainBackend: Sendable {
 #if os(macOS)
   enum KeychainPolicy {
     static func query(_ item: KeychainItem) -> [CFString: Any] {
+      var query = query(service: item.service)
+      query[kSecAttrAccount] = item.account
+      return query
+    }
+
+    static func query(service: String) -> [CFString: Any] {
       [
-        kSecClass: kSecClassGenericPassword, kSecAttrService: item.service,
-        kSecAttrAccount: item.account, kSecAttrSynchronizable: false,
+        kSecClass: kSecClassGenericPassword, kSecAttrService: service,
+        kSecAttrSynchronizable: false,
         kSecUseAuthenticationUI: kSecUseAuthenticationUIFail,
       ]
     }
@@ -157,9 +163,9 @@ protocol KeychainBackend: Sendable {
       }
     }
 
-    private func lookup(_ item: KeychainItem, returning key: CFString) throws -> CFTypeRef? {
+    private func lookup(_ match: [CFString: Any], returning key: CFString) throws -> CFTypeRef? {
       try noninteractive {
-        var query = KeychainPolicy.query(item)
+        var query = match
         query[key] = true
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
@@ -170,8 +176,13 @@ protocol KeychainBackend: Sendable {
       }
     }
 
+    func containsCredential(service: String) throws -> Bool {
+      try lookup(KeychainPolicy.query(service: service), returning: kSecReturnAttributes) != nil
+    }
+
     func metadata(_ item: KeychainItem) throws -> CredentialMetadata? {
-      guard let result = try lookup(item, returning: kSecReturnAttributes) else { return nil }
+      guard let result = try lookup(KeychainPolicy.query(item), returning: kSecReturnAttributes)
+      else { return nil }
       guard let attributes = result as? [CFString: Any] else {
         throw AppCredentialError.unavailable
       }
@@ -180,7 +191,8 @@ protocol KeychainBackend: Sendable {
     }
 
     func read(_ item: KeychainItem) throws -> SecretBlob? {
-      guard let result = try lookup(item, returning: kSecReturnData) else { return nil }
+      guard let result = try lookup(KeychainPolicy.query(item), returning: kSecReturnData)
+      else { return nil }
       guard let bytes = result as? Data else { throw AppCredentialError.unavailable }
       return SecretBlob(bytes)
     }

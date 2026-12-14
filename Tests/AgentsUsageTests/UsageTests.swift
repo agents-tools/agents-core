@@ -29,6 +29,7 @@ private func fixture(
   let script = """
     #!/bin/sh
     set -eu
+    umask 077
     case "$*" in
       *app-server)
         read -r line
@@ -40,7 +41,15 @@ private func fixture(
         case "$line" in *account/rateLimits/read*) ;; *) exit 4 ;; esac
         /usr/bin/tail -n +2 "$OUTPUT" ;;
       'usage --json') : > "$OUTPUT.launched"; /bin/cat "$OUTPUT" ;;
-      *) echo fixture > "${GEMINI_HOME:-${CODEX_HOME:-$CLAUDE_CONFIG_DIR}}/auth" ;;
+      *)
+        if [ -n "${GEMINI_HOME:-}" ]; then
+          /bin/mkdir -p "$GEMINI_HOME/antigravity-cli"
+          echo fixture > "$GEMINI_HOME/antigravity-cli/antigravity-oauth-token"
+        elif [ -n "${CODEX_HOME:-}" ]; then
+          echo '{}' > "$CODEX_HOME/auth.json"
+        else
+          echo '{}' > "$CLAUDE_CONFIG_DIR/.credentials.json"
+        fi ;;
     esac
     """
   // Only the writer process opens the executable for writing. Concurrent forks
