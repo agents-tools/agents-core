@@ -165,6 +165,12 @@ public struct CredentialPaths: Sendable {
   // Pin each directory before descending so a provider cannot redirect a read
   // through a replaced path component. The caller owns the final descriptor.
   package static func openAccountDirectory(_ account: URL, components: [String] = []) -> Int32? {
+    try? openAccountDirectory(account, components: components, allowMissingComponents: false)
+  }
+
+  static func openAccountDirectory(
+    _ account: URL, components: [String], allowMissingComponents: Bool
+  ) throws -> Int32? {
     let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
     func checked(_ fd: Int32, mode: mode_t?) -> Int32? {
       guard fd >= 0 else { return nil }
@@ -179,16 +185,21 @@ public struct CredentialPaths: Sendable {
     let parent = account.deletingLastPathComponent()
     let profiles = parent.deletingLastPathComponent()
     let base = profiles.deletingLastPathComponent()
-    guard var fd = checked(open(base.path, flags), mode: 0o700) else { return nil }
+    guard var fd = checked(open(base.path, flags), mode: 0o700) else {
+      throw CredentialError.unsafeFilesystemItem
+    }
     let privatePath = [
       profiles.lastPathComponent, parent.lastPathComponent, account.lastPathComponent,
     ]
     for (index, component) in (privatePath + components).enumerated() {
+      let isDescendant = index >= privatePath.count
       let next = openat(fd, component, flags)
+      let code = errno
       close(fd)
+      if next < 0, allowMissingComponents, isDescendant, code == ENOENT { return nil }
       // Providers may create readable directories below the private profile.
-      guard let validated = checked(next, mode: index < privatePath.count ? 0o700 : nil) else {
-        return nil
+      guard let validated = checked(next, mode: isDescendant ? nil : 0o700) else {
+        throw CredentialError.unsafeFilesystemItem
       }
       fd = validated
     }

@@ -77,17 +77,18 @@ struct NativeRunSpec: Equatable, Sendable {
     executablePath = try Self.resolve(
       program, in: cwd, paths: paths, launcher: launcher, environment: environment)
     arguments = Array(command.dropFirst())
+    directory = provider.configurationDirectory(in: account)
     switch provider {
     case .codex:
-      directory = account.appendingPathComponent(".codex")
       env = ["CODEX_HOME": directory.path]
       unsetEnv = ["CODEX_API_KEY", "CODEX_ACCESS_TOKEN", "CODEX_SQLITE_HOME", "OPENAI_API_KEY"]
     case .claude:
-      directory = account.appendingPathComponent(".claude")
       env = ["CLAUDE_CONFIG_DIR": directory.path]
-      unsetEnv = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+      unsetEnv = [
+        "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_SECURESTORAGE_CONFIG_DIR",
+      ]
     case .agy:
-      directory = account.appendingPathComponent(".gemini")
       env = [
         "HOME": account.path, "GEMINI_HOME": directory.path,
         "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1",

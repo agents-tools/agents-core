@@ -1,3 +1,5 @@
+import Foundation
+
 public enum ProviderID: String, CaseIterable, Codable, Sendable {
   case agy
   case claude
@@ -12,6 +14,14 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable {
   }
 
   package static let nativeCodex = ["codex", "-c", #"cli_auth_credentials_store="file""#]
+
+  func configurationDirectory(in account: URL) -> URL {
+    switch self {
+    case .agy: account.appendingPathComponent(".gemini")
+    case .claude: account.appendingPathComponent(".claude")
+    case .codex: account.appendingPathComponent(".codex")
+    }
+  }
 
   public var defaultLoginCommand: [String] {
     switch self {

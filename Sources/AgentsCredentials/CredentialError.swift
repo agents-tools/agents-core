@@ -11,13 +11,12 @@ public enum CredentialError: Error, LocalizedError, Sendable {
   case unknownProfile(provider: ProviderID, profile: String)
   case registrationChanged(provider: ProviderID, profile: String)
   case profileBusy(provider: ProviderID, profile: String)
-  case noAvailableProfile(
-    provider: ProviderID, earliestRecovery: Date?, busyCount: Int, coolingCount: Int)
   case invalidMetadata(file: String)
   case unsupportedSchema(file: String)
   case unsafeFilesystemItem
   case filesystem(operation: String, code: Int32)
   case loginProducedNoAuthFiles
+  case authenticationStoreUnavailable
   case shimConflict
 
   public var errorDescription: String? {
@@ -30,7 +29,7 @@ public enum CredentialError: Error, LocalizedError, Sendable {
     case .overlappingRoots: "CLI and App credential directories must be disjoint."
     case .invalidCommand: "Specify a command."
     case .nativeExecutableUnavailable:
-      "Could not find a host executable outside the credential shims."
+      "Could not find a host executable outside the credential alias directory."
     case .nativeFailed(let status): "Native command failed (status \(status))."
     case .unknownProfile(let provider, _):
       "The requested \(provider.rawValue) profile is not registered."
@@ -38,16 +37,14 @@ public enum CredentialError: Error, LocalizedError, Sendable {
       "The \(provider.rawValue) registration changed. Refresh the profile list and try again."
     case .profileBusy(let provider, let profile):
       "Profile \(provider.rawValue)-\(profile) is already in use."
-    case .noAvailableProfile(let provider, let recovery, let busy, let cooling):
-      "No available \(provider.rawValue) profile (\(busy) busy, \(cooling) cooling)."
-        + (recovery.map { " Earliest cooldown ends at \($0.ISO8601Format())." } ?? "")
     case .invalidMetadata(let file): "Invalid credential metadata in \(file)."
     case .unsupportedSchema(let file): "Unsupported schema version in \(file)."
     case .unsafeFilesystemItem:
       "A credential path is unsafe or has unexpected ownership or permissions."
     case .filesystem(let operation, let code): "Could not \(operation) (system error \(code))."
-    case .loginProducedNoAuthFiles: "Login completed without writing any non-empty account files."
-    case .shimConflict: "A shim path is occupied by a non-symlink."
+    case .loginProducedNoAuthFiles: "Login completed without provider authentication."
+    case .authenticationStoreUnavailable: "Could not inspect Claude's Keychain credentials."
+    case .shimConflict: "An alias path is occupied by another item."
     }
   }
 

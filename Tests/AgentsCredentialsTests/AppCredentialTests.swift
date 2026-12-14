@@ -801,7 +801,14 @@ func pendingRollbackCanUndoItsOwnInsertion(failedIndexWrite: Int) throws {
     #expect(try CredentialPaths.itemInfo(paths.appRoot) == nil)
     try cli.login(
       provider: .agy, profile: "work",
-      command: ["/bin/sh", "-c", "echo test > \"$GEMINI_HOME/auth\""])
+      command: [
+        "/bin/sh", "-ec",
+        #"""
+        umask 077
+        /bin/mkdir "$GEMINI_HOME/antigravity-cli"
+        echo fixture > "$GEMINI_HOME/antigravity-cli/antigravity-oauth-token"
+        """#,
+      ])
     keys.seed(sentinel)
     try app.save(.agy, profile: "work")
     let id = try #require(try app.list().first?.registrationID)

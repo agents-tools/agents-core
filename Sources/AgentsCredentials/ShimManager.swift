@@ -2,19 +2,17 @@ import CPlatform
 import Foundation
 
 public enum ShimInvocation: Equatable, Sendable {
-  case auto(ProviderID)
   case profile(ProviderID, String)
 
   public var provider: ProviderID {
     switch self {
-    case .auto(let id), .profile(let id, _): id
+    case .profile(let id, _): id
     }
   }
 
-  public var request: ProfileRequest {
+  public var profile: String {
     switch self {
-    case .auto: .auto
-    case .profile(_, let name): .profile(name)
+    case .profile(_, let name): name
     }
   }
 }
@@ -33,8 +31,16 @@ public struct ShimManager: Sendable {
     else { return nil }
 
     let profile = String(name[name.index(after: separator)...])
-    if profile == "auto" { return .auto(provider) }
     return ProviderID.isValidProfileName(profile) ? .profile(provider, profile) : nil
+  }
+
+  public static func isRetiredAutoInvocationName(_ argv0: String) -> Bool {
+    retiredAutoProvider(argv0) != nil
+  }
+
+  static func retiredAutoProvider(_ argv0: String) -> ProviderID? {
+    let name = (argv0 as NSString).lastPathComponent
+    return ProviderID.allCases.first { name == $0.rawValue + "-auto" }
   }
 
   @discardableResult
@@ -60,33 +66,43 @@ public struct ShimManager: Sendable {
 
     for name in updates {
       let url = paths.bin.appendingPathComponent(name)
-      let temporary = paths.bin.appendingPathComponent(".shim-\(UUID().uuidString)")
+      let temporary = paths.bin.appendingPathComponent(".alias-\(UUID().uuidString)")
       guard symlink(executablePath, temporary.path) == 0 else {
-        throw CredentialError.filesystem(operation: "create a shim", code: errno)
+        throw CredentialError.filesystem(operation: "create an alias", code: errno)
       }
       defer { unlink(temporary.path) }
       guard rename(temporary.path, url.path) == 0 else {
-        throw CredentialError.filesystem(operation: "install a shim", code: errno)
+        throw CredentialError.filesystem(operation: "install an alias", code: errno)
       }
     }
 
-    for name in try entries() where !expected.contains(name) {
-      guard Self.parseInvocationName(name) != nil,
-        let target = try destination(for: name),
-        target == executablePath || (target as NSString).lastPathComponent == "agents"
-      else { continue }
+    let stale = try entries().filter { name in
+      guard !expected.contains(name),
+        Self.isRetiredAutoInvocationName(name) || Self.parseInvocationName(name) != nil,
+        let target = try destination(for: name)
+      else { return false }
+      return isManagedTarget(target, executablePath: executablePath)
+    }
+    for name in stale {
       guard unlink(paths.bin.appendingPathComponent(name).path) == 0 else {
-        throw CredentialError.filesystem(operation: "remove a stale shim", code: errno)
+        throw CredentialError.filesystem(operation: "remove a stale alias", code: errno)
       }
     }
     return expected.sorted()
+  }
+
+  func isManagedTarget(_ target: String, executablePath: String) -> Bool {
+    if target == executablePath { return true }
+    let absolute = target.hasPrefix("/") ? target : paths.bin.path + "/" + target
+    guard let executable = canonicalPath(executablePath) else { return false }
+    return canonicalPath(absolute) == executable
   }
 
   func entries() throws -> [String] {
     do {
       return try FileManager.default.contentsOfDirectory(atPath: paths.bin.path).sorted()
     } catch {
-      throw CredentialError.filesystem(operation: "list the shim directory", code: 0)
+      throw CredentialError.filesystem(operation: "list the alias directory", code: 0)
     }
   }
 
@@ -98,7 +114,7 @@ public struct ShimManager: Sendable {
     do {
       return try FileManager.default.destinationOfSymbolicLink(atPath: url.path)
     } catch {
-      throw CredentialError.filesystem(operation: "read a shim link", code: 0)
+      throw CredentialError.filesystem(operation: "read an alias link", code: 0)
     }
   }
 
@@ -106,7 +122,6 @@ public struct ShimManager: Sendable {
   {
     var names: Set<String> = []
     for provider in ProviderID.allCases where filter == nil || provider == filter {
-      names.insert("\(provider.rawValue)-auto")
       if let profiles = state.providers[provider.rawValue]?.profiles {
         for name in profiles.keys where ProviderID.isValidProfileName(name) {
           names.insert("\(provider.rawValue)-\(name)")

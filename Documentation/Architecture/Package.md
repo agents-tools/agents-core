@@ -60,10 +60,15 @@ Both domains have a `state.json` registration index and a separate
 `CredentialOperations` leases one profile across native login or execution.
 The gated child starts only after its PID and exact start identity are recorded.
 A surviving provider keeps its registration busy after a launcher crash.
-Automatic selection skips busy and cooling profiles, then uses least recent
-execution and name order. Status, doctor and previews leave stale markers
-intact. Explicit shim sync targets the supplied CLI and manages only
-`<provider>-auto` and `<provider>-<profile>` links.
+Execution requires a registered profile. Login and doctor verify the
+provider's authentication storage. Codex uses `$CODEX_HOME/auth.json`,
+Antigravity uses `$GEMINI_HOME/antigravity-cli/antigravity-oauth-token`, and
+Claude Code uses the isolated configuration directory's Keychain service
+on macOS or `$CLAUDE_CONFIG_DIR/.credentials.json`. File checks verify
+presence and filesystem safety without reading token contents. Status,
+doctor and previews leave stale markers intact. Explicit alias sync
+installs `<provider>-<profile>` links to the supplied CLI and removes retired
+`<provider>-auto` links that resolve to that executable.
 
 `AppCredentialOperations` saves native logins, stages recovery slots before
 switching and verifies writes. Rollback handles an interrupted transaction

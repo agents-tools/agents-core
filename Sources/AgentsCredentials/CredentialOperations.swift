@@ -1,11 +1,6 @@
 import CPlatform
 import Foundation
 
-public enum ProfileRequest: Equatable, Sendable {
-  case auto
-  case profile(String)
-}
-
 public struct ProfileSnapshot: Codable, Equatable, Sendable {
   public let provider: ProviderID
   public let profile: String
@@ -38,6 +33,7 @@ public struct CredentialOperations: Sendable {
   let executablePath: String?
   let currentDirectory: String
   let runner: NativeRunner
+  let authentication: AuthenticationEvidence
   let files = AtomicFileStore()
   var leases: LeaseStore { LeaseStore(paths: paths) }
   var shims: ShimManager { ShimManager(paths: paths) }
@@ -48,10 +44,21 @@ public struct CredentialOperations: Sendable {
     environment: [String: String] = ProcessInfo.processInfo.environment,
     currentDirectory: String = FileManager.default.currentDirectoryPath
   ) {
+    self.init(
+      paths: paths, clock: clock, executablePath: executablePath, environment: environment,
+      currentDirectory: currentDirectory, authentication: .live)
+  }
+
+  init(
+    paths: CredentialPaths, clock: any CredentialClock = SystemClock(),
+    executablePath: String? = nil, environment: [String: String],
+    currentDirectory: String, authentication: AuthenticationEvidence
+  ) {
     self.paths = paths
     self.clock = clock
     self.executablePath = executablePath
     self.currentDirectory = currentDirectory
+    self.authentication = authentication
     runner = NativeRunner(environment: environment)
   }
 
@@ -88,7 +95,7 @@ public struct CredentialOperations: Sendable {
     }
     defer { prepared.lease.release() }
     try runner.run(prepared.spec, lease: prepared.lease)
-    guard let fingerprint = try accountFingerprint(at: prepared.account) else {
+    guard try authentication.isPresent(for: provider, in: prepared.account) else {
       throw CredentialError.loginProducedNoAuthFiles
     }
     return try withCredentialLock {
@@ -101,7 +108,6 @@ public struct CredentialOperations: Sendable {
         record.displayHint = label.isEmpty ? nil : label
       }
       record.lastLoginAt = now
-      record.fingerprint = fingerprint
       providerState.profiles[profile] = record
       state.providers[provider.rawValue] = providerState
       try writeState(&state, at: now)
@@ -170,18 +176,9 @@ public struct CredentialOperations: Sendable {
     try list(provider: provider)
   }
 
-  public func selectProfile(provider: ProviderID, requested: ProfileRequest) throws -> String {
-    try selectProfile(in: readState(), provider: provider, requested: requested, now: clock.now()) {
-      name, automatic in
-      if automatic, try leases.isActive(provider: provider, profile: name) {
-        throw CredentialError.profileBusy(provider: provider, profile: name)
-      }
-    }.profile
-  }
-
   @discardableResult
   public func exec(
-    provider: ProviderID, requested: ProfileRequest, workdir: String? = nil,
+    provider: ProviderID, profile: String, workdir: String? = nil,
     printEnvOnly: Bool = false,
     command: [String], stderrWriter: (String) -> Void = { _ in }
   ) throws -> ExecEnvironmentPlan? {
@@ -189,7 +186,7 @@ public struct CredentialOperations: Sendable {
       try launchSpec(provider, account: account, command: command, workdir: workdir)
     }
     if printEnvOnly {
-      let profile = try selectProfile(provider: provider, requested: requested)
+      _ = try registeredProvider(in: readState(), provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let preview = try spec(for: account)
       try preview.validatePreview()
@@ -201,18 +198,17 @@ public struct CredentialOperations: Sendable {
     let prepared = try withCredentialLock {
       var state = try readState()
       let now = clock.now()
-      let (profile, lease) = try selectProfile(
-        in: state, provider: provider, requested: requested, now: now
-      ) { name, _ in try leases.acquire(provider: provider, profile: name) }
+      _ = try registeredProvider(in: state, provider: provider, profile: profile)
+      let lease = try leases.acquire(provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let spec = try spec(for: account)
       state.providers[provider.rawValue]?.profiles[profile]?.lastUsedAt = now
       try writeState(&state, at: now)
-      return (profile, lease, spec)
+      return (lease: lease, spec: spec)
     }
-    defer { prepared.1.release() }
-    stderrWriter("[agents] selected provider=\(provider.rawValue) profile=\(prepared.0)\n")
-    try runner.run(prepared.2, lease: prepared.1)
+    defer { prepared.lease.release() }
+    stderrWriter("[agents] selected provider=\(provider.rawValue) profile=\(profile)\n")
+    try runner.run(prepared.spec, lease: prepared.lease)
     return nil
   }
 
@@ -258,42 +254,6 @@ public struct CredentialOperations: Sendable {
     return try withCredentialLock {
       try shims.sync(state: readState(), executablePath: executablePath)
     }
-  }
-
-  private func selectProfile<T>(
-    in state: CredentialState, provider: ProviderID, requested: ProfileRequest, now: Date,
-    reserve: (_ name: String, _ automatic: Bool) throws -> T
-  ) throws -> (profile: String, reservation: T) {
-    let data = state.providers[provider.rawValue] ?? ProviderState()
-    if case .profile(let name) = requested {
-      _ = try registeredProvider(in: state, provider: provider, profile: name)
-      return (name, try reserve(name, false))
-    }
-
-    let sorted = data.profiles.sorted { left, right in
-      let a = left.value.lastUsedAt ?? .distantPast
-      let b = right.value.lastUsedAt ?? .distantPast
-      return a == b ? left.key < right.key : a < b
-    }
-    var busyCount = 0
-    var coolingCount = 0
-    var earliestRecovery: Date?
-    for (name, record) in sorted {
-      if let cooldown = record.cooldownUntil, cooldown > now {
-        coolingCount += 1
-        earliestRecovery = min(earliestRecovery ?? cooldown, cooldown)
-        if try leases.isActive(provider: provider, profile: name) { busyCount += 1 }
-        continue
-      }
-      do {
-        return (name, try reserve(name, true))
-      } catch CredentialError.profileBusy {
-        busyCount += 1
-      }
-    }
-    throw CredentialError.noAvailableProfile(
-      provider: provider, earliestRecovery: earliestRecovery, busyCount: busyCount,
-      coolingCount: coolingCount)
   }
 
   func registeredProvider(

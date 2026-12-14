@@ -6,6 +6,22 @@ publication follows the [release checklist](Documentation/Reference/Release.md).
 
 ## Unreleased
 
+## 0.3.9
+
+### Changed
+
+- Require an explicit profile in `CredentialOperations.exec(provider:profile:...)`.
+  Pass the parsed alias's `ShimInvocation.profile` directly to `exec`.
+  Alias sync installs `<provider>-<profile>` links and removes managed
+  `<provider>-auto` links. Use `ShimManager.isRetiredAutoInvocationName(_:)`
+  to identify retired invocations.
+
+### Fixed
+
+- Verify provider-specific authentication at login and in doctor, including
+  isolated Claude Code Keychain credentials on macOS. Runtime files and token
+  refreshes no longer affect authentication checks.
+
 ## 0.3.8
 
 ### Added
