@@ -314,6 +314,56 @@ private func fixture(
   }
 }
 
+@Test func syncRejectsForeignExecutableAtExpectedAlias() throws {
+  try fixture { root, paths, operations in
+    try operations.login(provider: .codex, profile: "first")
+    try operations.login(provider: .codex, profile: "one")
+    let current = root.appendingPathComponent("agents")
+    try FileManager.default.copyItem(at: root.appendingPathComponent("codex"), to: current)
+    let foreign = root.appendingPathComponent("foreign/agents")
+    try FileManager.default.createDirectory(
+      at: foreign.deletingLastPathComponent(), withIntermediateDirectories: false)
+    try FileManager.default.copyItem(at: current, to: foreign)
+    let alias = paths.bin.appendingPathComponent("codex-one")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: foreign)
+
+    do {
+      _ = try operations.syncShims(executablePath: current.path)
+      Issue.record("Sync accepted an alias pointing to a foreign executable.")
+    } catch CredentialError.shimConflict {}
+    #expect(try operations.shims.destination(for: "codex-one") == foreign.path)
+    #expect(try CredentialPaths.itemInfo(paths.bin.appendingPathComponent("codex-first")) == nil)
+  }
+}
+
+@Test func syncReconcilesOwnedAliasesAfterInstalledSymlinkMoves() throws {
+  try fixture { root, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let previous = root.appendingPathComponent("Cellar/agents/0.3.7/bin/agents")
+    let current = root.appendingPathComponent("Cellar/agents/0.3.8/bin/agents")
+    let installed = root.appendingPathComponent("bin/agents")
+    for path in [previous, current, installed] {
+      try FileManager.default.createDirectory(
+        at: path.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+    let fixtureExecutable = root.appendingPathComponent("codex")
+    for path in [previous, current] {
+      try FileManager.default.copyItem(at: fixtureExecutable, to: path)
+    }
+    try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: previous)
+    #expect(try operations.syncShims(executablePath: installed.path) == ["codex-one"])
+    let retired = paths.bin.appendingPathComponent("codex-auto")
+    try FileManager.default.createSymbolicLink(at: retired, withDestinationURL: installed)
+
+    try FileManager.default.removeItem(at: installed)
+    try FileManager.default.createSymbolicLink(at: installed, withDestinationURL: current)
+    #expect(try operations.syncShims(executablePath: current.path) == ["codex-one"])
+    #expect(try operations.shims.destination(for: "codex-one") == current.path)
+    #expect(try CredentialPaths.itemInfo(retired) == nil)
+    #expect(try operations.syncShims(executablePath: current.path) == ["codex-one"])
+  }
+}
+
 @Test func launchFailureDiffersFromChildExit() throws {
   try fixture { root, paths, operations in
     #expect(throws: CredentialError.self) {

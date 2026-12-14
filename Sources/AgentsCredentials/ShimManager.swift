@@ -54,10 +54,9 @@ public struct ShimManager: Sendable {
     var updates: [String] = []
     for name in expected.sorted() {
       let url = paths.bin.appendingPathComponent(name)
-      if let info = try CredentialPaths.itemInfo(url) {
-        guard info.st_mode & S_IFMT == S_IFLNK else { throw CredentialError.shimConflict }
+      if try CredentialPaths.itemInfo(url) != nil {
         guard let target = try destination(for: name),
-          (target as NSString).lastPathComponent == "agents"
+          isManagedTarget(target, executablePath: executablePath)
         else { throw CredentialError.shimConflict }
         if target == executablePath { continue }
       }
