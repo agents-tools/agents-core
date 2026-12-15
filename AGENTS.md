@@ -4,8 +4,10 @@
 
 ## Task Route
 
-- Run the build, test and strict formatting checks in `README.md#development`
-  before handoff.
+- Alongside normal Debug tests, run `python3 Scripts/generate-manifest-schema.py --check`
+  and strict `swift format lint` with `.swift-format` before handoff; leave
+  Release builds and cross-platform matrices to CI unless diagnosing a
+  Release-only defect.
 - For workflow changes, run `actionlint` on every workflow.
 - Community files and templates are organization defaults in
   `agents-tools/.github`; this repository keeps `CODEOWNERS`, the Dependabot
