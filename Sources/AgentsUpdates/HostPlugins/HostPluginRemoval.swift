@@ -45,8 +45,40 @@ struct HostPluginRemoval: Sendable {
       nativeEdit: nativeEdit, cursorCopy: cursorCopy, bundleRemoval: bundleRemoval)
   }
 
-  private var cursorSourceRemedy: String {
-    "Restore the declared source, or run 'agents plugin remove \(target.name)' to unmanage it and clean up ~/.cursor/plugins/local/\(target.id ?? "<id>") manually."
+  private var cursorUnmanageCommand: String {
+    let name = "'" + target.name.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    let separator = target.name.hasPrefix("-") ? " -- " : " "
+    return "agents plugin remove --scope user" + separator + name
+  }
+
+  private func cursorRemedy(_ reason: String, ownedID: String? = nil) -> String {
+    if !disabling, let id = ownedID {
+      return """
+        \(reason) Restore the declared source, or unmanage the declaration and clean up ~/.cursor/plugins/local/\(id) manually.
+        \(cursorUnmanageCommand)
+        """
+    }
+    return """
+      \(reason) To unmanage the declaration, run this command.
+      \(cursorUnmanageCommand)
+      """
+  }
+
+  private func unresolvedCursorRemoval(_ reason: String) throws -> Plan {
+    guard let source = target.unresolvedCursorBundle else {
+      return report(.unsupported, cursorRemedy(reason))
+    }
+    do {
+      let id = try HostPluginConfigurationRoute.cursorMissingSourceCopyID(
+        source: source, store: store)
+      return report(.unsupported, cursorRemedy(reason, ownedID: id))
+    } catch let error as CoreError where error.isRecoveryPending {
+      throw error
+    } catch CoreError.unsupported(let refusal) {
+      return report(.unsupported, cursorRemedy(refusal))
+    } catch {
+      return report(.unsupported, cursorRemedy(reason))
+    }
   }
 
   private func conflictsWithRemaining(_ id: String) -> Bool {
@@ -67,7 +99,7 @@ struct HostPluginRemoval: Sendable {
   func plan() throws -> Plan {
     if let issue = target.issue {
       if target.agent == .cursor, target.scope == .user, !disabling {
-        return report(.unsupported, issue.1 + " " + cursorSourceRemedy)
+        return try unresolvedCursorRemoval(issue.1)
       }
       return report(issue.0, issue.1)
     }
@@ -140,6 +172,10 @@ struct HostPluginRemoval: Sendable {
         changes: settings.changes, nativeEdit: changed)
     }
 
+    let cache = disabling ? .absent : locations.codexRemovalCache(for: id)
+    if cache == .unverifiable {
+      return report(.unverified, "The Codex plugin cache could not be verified.")
+    }
     let (inventory, observed) = try observe(id)
     let configured = observed.hasCodexConfigEntry
     let command: [String]?
@@ -156,8 +192,8 @@ struct HostPluginRemoval: Sendable {
           .unverified, "The installed Codex plugin could not be verified.", observed: observed)
       }
     } else {
-      if !observed.hasCodexCache && !configured { return report(.current, observed: observed) }
-      command = observed.hasCodexCache ? ["codex", "plugin", "remove", id, "--json"] : nil
+      if cache == .absent && !configured { return report(.current, observed: observed) }
+      command = cache == .present ? ["codex", "plugin", "remove", id, "--json"] : nil
     }
     try verifyMarketplace(inventory)
     let settings = try codexSettings(document, id: id)
@@ -277,7 +313,7 @@ struct HostPluginRemoval: Sendable {
     }
     do {
       let state = try HostPluginConfigurationRoute.cursorBundleStatus(
-        id: id, source: bundle, enabled: false, store: store)
+        id: id, source: bundle, enabled: false, store: store, distinguishReceiptDrift: true)
       let observed = ObservedHostPlugin(
         id: id, name: id, installed: state.installed, effective: state.installed,
         locations: state.installed ? [state.destination] : [])
@@ -287,10 +323,13 @@ struct HostPluginRemoval: Sendable {
         observed: observed,
         files: removesCopy ? [.init(action: .remove, destination: state.destination)] : [],
         cursorCopy: state.change != nil)
+    } catch let error as HostPluginConfigurationRoute.CursorBundleReceiptDrift {
+      return report(.unsupported, cursorRemedy(error.reason, ownedID: id))
     } catch CoreError.notFound {
-      throw CoreError.unsupported(cursorSourceRemedy)
+      return report(
+        .unsupported, cursorRemedy("The declared Cursor bundle source could not be read."))
     } catch CoreError.unsupported(let reason) {
-      throw CoreError.unsupported(disabling ? reason : reason + " " + cursorSourceRemedy)
+      return report(.unsupported, cursorRemedy(reason))
     }
   }
 
@@ -426,7 +465,8 @@ extension HostPluginRemoval {
     let relative =
       external
       ? HostPluginConfigurationRoute.antigravityLocalPluginsPath + "/" + id
-      : PathSafety.relativePath(physical, to: root)
+      : locations.antigravityInProjectRegistration(
+        bundle: bundle, source: source, id: id, projectRoot: root)
     return .init(source: source, destination: destination, relativePath: relative)
   }
 
@@ -473,6 +513,12 @@ extension HostPluginRemoval {
         relative.utf8.elementsEqual(bundle.relativePath.utf8)
           || (removeCatalog && relative == catalog)
       else { continue }
+      if !bundle.external,
+        !locations.matchesAntigravityProjectRegistration(
+          path: path, id: id, destination: bundle.destination)
+      {
+        continue
+      }
       let region = NativeRegion(entries.steps + [.occurrence(array.occurrences[index])])
       if let occurrence = try document.read(region) {
         settings.remove(occurrence, key: ["entries", String(index)])
@@ -501,8 +547,8 @@ extension HostPluginRemoval {
         if disabling || target.scope == .user {
           let (inventory, observed) = try observe(id)
           if disabling, observed.installed != true, !observed.hasCodexConfigEntry { return nil }
-          if !disabling, observed.hasCodexCache {
-            throw CoreError.unsupported("The Codex plugin cache is still present.")
+          if !disabling, locations.codexRemovalCache(for: id) != .absent {
+            throw CoreError.unsupported("The Codex plugin cache is still present or unverifiable.")
           }
           if observed.hasCodexConfigEntry || disabling { try verifyMarketplace(inventory) }
         }
@@ -562,15 +608,19 @@ extension HostPluginRemoval {
       try requireCurrentDeclaration(evidence)
       current = try plan()
       if current.preview.status.drift == .unsupported { return finish(.unsupported) }
-      if let command = current.preview.commands.first {
-        func runAndObserve() async throws
-          -> (HostPluginCommandResult, Result<Plan, any Error>)
+      if !current.preview.commands.isEmpty {
+        func runAndObserve(_ checked: Plan) async throws
+          -> (HostPluginCommandResult?, Result<Plan, any Error>)
         {
+          guard let command = checked.preview.commands.first else {
+            return (nil, .success(checked))
+          }
           try requireCurrentDeclaration(evidence)
           if let scope = target.claudeScope {
             try locations.validateClaudeAuthority(scope, scope: target.scope)
           }
           let outcome = await runner.run(argv: command, environment: locations.environment)
+          ran.append(command)
           await HostPluginExecutor.beforeCommandReadbackForTesting?()
           do {
             return (outcome, .success(try await readbackPlan()))
@@ -581,15 +631,19 @@ extension HostPluginRemoval {
         let (outcome, observed) =
           if target.agent == .codex {
             try await HostPluginConfigurationRoute.withCodexCommandLocks(stores: [store]) {
-              try await runAndObserve()
+              try requireCurrentDeclaration(evidence)
+              return try await runAndObserve(plan())
             }
           } else {
-            try await runAndObserve()
+            try await runAndObserve(current)
           }
-        ran.append(command)
         current = try observed.get()
+        if outcome == nil, current.preview.status.drift == .unsupported {
+          return finish(.unsupported)
+        }
         if Task.isCancelled { return finish(.failed, cancelled) }
         switch outcome {
+        case nil: break
         case .success: changed = true
         case .cliUnavailable: return finish(.cliUnavailable)
         case .authRequired: return finish(.authRequired)
@@ -624,7 +678,14 @@ extension HostPluginRemoval {
       if (try? evidence.validate()) == nil {
         return finish(.failed, Self.staleDiagnostic, stale: true)
       }
-      if case CoreError.unsupported(let reason) = error { return finish(.unsupported, reason) }
+      if let drift = error as? HostPluginConfigurationRoute.CursorBundleReceiptDrift {
+        return finish(.unsupported, cursorRemedy(drift.reason, ownedID: target.id))
+      }
+      if case CoreError.unsupported(let reason) = error {
+        return finish(
+          .unsupported,
+          target.agent == .cursor && target.scope == .user ? cursorRemedy(reason) : reason)
+      }
       if let error = error as? NativeDocumentError {
         return finish(.unsupported, error.description)
       }

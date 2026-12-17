@@ -302,11 +302,8 @@ public enum HostPluginExecutor {
               for: id, registration: inventory.antigravityRegistration,
               observed: observed?.projectBundle)
           } else if observed?.installed != true {
-            projectRegistration =
-              source.lastPathComponent == id
-                && !PathSafety.isContained(bundle, in: locations.project)
-              ? PathSafety.relativePath(source.path, to: root)
-              : PathSafety.relativePath(bundle.path, to: locations.project.path)
+            projectRegistration = locations.antigravityInProjectRegistration(
+              bundle: bundle, source: source, id: id, projectRoot: root)
           }
         }
         if enabled {
@@ -585,7 +582,8 @@ public enum HostPluginExecutor {
   }
 
   static func applyTarget(
-    _ target: HostPluginTarget, locations: HostPluginLocations, runner: any HostPluginCommandRunner
+    _ target: HostPluginTarget, locations: HostPluginLocations, runner: any HostPluginCommandRunner,
+    enforceClaudeAuthority: Bool = false
   ) async -> HostPluginSyncResult {
     let initial = plan(target, locations: locations)
     var current = initial
@@ -638,7 +636,10 @@ public enum HostPluginExecutor {
           ? (target.scope == .user ? [InstallScope.user] : [.user, .project]).map {
             StateStore(scope: $0, environment: locations.environment)
           } : []
-        func runAndReadBack() async -> (HostPluginCommandResult, Plan) {
+        func runAndReadBack() async throws -> (HostPluginCommandResult, Plan) {
+          if enforceClaudeAuthority, let scope = target.claudeScope {
+            try locations.validateClaudeAuthority(scope, scope: target.scope)
+          }
           let result = await runner.run(argv: argv, environment: locations.environment)
           await beforeCommandReadbackForTesting?()
           let observed =
@@ -653,12 +654,12 @@ public enum HostPluginExecutor {
         let observation: (HostPluginCommandResult, Plan)
         do {
           if codexStores.isEmpty {
-            observation = await runAndReadBack()
+            observation = try await runAndReadBack()
           } else {
             observation = try await HostPluginConfigurationRoute.withCodexCommandLocks(
               stores: codexStores
             ) {
-              await runAndReadBack()
+              try await runAndReadBack()
             }
           }
         } catch CoreError.unsupported(let reason) {

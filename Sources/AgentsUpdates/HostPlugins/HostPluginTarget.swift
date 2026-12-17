@@ -18,6 +18,7 @@ struct HostPluginTarget: Sendable {
   var issue: (HostPluginDrift, String)?
   var manifestDisabled = false
   var cursorGit: CursorPluginGitSource?
+  var unresolvedCursorBundle: URL?
 
   var ownershipScope: [String] {
     [agent.rawValue, claudeScope?.rawValue ?? scope.rawValue]
@@ -388,7 +389,10 @@ struct HostPluginTarget: Sendable {
           let admitted = PathSafety.realPath(sourceRoot.path),
           PathSafety.isContained(real, in: admitted)
         else {
-          return target(issue: (.unverified, "The contained plugin bundle could not be read."))
+          var unresolved = target(
+            issue: (.unverified, "The contained plugin bundle could not be read."))
+          if agent == .cursor, scope == .user { unresolved.unresolvedCursorBundle = bundle }
+          return unresolved
         }
         if agent == .cursor {
           guard let manifest = try HostPluginLocations.cursorManifest(at: bundle) else {

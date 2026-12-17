@@ -17,11 +17,16 @@ extension HostPluginExecutor {
     let index: Int
     let declaration: HostPluginDeclaration
     let action: HostPluginDeclarationAction
-    if let existing = declaredPlugins(previous).first(where: { $0.plugin.name == candidate.name }) {
-      guard try existing.plugin.selector.normalizedBundlePath == candidate.selector,
-        Set(existing.plugin.agents) == Set(candidate.agents),
-        existing.plugin.enabled == candidate.enabled,
-        effectiveClaudeScope(existing.plugin, scope) == effectiveClaudeScope(candidate, scope)
+    let sameName = declaredPlugins(previous).filter { $0.plugin.name == candidate.name }
+    if let existing = sameName.first {
+      guard
+        try sameName.allSatisfy({ entry in
+          let plugin = entry.plugin
+          return try plugin.selector.normalizedBundlePath == candidate.selector
+            && Set(plugin.agents) == Set(candidate.agents)
+            && plugin.enabled == candidate.enabled
+            && effectiveClaudeScope(plugin, scope) == effectiveClaudeScope(candidate, scope)
+        })
       else {
         throw CoreError.invalidState(
           "Host plugin '\(candidate.name)' is already declared with different settings.")
@@ -86,7 +91,9 @@ extension HostPluginExecutor {
     let committedTargets = try mutationTargets(next, store: store)
     for target in committedTargets where target.originComponentIndex == index {
       if Task.isCancelled { break }
-      results.append(await applyTarget(target, locations: locations, runner: runner))
+      results.append(
+        await applyTarget(
+          target, locations: locations, runner: runner, enforceClaudeAuthority: true))
     }
     return result(
       results, diagnostic: Task.isCancelled ? "Host plugin synchronization was cancelled." : nil)

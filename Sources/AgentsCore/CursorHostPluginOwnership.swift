@@ -89,12 +89,61 @@ extension HostPluginConfigurationRoute {
     }
   }
 
+  package enum CursorBundleReceiptDrift: Error {
+    case missingSource, changedCopy
+
+    package var reason: String {
+      switch self {
+      case .missingSource: "The declared Cursor bundle source is missing."
+      case .changedCopy:
+        "The installed Cursor plugin differs from its last synchronized copy; it was not removed."
+      }
+    }
+  }
+
+  /// Matches an unresolved source to a receipt only while the receipt's directory still
+  /// belongs to this route. The declaration name does not identify a Cursor directory.
+  package static func cursorMissingSourceCopyID(source: URL, store: StateStore) throws -> String? {
+    guard let path = try missingCursorSourcePath(source) else { return nil }
+    let ids = try store.withReadLock {
+      try cursorReceipts(in: store).records.compactMap { id, receipt in
+        receipt.sourcePath.utf8.elementsEqual(path.utf8) ? id : nil
+      }
+    }
+    guard ids.count == 1, let id = ids.first else { return nil }
+    do {
+      _ = try cursorBundleStatus(
+        id: id, source: source, enabled: false, store: store, distinguishReceiptDrift: true)
+      return nil
+    } catch CursorBundleReceiptDrift.missingSource {
+      return id
+    }
+  }
+
+  private static func missingCursorSourcePath(_ source: URL) throws -> String? {
+    guard try !TargetPrecondition(source).exists else { return nil }
+    var ancestor = source
+    var missing: [String] = []
+    while true {
+      if let physical = PathSafety.realPath(ancestor.path) {
+        let prefix = physical == "/" ? "" : physical
+        return ([prefix] + missing.reversed()).joined(separator: "/")
+      }
+      guard ancestor.path != "/" else { return nil }
+      missing.append(ancestor.lastPathComponent)
+      ancestor.deleteLastPathComponent()
+    }
+  }
+
   package static func cursorBundleStatus(
-    id: String, source: URL, enabled: Bool, store: StateStore
+    id: String, source: URL, enabled: Bool, store: StateStore,
+    distinguishReceiptDrift: Bool = false
   ) throws -> CursorBundleStatus {
     let route = try cursorBundleRoute(id: id)
     return try store.withReadLock(footprint: [route]) {
-      try reconcileCursorBundle(route, source: source, enabled: enabled, store: store)
+      try reconcileCursorBundle(
+        route, source: source, enabled: enabled, store: store,
+        distinguishReceiptDrift: distinguishReceiptDrift)
     }
   }
 
@@ -113,14 +162,16 @@ extension HostPluginConfigurationRoute {
       }
       return try reconcileCursorBundle(
         route, source: source, enabled: enabled, store: store, transaction: transaction,
-        checkCancellation: declarationEvidence != nil
+        checkCancellation: declarationEvidence != nil,
+        distinguishReceiptDrift: declarationEvidence != nil
       ).change
     }
   }
 
   private static func reconcileCursorBundle(
     _ route: NativeTargetRoute, source: URL, enabled: Bool, store: StateStore,
-    transaction: FileTransaction? = nil, checkCancellation: Bool = false
+    transaction: FileTransaction? = nil, checkCancellation: Bool = false,
+    distinguishReceiptDrift: Bool = false
   ) throws -> CursorBundleStatus {
     let target = try store.nativeTarget(for: route)
     let id = route.basename
@@ -170,6 +221,11 @@ extension HostPluginConfigurationRoute {
     }
 
     guard let sourcePath = PathSafety.realPath(source.path) else {
+      if distinguishReceiptDrift, let receipt, let missing = try missingCursorSourcePath(source),
+        receipt.sourcePath.utf8.elementsEqual(missing.utf8)
+      {
+        throw CursorBundleReceiptDrift.missingSource
+      }
       throw CoreError.notFound(source.path)
     }
     let origin = URL(fileURLWithPath: sourcePath, isDirectory: true).resolvingSymlinksInPath()
@@ -190,9 +246,9 @@ extension HostPluginConfigurationRoute {
         receipt.sourcePath.utf8.elementsEqual(sourcePath.utf8),
         destination.snapshot?.digest == receipt.digest
       else {
-        throw CoreError.unsupported(
-          "The installed Cursor plugin differs from its last synchronized copy; it was not removed."
-        )
+        let drift = CursorBundleReceiptDrift.changedCopy
+        if distinguishReceiptDrift { throw drift }
+        throw CoreError.unsupported(drift.reason)
       }
       if let transaction {
         try transaction.delete(target.url, expecting: destination)

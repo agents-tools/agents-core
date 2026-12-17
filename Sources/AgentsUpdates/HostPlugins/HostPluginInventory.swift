@@ -15,7 +15,6 @@ struct ObservedHostPlugin {
   var conventionalUserBundle: URL?
   var discoveredUserBundle: URL?
   var ambiguousCache = false
-  var hasCodexCache = false
   var hasCodexConfigEntry = false
   var claudeInstallationCount = 0
   var claudeInstalledVersion: String?
@@ -161,11 +160,14 @@ struct HostPluginLocations: Sendable {
     guard scope == .project else { return }
     let file = claudeSettings(selection)
     let root = project.resolvingSymlinksInPath()
-    let resolved = file.resolvingSymlinksInPath()
+    let parent = file.deletingLastPathComponent()
+    let resolved = parent.resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent)
     let userSettings = claudeSettings(.user).resolvingSymlinksInPath()
     guard PathSafety.isContained(resolved, in: root),
       !resolved.path.utf8.elementsEqual(userSettings.path.utf8),
-      (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil
+      (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
+      (try? FileManager.default.destinationOfSymbolicLink(atPath: parent.path)) == nil
+        || PathSafety.realPath(parent.path) != nil
     else {
       throw CoreError.unsupported("Claude Code settings resolve outside project authority.")
     }
@@ -254,10 +256,44 @@ struct HostPluginLocations: Sendable {
         installed: installed, explicit: scope == .user ? globalToggle : projectToggle,
         effective: installed == true ? (projectToggle ?? globalToggle ?? true) : nil,
         locations: bundle.map { [$0] } ?? [], ambiguousCache: cache[id]?.ambiguous == true,
-        hasCodexCache: cache[id] != nil,
         hasCodexConfigEntry: (scope == .user ? globalEntries[id] : localEntries[id]) != nil)
     }
     return result
+  }
+
+  enum CodexRemovalCache {
+    case absent, present, unverifiable
+  }
+
+  /// A vendor uninstall requires proof for every entry under this plugin's cache key.
+  func codexRemovalCache(for id: String) -> CodexRemovalCache {
+    let parts = id.split(separator: "@", omittingEmptySubsequences: false).map(String.init)
+    guard parts.count == 2, parts.allSatisfy(HostPluginDocuments.safeID) else {
+      return .unverifiable
+    }
+    do {
+      guard
+        let plugin = try DirectoryHandle.readDirectoryIfPresent(
+          at: codexUser.resolvingSymlinksInPath()
+        )?.directory("plugins")?.directory("cache")?.directory(parts[1])?.directory(parts[0])
+      else { return .absent }
+      let versions = try plugin.names()
+      for version in versions {
+        guard let bundle = try plugin.directory(version) else { return .unverifiable }
+        let metadata = try bundle.directory(".codex-plugin")?.readRegularFileIfPresent(
+          "plugin.json", maximumBytes: HostPluginDocuments.maximumBytes)
+        guard
+          let bytes = try metadata
+            ?? bundle.readRegularFileIfPresent(
+              "plugin.json", maximumBytes: HostPluginDocuments.maximumBytes)
+        else { return .unverifiable }
+        let manifest = try HostPluginDocuments.parse(bytes, format: .json)
+        _ = try HostPluginDocuments.fields(manifest.hostValue([]))
+      }
+      return versions.isEmpty ? .absent : .present
+    } catch {
+      return .unverifiable
+    }
   }
 
   private func isCodexBundle(_ url: URL) throws -> Bool {
@@ -538,6 +574,25 @@ struct HostPluginLocations: Sendable {
     return standard.path.utf8.elementsEqual(url.path.utf8)
       || PathSafety.realPath(standard.path)?.utf8.elementsEqual(real.utf8) == true
       ? standard : URL(fileURLWithPath: real)
+  }
+
+  func antigravityInProjectRegistration(
+    bundle: URL, source: URL, id: String, projectRoot: String
+  ) -> String {
+    source.lastPathComponent == id && !PathSafety.isContained(bundle, in: project)
+      ? PathSafety.relativePath(source.path, to: projectRoot)
+      : PathSafety.relativePath(bundle.path, to: project.path)
+  }
+
+  func matchesAntigravityProjectRegistration(
+    path: String, id: String, destination: URL
+  ) -> Bool {
+    guard let root = PathSafety.realPath(project.path),
+      let admitted = Self.admittedAntigravityURL(
+        URL(fileURLWithPath: project.path + "/" + path), projectRoot: root)
+    else { return false }
+    return admitted.lastPathComponent.utf8.elementsEqual(id.utf8)
+      && HostPluginExecutor.samePhysicalPath(admitted, destination)
   }
 
   private func antigravityBundles(at root: URL, projectRoot: String? = nil) throws
