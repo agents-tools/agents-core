@@ -95,3 +95,10 @@ extension NativeDocument {
     return value
   }
 }
+
+extension CoreError {
+  var isRecoveryPending: Bool {
+    if case .recoveryPending = self { return true }
+    return false
+  }
+}

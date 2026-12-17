@@ -100,20 +100,27 @@ extension HostPluginConfigurationRoute {
 
   package static func syncCursorBundle(
     id: String, source: URL, enabled: Bool, store: StateStore,
+    declarationEvidence: TargetPrecondition? = nil,
     checkpoint: @escaping (String) throws -> Void = { _ in }
   ) throws -> CursorBundleStatus.Change? {
     let route = try cursorBundleRoute(id: id)
     return try store.withLock(footprint: [route]) {
-      try reconcileCursorBundle(
-        route, source: source, enabled: enabled, store: store,
-        transaction: FileTransaction(store: store, checkpoint: checkpoint)
+      let transaction = FileTransaction(store: store, checkpoint: checkpoint)
+      if let declarationEvidence {
+        try Task.checkCancellation()
+        try declarationEvidence.validate()
+        transaction.requireUnchanged(since: declarationEvidence)
+      }
+      return try reconcileCursorBundle(
+        route, source: source, enabled: enabled, store: store, transaction: transaction,
+        checkCancellation: declarationEvidence != nil
       ).change
     }
   }
 
   private static func reconcileCursorBundle(
     _ route: NativeTargetRoute, source: URL, enabled: Bool, store: StateStore,
-    transaction: FileTransaction? = nil
+    transaction: FileTransaction? = nil, checkCancellation: Bool = false
   ) throws -> CursorBundleStatus {
     let target = try store.nativeTarget(for: route)
     let id = route.basename
@@ -149,6 +156,7 @@ extension HostPluginConfigurationRoute {
         guard destination.snapshot == nil else { throw conflict }
         transaction.requireUnchanged(since: destination)
         try stageReceiptRemoval(in: transaction)
+        if checkCancellation { try Task.checkCancellation() }
         try transaction.commit()
       }
       return .init(
@@ -189,6 +197,7 @@ extension HostPluginConfigurationRoute {
       if let transaction {
         try transaction.delete(target.url, expecting: destination)
         try stageReceiptRemoval(in: transaction)
+        if checkCancellation { try Task.checkCancellation() }
         try transaction.commit()
       }
       return .init(destination: target.url, installed: true, change: .remove)

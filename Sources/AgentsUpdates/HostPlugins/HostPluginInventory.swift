@@ -15,6 +15,8 @@ struct ObservedHostPlugin {
   var conventionalUserBundle: URL?
   var discoveredUserBundle: URL?
   var ambiguousCache = false
+  var hasCodexCache = false
+  var hasCodexConfigEntry = false
   var claudeInstallationCount = 0
   var claudeInstalledVersion: String?
   var claudeDirectoryBundle: URL?
@@ -152,6 +154,23 @@ struct HostPluginLocations: Sendable {
     }
   }
 
+  func validateClaudeAuthority(_ selection: ClaudePluginScope, scope: InstallScope) throws {
+    guard scope == .user ? selection == .user : selection != .user else {
+      throw CoreError.unsupported("Claude Code plugin scope exceeds declaration authority.")
+    }
+    guard scope == .project else { return }
+    let file = claudeSettings(selection)
+    let root = project.resolvingSymlinksInPath()
+    let resolved = file.resolvingSymlinksInPath()
+    let userSettings = claudeSettings(.user).resolvingSymlinksInPath()
+    guard PathSafety.isContained(resolved, in: root),
+      !resolved.path.utf8.elementsEqual(userSettings.path.utf8),
+      (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil
+    else {
+      throw CoreError.unsupported("Claude Code settings resolve outside project authority.")
+    }
+  }
+
   func inventory(
     agent: AgentID, scope: InstallScope, claudeScope: ClaudePluginScope? = nil,
     verifyMarketplace: Bool = false
@@ -234,7 +253,9 @@ struct HostPluginLocations: Sendable {
         id: id, name: String(id.split(separator: "@").first ?? Substring(id)),
         installed: installed, explicit: scope == .user ? globalToggle : projectToggle,
         effective: installed == true ? (projectToggle ?? globalToggle ?? true) : nil,
-        locations: bundle.map { [$0] } ?? [], ambiguousCache: cache[id]?.ambiguous == true)
+        locations: bundle.map { [$0] } ?? [], ambiguousCache: cache[id]?.ambiguous == true,
+        hasCodexCache: cache[id] != nil,
+        hasCodexConfigEntry: (scope == .user ? globalEntries[id] : localEntries[id]) != nil)
     }
     return result
   }

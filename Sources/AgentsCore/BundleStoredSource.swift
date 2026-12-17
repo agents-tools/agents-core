@@ -71,3 +71,30 @@ package struct BundleStoredSource: Codable, Sendable {
     ])
   }
 }
+
+extension BundleStoredSource {
+  /// The caller holds the stored producer's shared scope lock throughout admission and readback.
+  package static func readManifest(
+    source: URL, discoveryPath: String, manifest: String, store: StateStore, maximumBytes: Int
+  ) throws -> Data? {
+    guard let container = BundleSourceLocation.container(of: source, in: store) else {
+      throw CoreError.invalidSource("invalid stored host plugin producer")
+    }
+    let base = store.directory.deletingLastPathComponent().resolvingSymlinksInPath()
+    let owner = base.appendingPathComponent(store.directory.lastPathComponent)
+      .appendingPathComponent(BundleSourceLocation.directory)
+      .appendingPathComponent(container.lastPathComponent)
+    let tree = owner.appendingPathComponent(BundleSourceLocation.tree)
+    _ = try DirectoryHandle(at: tree)
+    let marker = try readMarker(owner)
+    try EffectiveSourcePolicy().requireBundleSources(
+      marker.sources, reference: owner.lastPathComponent)
+    try PathSafety.validateCopyLinks(tree)
+    try marker.validateTree(tree)
+    let snapshot = try SourceSnapshot(
+      snapshot: .init(source: source.path, revision: marker.treeDigest), pin: nil, root: tree,
+      discoveryPath: discoveryPath)
+    let file = try snapshot.discoveryResource(manifest, recursive: false, optional: true)
+    return try TargetPrecondition.readingFile(file, maximumFileBytes: maximumBytes).bytes
+  }
+}

@@ -541,6 +541,28 @@ evidence, including on no-op syncs. Project settings edits require a physical
 destination within project authority. Claude Code uses host commands with its
 selected user, project, or local scope.
 
+`HostPluginExecutor.add` validates the complete declaration, publishes its
+`agents.yaml` edit, then optionally synchronizes the selected top-level
+component. A host failure leaves a valid declaration available for retry.
+`HostPluginExecutor.remove` unmanages a top-level component or selected recipients.
+Optional disable and uninstall reconcile each selected host before publishing the
+declaration edit. Cleanup refuses shared or unverifiable ownership, including
+active group exports, and checks the original declaration before host mutations
+and publication. A failed cleanup or concurrent declaration edit returns the
+attempted host results for retry. Both APIs support read-only previews.
+
+Uninstall limits Codex project changes to project settings and honors private MCP
+receipts. Claude Code uses the selected scope and `--keep-data`, which preserves
+the plugin data directory. Claude Code may clear options and secrets when the
+last installation is removed. Antigravity project cleanup can remove a verified
+external bundle copy and its registration in one transaction. In-project source
+bundles and shared catalogs with remaining entries are preserved. Antigravity user
+uninstall requires a conventional destination without a conflicting discovery
+path. Removing a Cursor user bundle requires the original source and copy
+receipt. Cursor project cleanup verifies Git coordinates and edits project
+settings. The `HostPluginOutcome.uninstalled` case applies to removal
+results, and exhaustive consumer switches need to handle it.
+
 The manifest's `hostPlugin` declaration takes explicit recipients and either
 a marketplace ID or one source-backed bundle. Local bundle inspection reads a
 checkout, including active exported groups from local producers. Stored bundle
