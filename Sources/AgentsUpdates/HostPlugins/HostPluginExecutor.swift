@@ -102,6 +102,22 @@ public enum HostPluginExecutor {
   private static func plan(
     _ target: HostPluginTarget, locations: HostPluginLocations, stagedBundleDigest: Data? = nil
   ) -> Plan {
+    // Regular sync reports pending recovery as unverified, like other inventory errors.
+    try! plan(
+      target, locations: locations, stagedBundleDigest: stagedBundleDigest,
+      propagateRecoveryPending: false)
+  }
+
+  static func mutationPreview(_ target: HostPluginTarget, locations: HostPluginLocations) throws
+    -> HostPluginPreview
+  {
+    try plan(target, locations: locations, propagateRecoveryPending: true).preview
+  }
+
+  private static func plan(
+    _ target: HostPluginTarget, locations: HostPluginLocations, stagedBundleDigest: Data? = nil,
+    propagateRecoveryPending: Bool = false
+  ) throws -> Plan {
     var observed: ObservedHostPlugin?
     func report(
       _ drift: HostPluginDrift, _ reason: String? = nil, commands: [Command] = [],
@@ -286,11 +302,8 @@ public enum HostPluginExecutor {
               for: id, registration: inventory.antigravityRegistration,
               observed: observed?.projectBundle)
           } else if observed?.installed != true {
-            projectRegistration =
-              source.lastPathComponent == id
-                && !PathSafety.isContained(bundle, in: locations.project)
-              ? PathSafety.relativePath(source.path, to: root)
-              : PathSafety.relativePath(bundle.path, to: locations.project.path)
+            projectRegistration = locations.antigravityInProjectRegistration(
+              bundle: bundle, source: source, id: id, projectRoot: root)
           }
         }
         if enabled {
@@ -472,6 +485,8 @@ public enum HostPluginExecutor {
         commands: commands, changes: changes, edits: edits, bundleCopy: bundleCopy,
         fileChanges: fileChanges,
         ensuresLocalRegistration: external && (projectRegistration != nil || bundleCopy != nil))
+    } catch let error as CoreError where propagateRecoveryPending && error.isRecoveryPending {
+      throw error
     } catch CoreError.unsupported(let reason) {
       return report(.unsupported, reason)
     } catch CoreError.unsafePath(let reason)
@@ -483,7 +498,7 @@ public enum HostPluginExecutor {
     }
   }
 
-  private static func samePhysicalPath(_ lhs: URL?, _ rhs: URL?) -> Bool {
+  static func samePhysicalPath(_ lhs: URL?, _ rhs: URL?) -> Bool {
     guard let lhs, let rhs, let path = PathSafety.realPath(lhs.path) else { return false }
     return PathSafety.realPath(rhs.path)?.utf8.elementsEqual(path.utf8) == true
   }
@@ -550,7 +565,7 @@ public enum HostPluginExecutor {
     return .init(id: id, source: source, hash: "sha256:" + hash, executableFlags: flags)
   }
 
-  private static func sameMarketplace(_ observed: String, as expected: String) -> Bool {
+  static func sameMarketplace(_ observed: String, as expected: String) -> Bool {
     if observed.hasPrefix("/") || expected.hasPrefix("/") {
       guard observed.hasPrefix("/"), expected.hasPrefix("/"),
         let physical = PathSafety.realPath(observed)
@@ -566,8 +581,9 @@ public enum HostPluginExecutor {
     return actual == origin(expected)
   }
 
-  private static func applyTarget(
-    _ target: HostPluginTarget, locations: HostPluginLocations, runner: any HostPluginCommandRunner
+  static func applyTarget(
+    _ target: HostPluginTarget, locations: HostPluginLocations, runner: any HostPluginCommandRunner,
+    enforceClaudeAuthority: Bool = false
   ) async -> HostPluginSyncResult {
     let initial = plan(target, locations: locations)
     var current = initial
@@ -620,7 +636,10 @@ public enum HostPluginExecutor {
           ? (target.scope == .user ? [InstallScope.user] : [.user, .project]).map {
             StateStore(scope: $0, environment: locations.environment)
           } : []
-        func runAndReadBack() async -> (HostPluginCommandResult, Plan) {
+        func runAndReadBack() async throws -> (HostPluginCommandResult, Plan) {
+          if enforceClaudeAuthority, let scope = target.claudeScope {
+            try locations.validateClaudeAuthority(scope, scope: target.scope)
+          }
           let result = await runner.run(argv: argv, environment: locations.environment)
           await beforeCommandReadbackForTesting?()
           let observed =
@@ -635,12 +654,12 @@ public enum HostPluginExecutor {
         let observation: (HostPluginCommandResult, Plan)
         do {
           if codexStores.isEmpty {
-            observation = await runAndReadBack()
+            observation = try await runAndReadBack()
           } else {
             observation = try await HostPluginConfigurationRoute.withCodexCommandLocks(
               stores: codexStores
             ) {
-              await runAndReadBack()
+              try await runAndReadBack()
             }
           }
         } catch CoreError.unsupported(let reason) {

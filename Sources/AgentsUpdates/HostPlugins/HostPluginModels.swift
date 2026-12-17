@@ -6,9 +6,17 @@ public enum HostPluginDrift: String, Codable, Sendable {
 }
 
 public enum HostPluginOutcome: String, Codable, Sendable {
-  case installed, updated, enabled, disabled, unchanged, unsupported, cliUnavailable, authRequired,
+  case installed, updated, enabled, disabled, uninstalled, unchanged, unsupported, cliUnavailable,
+    authRequired,
     timeout,
     failed
+
+  public var isSuccess: Bool {
+    switch self {
+    case .installed, .updated, .enabled, .disabled, .uninstalled, .unchanged: true
+    case .unsupported, .cliUnavailable, .authRequired, .timeout, .failed: false
+    }
+  }
 }
 
 public struct HostPluginStatus: Codable, Equatable, Sendable {
@@ -106,4 +114,124 @@ public enum HostPluginCommandResult: Equatable, Sendable {
 
 public protocol HostPluginCommandRunner: Sendable {
   func run(argv: [String], environment: RuntimeEnvironment) async -> HostPluginCommandResult
+}
+
+public enum HostPluginDeclarationAction: String, Codable, Equatable, Sendable {
+  case added, updated, removed, unchanged
+}
+
+public enum HostPluginRemoveCleanup: String, Codable, Equatable, Sendable {
+  case unmanage, disable, uninstall
+}
+
+public struct HostPluginAddRequest: Equatable, Sendable {
+  public var selector: HostPluginSelector
+  public var agents: [AgentID]
+  public var name: String?
+  public var enabled: Bool
+  public var claudeScope: ClaudePluginScope?
+  public var sync: Bool
+  public var apply: Bool
+
+  public init(
+    selector: HostPluginSelector, agents: [AgentID], name: String? = nil, enabled: Bool = true,
+    claudeScope: ClaudePluginScope? = nil, sync: Bool = true, apply: Bool = true
+  ) {
+    self.selector = selector
+    self.agents = agents
+    self.name = name
+    self.enabled = enabled
+    self.claudeScope = claudeScope
+    self.sync = sync
+    self.apply = apply
+  }
+}
+
+public struct HostPluginAddResult: Equatable, Sendable {
+  public let declaration: HostPluginDeclaration
+  public let declarationAction: HostPluginDeclarationAction
+  public let applied: Bool
+  public let synced: Bool
+  public let expectedTargetCount: Int
+  public let syncResults: [HostPluginSyncResult]
+  public let diagnostic: String?
+
+  public init(
+    declaration: HostPluginDeclaration, declarationAction: HostPluginDeclarationAction,
+    applied: Bool, synced: Bool, expectedTargetCount: Int, syncResults: [HostPluginSyncResult],
+    diagnostic: String?
+  ) {
+    self.declaration = declaration
+    self.declarationAction = declarationAction
+    self.applied = applied
+    self.synced = synced
+    self.expectedTargetCount = expectedTargetCount
+    self.syncResults = syncResults
+    self.diagnostic = diagnostic
+  }
+
+  public var ok: Bool {
+    guard applied else { return true }
+    return diagnostic == nil
+      && (!synced
+        || (syncResults.count == expectedTargetCount
+          && syncResults.allSatisfy { $0.outcome?.isSuccess == true }))
+  }
+}
+
+public struct HostPluginRemoveRequest: Equatable, Sendable {
+  public var target: String
+  public var agents: [AgentID]?
+  public var cleanup: HostPluginRemoveCleanup
+  public var apply: Bool
+
+  public init(
+    target: String, agents: [AgentID]? = nil, cleanup: HostPluginRemoveCleanup = .unmanage,
+    apply: Bool = true
+  ) {
+    self.target = target
+    self.agents = agents
+    self.cleanup = cleanup
+    self.apply = apply
+  }
+}
+
+public struct HostPluginRemoveResult: Equatable, Sendable {
+  public let declaration: HostPluginDeclaration
+  public let removedAgents: [AgentID]
+  public let remainingDeclaration: HostPluginDeclaration?
+  public let declarationAction: HostPluginDeclarationAction
+  public let cleanup: HostPluginRemoveCleanup
+  public let applied: Bool
+  public let expectedTargetCount: Int
+  public let hostResults: [HostPluginSyncResult]
+  public let diagnostic: String?
+
+  public init(
+    declaration: HostPluginDeclaration, removedAgents: [AgentID],
+    remainingDeclaration: HostPluginDeclaration?, declarationAction: HostPluginDeclarationAction,
+    cleanup: HostPluginRemoveCleanup, applied: Bool, expectedTargetCount: Int,
+    hostResults: [HostPluginSyncResult], diagnostic: String?
+  ) {
+    self.declaration = declaration
+    self.removedAgents = removedAgents
+    self.remainingDeclaration = remainingDeclaration
+    self.declarationAction = declarationAction
+    self.cleanup = cleanup
+    self.applied = applied
+    self.expectedTargetCount = expectedTargetCount
+    self.hostResults = hostResults
+    self.diagnostic = diagnostic
+  }
+
+  public var ok: Bool {
+    guard diagnostic == nil else { return false }
+    if !applied {
+      return hostResults.allSatisfy {
+        $0.status.drift != .unsupported && $0.status.drift != .unverified
+      }
+    }
+    return declarationAction != .unchanged && hostResults.count == expectedTargetCount
+      && hostResults.allSatisfy { $0.outcome?.isSuccess == true }
+  }
 }

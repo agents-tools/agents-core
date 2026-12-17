@@ -1,0 +1,350 @@
+import AgentsCore
+import AgentsManifest
+import Foundation
+
+extension HostPluginExecutor {
+  /// Validate the complete candidate before publishing the declaration or running host commands.
+  public static func add(
+    _ request: HostPluginAddRequest, scope: InstallScope = .project,
+    environment: RuntimeEnvironment = .init(),
+    runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
+  ) async throws -> HostPluginAddResult {
+    let candidate = try requestedPlugin(request, scope: scope)
+    let store = StateStore(scope: scope, environment: environment)
+    let (baseline, previous) = try mutationBaseline(store, apply: request.apply)
+    let evidence = try baseline.evidence(for: store.declarationURL)
+    var next = previous
+    let index: Int
+    let declaration: HostPluginDeclaration
+    let action: HostPluginDeclarationAction
+    let sameName = declaredPlugins(previous).filter { $0.plugin.name == candidate.name }
+    if let existing = sameName.first {
+      guard
+        try sameName.allSatisfy({ entry in
+          let plugin = entry.plugin
+          return try plugin.selector.normalizedBundlePath == candidate.selector
+            && Set(plugin.agents) == Set(candidate.agents)
+            && plugin.enabled == candidate.enabled
+            && effectiveClaudeScope(plugin, scope) == effectiveClaudeScope(candidate, scope)
+        })
+      else {
+        throw CoreError.invalidState(
+          "Host plugin '\(candidate.name)' is already declared with different settings.")
+      }
+      index = existing.index
+      declaration = existing.plugin
+      action = .unchanged
+    } else {
+      index = next.components.count
+      next.components.append(.hostPlugin(candidate))
+      declaration = candidate
+      action = .added
+    }
+    _ = try store.planDeclaration(next, replacing: previous, prepared: baseline)
+    let all = try mutationTargets(next, store: store)
+    let selected = all.filter { $0.originComponentIndex == index }
+    let locations = HostPluginLocations(environment: environment)
+    let previews = try selected.map { target in
+      if action == .added, let id = target.id,
+        let other = all.first(where: {
+          $0.originComponentIndex != index && $0.ownershipScope == target.ownershipScope
+            && $0.id == id
+        })
+      {
+        throw CoreError.invalidState(
+          "Host plugin conflicts with existing declaration '\(other.name)' for \(target.agent.rawValue) (\(id))."
+        )
+      }
+      if let issue = target.issue { throw CoreError.unsupported(issue.1) }
+      if let claudeScope = target.claudeScope {
+        try locations.validateClaudeAuthority(claudeScope, scope: scope)
+      }
+      let preview = try mutationPreview(target, locations: locations)
+      if preview.status.drift == .unsupported {
+        throw CoreError.unsupported(
+          preview.status.diagnostic ?? "Host plugin cannot be synchronized.")
+      }
+      return preview
+    }
+    func result(_ syncResults: [HostPluginSyncResult], diagnostic: String? = nil)
+      -> HostPluginAddResult
+    {
+      .init(
+        declaration: declaration, declarationAction: action, applied: request.apply,
+        synced: request.sync, expectedTargetCount: request.sync ? declaration.agents.count : 0,
+        syncResults: syncResults, diagnostic: diagnostic)
+    }
+    guard request.apply else { return result(request.sync ? previews.map(previewResult) : []) }
+
+    if action == .added {
+      do {
+        try store.withLock {
+          try publishDeclaration(next, replacing: previous, evidence: evidence, store: store)
+        }
+      } catch is MutationDeclarationChanged {
+        throw CoreError.invalidState("agents.yaml changed during preparation; retry the command.")
+      }
+    }
+    guard request.sync else { return result([]) }
+
+    var results: [HostPluginSyncResult] = []
+    let committedTargets = try mutationTargets(next, store: store)
+    for target in committedTargets where target.originComponentIndex == index {
+      if Task.isCancelled { break }
+      results.append(
+        await applyTarget(
+          target, locations: locations, runner: runner, enforceClaudeAuthority: true))
+    }
+    return result(
+      results, diagnostic: Task.isCancelled ? "Host plugin synchronization was cancelled." : nil)
+  }
+
+  /// Apply the requested host cleanup before publishing the declaration edit.
+  public static func remove(
+    _ request: HostPluginRemoveRequest, scope: InstallScope = .project,
+    environment: RuntimeEnvironment = .init(),
+    runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
+  ) async throws -> HostPluginRemoveResult {
+    guard !request.target.isEmpty else { throw CoreError.invalidState("Specify a host plugin.") }
+    if let agents = request.agents, agents.isEmpty || Set(agents).count != agents.count {
+      throw CoreError.invalidState("Specify distinct host plugin agents.")
+    }
+    let store = StateStore(scope: scope, environment: environment)
+    let (baseline, previous) = try mutationBaseline(store, apply: request.apply)
+    let evidence = try baseline.evidence(for: store.declarationURL)
+    let (index, declaration) = try matchPlugin(request, in: previous, scope: scope)
+    let removed = declaration.agents.filter { request.agents?.contains($0) ?? true }
+    var remaining = declaration
+    remaining.agents.removeAll { removed.contains($0) }
+    if !remaining.agents.contains(.claudeCode) { remaining.claudeScope = nil }
+    let remainingDeclaration = remaining.agents.isEmpty ? nil : remaining
+    let action: HostPluginDeclarationAction = remainingDeclaration == nil ? .removed : .updated
+    var next = previous
+    if let remainingDeclaration {
+      next.components[index] = .hostPlugin(remainingDeclaration)
+    } else {
+      next.components.remove(at: index)
+    }
+    _ = try store.planDeclaration(next, replacing: previous, prepared: baseline)
+    let count = request.cleanup == .unmanage ? 0 : removed.count
+    func result(
+      _ results: [HostPluginSyncResult], action: HostPluginDeclarationAction,
+      diagnostic: String? = nil
+    ) -> HostPluginRemoveResult {
+      .init(
+        declaration: declaration, removedAgents: removed,
+        remainingDeclaration: remainingDeclaration,
+        declarationAction: action, cleanup: request.cleanup, applied: request.apply,
+        expectedTargetCount: count, hostResults: results, diagnostic: diagnostic)
+    }
+
+    var results: [HostPluginSyncResult] = []
+    if request.cleanup != .unmanage {
+      let selected = try mutationTargets(previous, store: store).filter {
+        $0.originComponentIndex == index && removed.contains($0.agent)
+      }
+      let remaining = try mutationTargets(next, store: store)
+      let locations = HostPluginLocations(environment: environment)
+      let removals = selected.map {
+        HostPluginRemoval(
+          target: $0, mode: request.cleanup, remaining: remaining, locations: locations)
+      }
+      let plans = try removals.map { try $0.plan() }
+      if !request.apply { return result(plans.map { previewResult($0.preview) }, action: action) }
+
+      for (removal, plan) in zip(removals, plans) {
+        if Task.isCancelled { break }
+        let attempt = await removal.apply(plan: plan, evidence: evidence, runner: runner)
+        results.append(attempt.result)
+        if attempt.staleDeclaration {
+          return result(results, action: .unchanged, diagnostic: HostPluginRemoval.staleDiagnostic)
+        }
+      }
+    }
+    guard request.apply else { return result([], action: action) }
+
+    let cancelled =
+      "Host plugin removal was cancelled before updating agents.yaml; rerun the same remove command."
+    guard !Task.isCancelled else {
+      return result(results, action: .unchanged, diagnostic: cancelled)
+    }
+    guard results.count == count, results.allSatisfy({ $0.outcome?.isSuccess == true }) else {
+      return result(results, action: .unchanged)
+    }
+    return try store.withLock {
+      do {
+        try publishDeclaration(next, replacing: previous, evidence: evidence, store: store)
+      } catch is CancellationError {
+        return result(results, action: .unchanged, diagnostic: cancelled)
+      } catch is MutationDeclarationChanged {
+        let diagnostic =
+          request.cleanup == .unmanage
+          ? HostPluginRemoval.staleDiagnostic
+          : "Host cleanup succeeded, but agents.yaml changed concurrently; rerun the same remove command."
+        return result(results, action: .unchanged, diagnostic: diagnostic)
+      }
+      return result(results, action: action)
+    }
+  }
+
+  private static func mutationBaseline(_ store: StateStore, apply: Bool) throws
+    -> (StatePrecondition, Declaration)
+  {
+    if apply {
+      do { try store.withLock(createIfMissing: false) {} } catch CoreError.transactionRecovered {
+        // An empty recovery pass completed. Prepare against the recovered declaration.
+      }
+    }
+    return try store.withReadLock {
+      let baseline = try StatePrecondition(store: store)
+      return (baseline, try store.readDeclaration(prepared: baseline))
+    }
+  }
+
+  private static func mutationTargets(_ declaration: Declaration, store: StateStore) throws
+    -> [HostPluginTarget]
+  {
+    try HostPluginTarget.load(
+      declaration: declaration, scope: store.scope, agents: nil, environment: store.environment,
+      allowTemporaryStoredReads: false, propagateRecoveryPending: true)
+  }
+
+  private struct MutationDeclarationChanged: Error {}
+
+  private static func publishDeclaration(
+    _ declaration: Declaration, replacing previous: Declaration,
+    evidence: TargetPrecondition, store: StateStore
+  ) throws {
+    try Task.checkCancellation()
+    let outcome = TransactionOutcome()
+    do {
+      try evidence.validate()
+      let fresh = try StatePrecondition(store: store)
+      guard try evidence.sameGeneration(as: fresh.evidence(for: store.declarationURL)) else {
+        throw MutationDeclarationChanged()
+      }
+      let change = try store.planDeclaration(declaration, replacing: previous, prepared: fresh)
+      let transaction = FileTransaction(store: store, outcome: outcome)
+      try store.stageDeclaration(change, in: transaction, prepared: fresh)
+      try Task.checkCancellation()
+      try transaction.commit()
+    } catch {
+      if outcome.disposition == .unchanged, (try? evidence.validate()) == nil {
+        throw MutationDeclarationChanged()
+      }
+      throw error
+    }
+  }
+
+  private static func requestedPlugin(_ request: HostPluginAddRequest, scope: InstallScope) throws
+    -> HostPluginDeclaration
+  {
+    let agents = Set(request.agents)
+    guard !agents.isEmpty, agents.count == request.agents.count else {
+      throw CoreError.invalidState("Specify distinct host plugin agents.")
+    }
+    guard agents.isSubset(of: HostPluginTarget.supportedAgents) else {
+      throw CoreError.unsupported("One or more requested agents do not support host plugins.")
+    }
+    if case .marketplace(_, let marketplace) = request.selector {
+      guard agents.count == 1 else {
+        throw CoreError.invalidState("A marketplace plugin requires one explicit recipient.")
+      }
+      if marketplace != nil && agents.isDisjoint(with: [.codex, .claudeCode]) {
+        throw CoreError.invalidState("Only Codex and Claude Code accept a marketplace location.")
+      }
+    }
+    if let claudeScope = request.claudeScope {
+      guard agents.contains(.claudeCode),
+        scope == .user ? claudeScope == .user : claudeScope != .user
+      else {
+        throw CoreError.invalidState("Claude Code plugin scope exceeds declaration authority.")
+      }
+    }
+    let selector = try request.selector.normalizedBundlePath
+    let name: String
+    if let supplied = request.name {
+      name = supplied
+    } else {
+      switch selector {
+      case .marketplace(let id, _):
+        name = String(id.prefix(while: { $0 != "@" }))
+      case .bundle(let source, let path):
+        if path != ".", let segment = path.split(separator: "/").last {
+          name = String(segment)
+        } else if source != "." {
+          name = source
+        } else {
+          throw CoreError.invalidState(
+            "Specify --name when adding a bundle at the current project root.")
+        }
+      }
+    }
+    return .init(
+      name: name, selector: selector, agents: request.agents, enabled: request.enabled,
+      claudeScope: request.claudeScope)
+  }
+
+  private static func effectiveClaudeScope(_ plugin: HostPluginDeclaration, _ scope: InstallScope)
+    -> ClaudePluginScope?
+  {
+    plugin.agents.contains(.claudeCode)
+      ? plugin.claudeScope ?? (scope == .user ? .user : .project) : nil
+  }
+
+  private static func declaredPlugins(_ declaration: Declaration)
+    -> [(index: Int, plugin: HostPluginDeclaration)]
+  {
+    declaration.components.enumerated().compactMap { index, component in
+      if case .hostPlugin(let plugin) = component { return (index, plugin) }
+      return nil
+    }
+  }
+
+  private static func matchPlugin(
+    _ request: HostPluginRemoveRequest, in declaration: Declaration, scope: InstallScope
+  ) throws -> (Int, HostPluginDeclaration) {
+    let entries = declaredPlugins(declaration)
+    var matches = entries.filter { $0.plugin.name == request.target }
+    if matches.isEmpty {
+      matches = entries.filter {
+        if case .marketplace(let id, _) = $0.plugin.selector { return id == request.target }
+        return false
+      }
+    }
+    guard !matches.isEmpty else {
+      throw CoreError.notFound(
+        "Host plugin '\(request.target)' is not declared in \(scope.rawValue) scope; agents does not modify unmanaged host plugins."
+      )
+    }
+    if let agents = request.agents {
+      matches = matches.filter { Set(agents).isSubset(of: $0.plugin.agents) }
+      guard !matches.isEmpty else {
+        throw CoreError.notFound(
+          "Host plugin '\(request.target)' is not declared for the requested agent(s) in \(scope.rawValue) scope."
+        )
+      }
+    }
+    guard matches.count == 1, let match = matches.first else {
+      throw CoreError.invalidState(
+        "Host plugin '\(request.target)' matches multiple declarations; specify the exact declaration name or --agent."
+      )
+    }
+    return match
+  }
+
+  private static func previewResult(_ preview: HostPluginPreview) -> HostPluginSyncResult {
+    .init(preview: preview, status: preview.status, outcome: nil, commandsRun: [], diagnostic: nil)
+  }
+}
+
+extension HostPluginSelector {
+  fileprivate var normalizedBundlePath: Self {
+    get throws {
+      if case .bundle(let source, let path) = self {
+        return .bundle(source: source, path: try PathSafety.sanitizeSubpath(path))
+      }
+      return self
+    }
+  }
+}

@@ -14,9 +14,15 @@ struct HostPluginTarget: Sendable {
   let antigravityUserBundlePath: String?
   let marketplaceName: String?
   let marketplaceSource: String?
+  var originComponentIndex: Int?
   var issue: (HostPluginDrift, String)?
   var manifestDisabled = false
   var cursorGit: CursorPluginGitSource?
+  var unresolvedCursorBundle: URL?
+
+  var ownershipScope: [String] {
+    [agent.rawValue, claudeScope?.rawValue ?? scope.rawValue]
+  }
 
   static let supportedAgents: Set<AgentID> = [.codex, .claudeCode, .cursor, .antigravity]
 
@@ -24,7 +30,17 @@ struct HostPluginTarget: Sendable {
     scope: InstallScope, agents: [AgentID]?, environment: RuntimeEnvironment
   ) throws -> [Self] {
     let store = StateStore(scope: scope, environment: environment)
-    let declaration = try store.loadDeclaration()
+    return try load(
+      declaration: store.loadDeclaration(), scope: scope, agents: agents, environment: environment,
+      allowTemporaryStoredReads: true)
+  }
+
+  static func load(
+    declaration: Declaration, scope: InstallScope, agents: [AgentID]?,
+    environment: RuntimeEnvironment, allowTemporaryStoredReads: Bool,
+    propagateRecoveryPending: Bool = false
+  ) throws -> [Self] {
+    let store = StateStore(scope: scope, environment: environment)
     let recipients = Set(agents ?? AgentID.allCases)
     let root = scope == .user ? store.directory : environment.projectDirectory
     #if os(macOS)
@@ -52,15 +68,17 @@ struct HostPluginTarget: Sendable {
         && (condition?.platforms?.contains(platform) ?? true)
     }
     func add(
-      _ components: [ComponentDeclaration], in context: Context, agents selected: Set<AgentID>
+      _ components: [ComponentDeclaration], in context: Context, agents selected: Set<AgentID>,
+      topLevel: Bool = false
     ) {
-      for component in components {
+      for (index, component) in components.enumerated() {
         guard case .hostPlugin(let plugin) = component else { continue }
         for agent in plugin.agents where selected.contains(agent) {
-          targets.append(
-            resolve(
-              plugin, agent: agent, scope: scope, root: context.root,
-              sources: context.declaration.sources, environment: environment))
+          var target = resolve(
+            plugin, agent: agent, scope: scope, root: context.root,
+            sources: context.declaration.sources, environment: environment)
+          target.originComponentIndex = topLevel ? index : nil
+          targets.append(target)
         }
       }
     }
@@ -85,9 +103,14 @@ struct HostPluginTarget: Sendable {
       }
       let bytes: Data?
       if let stored {
-        // Read the exact snapshot whose marker and tree passed stored-source admission.
         bytes = try stored.store.withReadLock {
-          try SourceResolutionSession.withTemporaryRead(store: stored.store) { session in
+          if !allowTemporaryStoredReads {
+            return try BundleStoredSource.readManifest(
+              source: stored.source, discoveryPath: source.path ?? ".", manifest: manifest,
+              store: stored.store, maximumBytes: ManifestLimits.Input.bytes)
+          }
+          // Read the exact snapshot whose marker and tree passed stored-source admission.
+          return try SourceResolutionSession.withTemporaryRead(store: stored.store) { session in
             let snapshot = try session.localSnapshot(
               .init(kind: .local, location: stored.source.path, path: source.path))
             let file = try snapshot.discoveryResource(manifest, recursive: false, optional: true)
@@ -116,18 +139,19 @@ struct HostPluginTarget: Sendable {
     }
     func visit(
       _ use: GroupUseDeclaration, in context: Context, agents selected: Set<AgentID>, depth: Int
-    ) {
+    ) throws {
       let active = selected.filter { permits(use.condition, agent: $0) }
       guard !active.isEmpty else { return }
       let owner: Context?
       if depth >= 64 {
         owner = nil
       } else if let alias = use.source, alias != "." {
-        if let exported = try? producer(alias, from: context),
-          exported.declaration.exports.contains(use.name)
-        {
-          owner = exported
-        } else {
+        do {
+          let exported = try producer(alias, from: context)
+          owner = exported.declaration.exports.contains(use.name) ? exported : nil
+        } catch let error as CoreError where propagateRecoveryPending && error.isRecoveryPending {
+          throw error
+        } catch {
           owner = nil
         }
       } else {
@@ -161,18 +185,18 @@ struct HostPluginTarget: Sendable {
       }
       guard !allowed.isEmpty else { return }
       add(group.components, in: owner, agents: allowed)
-      for nested in group.uses { visit(nested, in: owner, agents: allowed, depth: depth + 1) }
+      for nested in group.uses { try visit(nested, in: owner, agents: allowed, depth: depth + 1) }
     }
     let context = Context(root: root, declaration: declaration)
-    add(declaration.components, in: context, agents: recipients)
-    for use in declaration.uses { visit(use, in: context, agents: recipients, depth: 0) }
+    add(declaration.components, in: context, agents: recipients, topLevel: true)
+    for use in declaration.uses { try visit(use, in: context, agents: recipients, depth: 0) }
 
     var byPlugin: [[String]: [Int]] = [:]
     for index in targets.indices {
       let target = targets[index]
       guard target.issue == nil, let id = target.id else { continue }
       if target.agent == .cursor, target.scope == .user, target.bundle == nil { continue }
-      let key = [target.agent.rawValue, target.claudeScope?.rawValue ?? target.scope.rawValue, id]
+      let key = target.ownershipScope + [id]
       byPlugin[key, default: []].append(index)
     }
     let project = PathSafety.realPath(environment.projectDirectory.path)
@@ -207,34 +231,14 @@ struct HostPluginTarget: Sendable {
     for agent in [AgentID.antigravity, .cursor] {
       let destinations = targets.indices.compactMap { index -> (index: Int, url: URL)? in
         let target = targets[index]
-        guard target.issue == nil, target.agent == agent, let id = target.id,
-          let bundle = target.bundle, let source = PathSafety.realPath(bundle.path)
+        guard target.issue == nil, target.agent == agent,
+          let url = target.localCopyDestination(store: store, project: project)
         else { return nil }
-        let url: URL?
-        switch (agent, scope) {
-        case (.antigravity, .project):
-          guard let project, !PathSafety.isContained(source, in: project) else { return nil }
-          url = try? HostPluginConfigurationRoute.plannedAntigravityBundleURL(id: id, store: store)
-        case (.cursor, .user):
-          url = try? HostPluginConfigurationRoute.plannedCursorBundleURL(id: id, store: store)
-        default:
-          return nil
-        }
-        return url.map { (index, $0) }
+        return (index, url)
       }
       if destinations.count > 1, let parent = destinations.first?.url.deletingLastPathComponent() {
-        var existing = parent
-        while PathSafety.realPath(existing.path) == nil, existing.path != "/" {
-          existing.deleteLastPathComponent()
-        }
-        let caseSensitive = try? existing.resourceValues(forKeys: [
-          .volumeSupportsCaseSensitiveNamesKey
-        ]).volumeSupportsCaseSensitiveNames
-        if caseSensitive != true {
-          let byName = Dictionary(grouping: destinations) {
-            $0.url.lastPathComponent.folding(
-              options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
-          }
+        if Self.localCopyNamesMayFold(in: parent) {
+          let byName = Dictionary(grouping: destinations) { Self.foldedCopyName($0.url) }
           for aliases in byName.values
           where Set(aliases.map { Data($0.url.lastPathComponent.utf8) }).count > 1 {
             for entry in aliases {
@@ -248,6 +252,35 @@ struct HostPluginTarget: Sendable {
       }
     }
     return targets
+  }
+
+  func localCopyDestination(store: StateStore, project: String?) -> URL? {
+    guard let id, let bundle, let source = PathSafety.realPath(bundle.path) else { return nil }
+    switch (agent, scope) {
+    case (.antigravity, .project):
+      guard let project, !PathSafety.isContained(source, in: project) else { return nil }
+      return try? HostPluginConfigurationRoute.plannedAntigravityBundleURL(id: id, store: store)
+    case (.cursor, .user):
+      return try? HostPluginConfigurationRoute.plannedCursorBundleURL(id: id, store: store)
+    default:
+      return nil
+    }
+  }
+
+  static func localCopyNamesMayFold(in parent: URL) -> Bool {
+    var existing = parent
+    while PathSafety.realPath(existing.path) == nil, existing.path != "/" {
+      existing.deleteLastPathComponent()
+    }
+    let caseSensitive = try? existing.resourceValues(forKeys: [
+      .volumeSupportsCaseSensitiveNamesKey
+    ]).volumeSupportsCaseSensitiveNames
+    return caseSensitive != true
+  }
+
+  static func foldedCopyName(_ url: URL) -> String {
+    url.lastPathComponent.folding(
+      options: [.caseInsensitive], locale: Locale(identifier: "en_US_POSIX"))
   }
 
   private static func storedProducer(declared: URL, physical: URL, store: StateStore)
@@ -356,7 +389,10 @@ struct HostPluginTarget: Sendable {
           let admitted = PathSafety.realPath(sourceRoot.path),
           PathSafety.isContained(real, in: admitted)
         else {
-          return target(issue: (.unverified, "The contained plugin bundle could not be read."))
+          var unresolved = target(
+            issue: (.unverified, "The contained plugin bundle could not be read."))
+          if agent == .cursor, scope == .user { unresolved.unresolvedCursorBundle = bundle }
+          return unresolved
         }
         if agent == .cursor {
           guard let manifest = try HostPluginLocations.cursorManifest(at: bundle) else {

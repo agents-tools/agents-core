@@ -22,6 +22,45 @@ package enum HostPluginConfigurationRoute {
     }
   }
 
+  package struct AntigravityBundleRemoval: Sendable {
+    package let id: String
+    package let source: URL
+
+    package init(id: String, source: URL) {
+      self.id = id
+      self.source = source
+    }
+
+    package func evidence(at destination: URL, store: StateStore) throws
+      -> (bundle: TargetPrecondition, source: TargetPrecondition?)
+    {
+      try HostPluginConfigurationRoute.antigravityProject.requireProjectAuthority(
+        destination, store: store)
+      try HostPluginConfigurationRoute.validateAntigravityBundleSpelling(id: id, at: destination)
+      try HostPluginConfigurationRoute.validateAntigravityBundleOverlap(
+        source: source, project: store.environment.projectDirectory, destination: destination)
+      let bundle = try TargetPrecondition(destination)
+      guard bundle.exists else { return (bundle, nil) }
+
+      let sourceEvidence = try TargetPrecondition(source)
+      guard let project = PathSafety.realPath(store.environment.projectDirectory.path),
+        let physicalSource = PathSafety.realPath(source.path),
+        !PathSafety.isContained(physicalSource, in: project),
+        bundle.snapshot?.identity.isDirectory == true,
+        try HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: destination),
+        try FileHash.folderHash(destination) == FileHash.folderHash(source),
+        try FileHash.executableFlags(destination) == FileHash.executableFlags(source)
+      else {
+        throw CoreError.unsupported(
+          "The local Antigravity bundle is not an unchanged managed copy of the external source.")
+      }
+      try PathSafety.validateCopyLinks(destination)
+      try bundle.validate()
+      try sourceEvidence.validate()
+      return (bundle, sourceEvidence)
+    }
+  }
+
   private static func antigravityBundleRoute(id: String) throws -> NativeTargetRoute {
     try .named(.antigravityLocalPlugin, scope: .project, name: id)
   }
@@ -167,7 +206,7 @@ package enum HostPluginConfigurationRoute {
   }
 
   package static func withCodexCommandLocks<Result>(
-    stores: [StateStore], _ command: () async -> Result
+    stores: [StateStore], _ command: () async throws -> Result
   ) async throws -> Result {
     guard !TransactionLockContext.isHeld else {
       throw CoreError.invalidState("host commands require an unlocked StateStore")
@@ -195,30 +234,50 @@ package enum HostPluginConfigurationRoute {
     let descriptors = CommandDescriptors(locks.map(\.fileDescriptor))
     // An inherited task-local binding can live past this scope. Clear it before closing the FDs.
     defer { descriptors.values.withLock { $0.removeAll() } }
-    return await $commandDescriptors.withValue(descriptors) {
-      await command()
+    return try await $commandDescriptors.withValue(descriptors) {
+      try await command()
     }
   }
 
   package func edit(
     store: StateStore, maximumFileBytes: Int,
     antigravityCopy: AntigravityBundleCopy? = nil,
+    antigravityRemoval: AntigravityBundleRemoval? = nil,
+    declarationEvidence: TargetPrecondition? = nil,
     checkpoint: @escaping (String) throws -> Void = { _ in },
     transform: (Data?) throws -> Data?
   ) throws {
     try requireScope(store)
-    guard antigravityCopy == nil || self == .antigravityProject else {
-      throw CoreError.unsupported("Local bundle copies require Antigravity project settings.")
+    let bundleID = antigravityCopy?.id ?? antigravityRemoval?.id
+    guard bundleID == nil || self == .antigravityProject else {
+      throw CoreError.unsupported("Local bundle changes require Antigravity project settings.")
     }
-    let bundleRoute = try antigravityCopy.map { try Self.antigravityBundleRoute(id: $0.id) }
+    let bundleRoute = try bundleID.map { try Self.antigravityBundleRoute(id: $0) }
     var footprint: Set<NativeTargetRoute> = [route(store.scope)]
     if let bundleRoute { footprint.insert(bundleRoute) }
     try store.withLock(footprint: footprint) {
+      if let declarationEvidence {
+        try Task.checkCancellation()
+        try declarationEvidence.validate()
+      }
       let target = try checkedTarget(store, forMutation: true)
       let before = try TargetPrecondition.readingFile(
         target.url, maximumFileBytes: maximumFileBytes)
-      let after = try transform(before.bytes)
       let transaction = FileTransaction(store: store, checkpoint: checkpoint)
+      if let declarationEvidence { transaction.requireUnchanged(since: declarationEvidence) }
+      var deletesBundle = false
+      if let antigravityRemoval, let bundleRoute {
+        let bundle = try store.nativeTarget(for: bundleRoute)
+        let evidence = try antigravityRemoval.evidence(at: bundle.url, store: store)
+        if let source = evidence.source {
+          try transaction.delete(bundle.url, expecting: evidence.bundle)
+          transaction.requireUnchanged(since: source)
+          deletesBundle = true
+        } else {
+          transaction.requireUnchanged(since: evidence.bundle)
+        }
+      }
+      let after = try transform(before.bytes)
       if let antigravityCopy, let bundleRoute {
         let bundle = try store.nativeTarget(for: bundleRoute)
         try requireProjectAuthority(bundle.url, store: store)
@@ -234,11 +293,12 @@ package enum HostPluginConfigurationRoute {
       }
       if let after, after != before.bytes {
         try transaction.replace(target.url, with: .data(after), expecting: before.evidence)
-      } else if antigravityCopy != nil {
+      } else if antigravityCopy != nil || deletesBundle {
         transaction.requireUnchanged(since: before.evidence)
       } else {
         return
       }
+      if declarationEvidence != nil { try Task.checkCancellation() }
       try transaction.commit()
     }
   }
