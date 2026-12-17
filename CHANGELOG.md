@@ -6,6 +6,23 @@ publication follows the [release checklist](Documentation/Reference/Release.md).
 
 ## Unreleased
 
+## 0.4.0
+
+### Added
+
+- Add `HostPluginMutations.add` and `HostPluginMutations.remove` along with
+  `HostPluginAddRequest`, `HostPluginAddResult`, `HostPluginRemoveRequest`,
+  `HostPluginRemoveResult`, `HostPluginDeclarationAction`,
+  `HostPluginRemoveCleanup` and `HostPluginOutcome.isSuccess` for declarative
+  `agents.yaml` host plugin additions and removals, including dry-run previews,
+  optional sync skipping and ownership-checked disable or uninstall cleanup.
+
+### Changed
+
+- Add `.uninstalled` to `HostPluginOutcome` to represent completed host plugin
+  uninstall operations. Update exhaustive switches over `HostPluginOutcome` to
+  handle `.uninstalled` or migrate to `HostPluginOutcome.isSuccess`.
+
 ## 0.3.9
 
 ### Changed
