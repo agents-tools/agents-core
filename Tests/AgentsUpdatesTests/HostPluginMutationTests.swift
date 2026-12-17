@@ -1090,6 +1090,41 @@ extension HostPluginMutationTests {
     #expect(await runner.calls.isEmpty)
   }
 
+  @Test(arguments: ["work/Review", "Work/review"])
+  func codexUninstallRefusesDifferentlySpelledCacheDirectories(_ sibling: String) async throws {
+    let fixture = try HostPluginFixture()
+    let pluginAlias = sibling == "work/Review"
+    let declaration = "{kind: hostPlugin, name: review, pluginId: review@work, agents: [codex]}"
+    let upperPlugin = "{kind: hostPlugin, name: Review, pluginId: Review@work, agents: [codex]}"
+    try fixture.declare(
+      "components:\n  - \(declaration)\n" + (pluginAlias ? "  - \(upperPlugin)\n" : ""),
+      scope: .user)
+    try fixture.codexBundle(sibling + "/1")
+    let store = StateStore(scope: .user, environment: fixture.environment)
+    let original = try Data(contentsOf: store.declarationURL)
+    let cache = fixture.home.appendingPathComponent(".codex/plugins/cache")
+    let siblingManifest = cache.appendingPathComponent(sibling + "/1/.codex-plugin/plugin.json")
+    let contents = try Data(contentsOf: siblingManifest)
+    let aliases = FileManager.default.fileExists(
+      atPath: cache.appendingPathComponent("work/review").path)
+    let runner = RecordingHostRunner { _, _ in .failed }
+
+    let result = try await HostPluginExecutor.remove(
+      .init(target: "review", cleanup: .uninstall), scope: .user,
+      environment: fixture.environment, runner: runner)
+
+    if aliases {
+      #expect(!result.ok && result.declarationAction == .unchanged)
+      #expect(result.hostResults.first?.status.drift == .unverified)
+      #expect(try Data(contentsOf: store.declarationURL) == original)
+    } else {
+      #expect(result.ok && result.hostResults.first?.outcome == .unchanged)
+      #expect(try fixture.declaredPlugins(.user).map(\.name) == (pluginAlias ? ["Review"] : []))
+    }
+    #expect(await runner.calls.isEmpty)
+    #expect(try Data(contentsOf: siblingManifest) == contents)
+  }
+
   @Test func codexUninstallReadbackRejectsMalformedCacheLeftByVendor() async throws {
     let fixture = try HostPluginFixture()
     try fixture.marketplace(.codex, scope: .user)

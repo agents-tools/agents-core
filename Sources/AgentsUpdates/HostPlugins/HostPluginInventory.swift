@@ -271,11 +271,21 @@ struct HostPluginLocations: Sendable {
     guard parts.count == 2, parts.allSatisfy(HostPluginDocuments.safeID) else {
       return .unverifiable
     }
+    func exactDirectory(_ name: String, in parent: DirectoryHandle) throws -> DirectoryHandle? {
+      guard let directory = try parent.directory(name) else { return nil }
+      guard try parent.names().contains(where: { $0.utf8.elementsEqual(name.utf8) }) else {
+        throw CoreError.unsafePath("Codex cache directory aliases a differently spelled entry.")
+      }
+      return directory
+    }
+
     do {
       guard
-        let plugin = try DirectoryHandle.readDirectoryIfPresent(
+        let cache = try DirectoryHandle.readDirectoryIfPresent(
           at: codexUser.resolvingSymlinksInPath()
-        )?.directory("plugins")?.directory("cache")?.directory(parts[1])?.directory(parts[0])
+        )?.directory("plugins")?.directory("cache"),
+        let marketplace = try exactDirectory(parts[1], in: cache),
+        let plugin = try exactDirectory(parts[0], in: marketplace)
       else { return .absent }
       let versions = try plugin.names()
       for version in versions {
