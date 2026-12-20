@@ -64,9 +64,7 @@ rendered and checked locally with the github-readme-design toolchain against
 `profile/catalog.json`. The catalog's light-page icon resolves to this
 checkout's framework logo SVG at `.github/assets/logo/logo.svg`.
 
-Follow the toolchain's [local renderer commands][toolchain], selecting repository
+Follow the local `github-readme-design` renderer commands, selecting repository
 `agents-core` and output directory `.github/assets/social-preview`. Keep temporary
 inputs under ignored `.build/`, review and commit the rendered PNG, then remove
 the temporary inputs.
-
-[toolchain]: https://github.com/showxu/skills/blob/master/skills/github-readme-design/references/renderers.md

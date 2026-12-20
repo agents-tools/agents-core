@@ -435,10 +435,9 @@ with Python 3 for the loopback HTTP fixture and Perl through Git.
 
 Render and check the committed
 [social preview](.github/assets/social-preview/social-preview.png) locally with
-the github-readme-design toolchain against `agents-tools/.github`'s DESIGN,
+the local `github-readme-design` toolchain against `agents-tools/.github`'s DESIGN,
 fonts and catalog, using this repository's framework logo. Follow the
-[local renderer commands](https://github.com/showxu/skills/blob/master/skills/github-readme-design/references/renderers.md)
-and [repository inputs](Documentation/Reference/Presentation.md#social-preview),
+local renderer commands and [repository inputs](Documentation/Reference/Presentation.md#social-preview),
 then commit the resulting assets.
 
 All workflows run on branch pushes and PRs; only source policy reruns on PR
