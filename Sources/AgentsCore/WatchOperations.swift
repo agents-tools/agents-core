@@ -407,12 +407,15 @@ public struct WatchOperations: Sendable {
       in: declaration, sourceID: id, path: selection.path ?? parsed.path,
       environment: environment, matchUniqueSource: true)
     let name = alias ?? existing ?? declaration.derivedAlias(for: parsed.location)
-    if let current = declaration.sources[name],
-      try current.identity(environment: environment) != id
-    {
-      throw CoreError.invalidSource("source alias already refers to another source: \(name)")
+    var declared = selection.applied(to: existing.flatMap { declaration.sources[$0] } ?? parsed)
+    if let current = declaration.sources[name] {
+      guard try current.identity(environment: environment) == id else {
+        throw CoreError.invalidSource("source alias already refers to another source: \(name)")
+      }
+      declared.path = try declaration.sourcePathForAddition(
+        declared.path, replacing: current, alias: name,
+        allowsRootChange: argument.location == name || (alias == nil && existing == name))
     }
-    let declared = selection.applied(to: existing.flatMap { declaration.sources[$0] } ?? parsed)
     declaration.sources[name] = declared
     declaration.watch = Array(Set((declaration.watch ?? []) + [name])).sorted()
     try declaration.validate(environment: environment)

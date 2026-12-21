@@ -338,7 +338,7 @@ public enum HostPluginExecutor {
             }
           }
           if target.agent == .claudeCode, let catalog = target.marketplaceName,
-            inventory.claudeMarketplaces[catalog]?.kind == .directory
+            let marketplace = inventory.claudeMarketplaces[catalog], marketplace.kind == .directory
           {
             let manifest = try HostPluginLocations.claudeManifest(at: bundle)
             let desired =
@@ -355,6 +355,24 @@ public enum HostPluginExecutor {
                 _ = try declaredBundleDigest(bundle)
                 refresh =
                   "Installed version \(installed) does not match declared version \(desired)."
+              }
+            } else if let origin = marketplace.origin,
+              let headCommit = claudeMarketplaceHead(origin)
+            {
+              let headShort = String(headCommit.prefix(12))
+              guard observed?.claudeInstallationCount == 1,
+                let installed = observed?.claudeInstalledGitCommitSha
+                  ?? HostPluginDocuments.claudeCommit(
+                    observed?.claudeInstalledRowVersion, length: 12)
+              else {
+                return report(
+                  .unverified, "The installed Claude Code plugin commit could not be verified.")
+              }
+              if installed != headCommit && installed != headShort {
+                _ = try declaredBundleDigest(bundle)
+                let installedShort = String(installed.prefix(12))
+                refresh =
+                  "Installed commit \(installedShort) does not match marketplace commit \(headShort)."
               }
             }
           }
@@ -579,6 +597,17 @@ public enum HostPluginExecutor {
     }
     guard let actual = origin(observed) else { return observed == expected }
     return actual == origin(expected)
+  }
+
+  private static func claudeMarketplaceHead(_ origin: String) -> String? {
+    guard let path = PathSafety.realPath(origin),
+      let output = try? ProcessRunner.isolatedGit(
+        ["rev-parse", "--show-prefix", "--verify", "HEAD^{commit}"],
+        in: URL(fileURLWithPath: path, isDirectory: true)),
+      output.exitCode == 0, output.stdout.hasPrefix("\n")
+    else { return nil }
+    // The empty prefix establishes that HEAD belongs to the marketplace directory.
+    return HostPluginDocuments.claudeCommit(output.stdout.trimmingCharacters(in: .newlines))
   }
 
   static func applyTarget(

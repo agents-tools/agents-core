@@ -135,4 +135,14 @@ package struct SourceSelection: Equatable, Sendable {
     if let path { result.path = path }
     return result
   }
+
+  /// Applies selectors to a matching alias and keeps its authored path for an equivalent root.
+  package func inheriting(from prior: SourceDeclaration) throws -> SourceDeclaration {
+    var result = applied(to: prior)
+    let requestedPath = path ?? source.path
+    let requestedRoot = try PathSafety.sanitizeSubpath(requestedPath ?? ".")
+    let priorRoot = try PathSafety.sanitizeSubpath(prior.path ?? ".")
+    result.path = requestedRoot == priorRoot ? prior.path : requestedPath
+    return result
+  }
 }

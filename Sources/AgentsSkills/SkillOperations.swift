@@ -214,12 +214,8 @@ public enum SkillOperations {
 
 extension SkillOperations {
   package static func inspect(
-    _ options: AddOptions, declaration: Declaration, acquisitions: GitAcquisitionCaptures? = nil
-  ) throws -> (SourceDeclaration, String, [Skill]) {
-    let argument = try SourceArgument(options.source).selection(
-      in: declaration, requirement: options.sourceRequirement, path: options.path,
-      environment: options.environment)
-    let source = argument.applied(to: argument.source)
+    _ options: AddOptions, source: SourceDeclaration, acquisitions: GitAcquisitionCaptures
+  ) throws -> (String, [Skill]) {
     if options.mode == .edit, source.kind != .local || source.requirement != nil {
       throw CoreError.invalidSource("edit requires a local source with no requirement")
     }
@@ -254,7 +250,7 @@ extension SkillOperations {
         return (found.id, available)
       }
       try policy.validate()
-      return (source, id, available)
+      return (id, available)
     }
   }
 }
