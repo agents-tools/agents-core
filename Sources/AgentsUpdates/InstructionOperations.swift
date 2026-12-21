@@ -35,6 +35,7 @@ extension InstructionOperations {
     let store = StateStore(scope: options.scope, environment: options.environment)
     let organization = try OrganizationPolicySnapshot(store: store)
     try organization.admit()
+    let automatic = options.names.isEmpty && !options.all
     let (digest, initial, available, id, alias) = try store.withReadLock {
       let declaration = try store.readDeclaration()
       let digest = try store.declarationDocument(prepared: nil)?.digest ?? "absent"
@@ -58,29 +59,48 @@ extension InstructionOperations {
           environment: options.environment)
         var source = selection.applied(to: selection.source)
         id = try source.identity(environment: options.environment)
-        let existing = try argument.existingAlias(
-          in: declaration, sourceID: id, path: source.path, environment: options.environment)
-        let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
-        if let prior = declaration.sources[name] {
-          guard try prior.identity(environment: options.environment) == id else {
-            throw CoreError.invalidSource("source alias already refers to another source")
-          }
-          let path = try declaration.sourcePathForAddition(
-            source.path, replacing: prior, alias: name, allowsRootChange: argument.location == name)
-          source = selection.applied(to: prior)
-          source.path = path
+        func discover(_ source: SourceDeclaration) throws -> [InstructionUnit] {
+          try organization.requireSource(
+            source, reference: options.alias ?? "instruction source", in: store)
+          return try inspectSource(
+            source, store: store, acquisitions: acquisitions.freshAdmission())
         }
-        try organization.requireSource(
-          source, reference: options.alias ?? "instruction source", in: store)
-        available = try inspectSource(
-          source, store: store, acquisitions: acquisitions.freshAdmission())
-        next.sources[name] = source
-        alias = name
+        if options.listOnly {
+          available = try discover(source)
+          alias = nil
+        } else {
+          let existing = try argument.existingAlias(
+            in: declaration, sourceID: id, path: source.path, environment: options.environment)
+          let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
+          let prior = declaration.sources[name]
+          let matchesPrior =
+            try prior.map { try $0.identity(environment: options.environment) == id }
+            ?? true
+          let requestedPath = source.path
+          if let prior, matchesPrior {
+            source = selection.applied(to: prior)
+            source.path = requestedPath
+          }
+          let discovered = try automatic ? discover(source) : nil
+          if discovered == nil || discovered?.count == 1 {
+            guard matchesPrior else {
+              throw CoreError.invalidSource("source alias already refers to another source")
+            }
+            if let prior {
+              source.path = try declaration.sourcePathForAddition(
+                requestedPath, replacing: prior, alias: name,
+                allowsRootChange: argument.location == name)
+            }
+            next.sources[name] = source
+          }
+          available = try discovered ?? discover(source)
+          alias = name
+        }
       }
       try organization.validate()
       return (digest, next, available, id, alias)
     }
-    if options.listOnly || (options.names.isEmpty && !options.all && available.count > 1) {
+    if options.listOnly || (automatic && available.count > 1) {
       return InstructionAddOutcome(sourceID: id, available: available, result: nil)
     }
     let selected =
@@ -110,7 +130,7 @@ extension InstructionOperations {
           sourceID: id, available: available, result: try prepared.apply().report.instructions)
       }
     } catch let error as LinkError {
-      if !delivered, options.names.isEmpty, !options.all,
+      if !delivered, automatic,
         case .missing(let missing, _) = error,
         missing == "instruction '\(selected[0].record.name)'"
       {

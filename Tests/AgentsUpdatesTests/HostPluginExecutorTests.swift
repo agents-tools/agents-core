@@ -2309,10 +2309,10 @@ extension HostPluginExecutorTests {
     }
   }
 
-  @Test(arguments: [ClaudePluginScope.user, .project, .local])
-  func claudeVersionlessDirectoryRefreshTracksSelectedCommit(_ selection: ClaudePluginScope)
-    async throws
-  {
+  @Test(arguments: [ClaudePluginScope.user, .project, .local], [false, true])
+  func claudeVersionlessDirectoryRefreshTracksSelectedCommit(
+    _ selection: ClaudePluginScope, detached: Bool
+  ) async throws {
     let fixture = try HostPluginFixture()
     let scope: InstallScope = selection == .user ? .user : .project
     let pack = try fixture.declareVersionlessClaudePlugin(selection: selection)
@@ -2322,6 +2322,7 @@ extension HostPluginExecutorTests {
     try FixtureGit.run(pack, ["add", "."])
     try FixtureGit.run(pack, ["commit", "-m", "advance marketplace"])
     let head = try gitHead(pack)
+    if detached { try FixtureGit.run(pack, ["checkout", "--detach", head]) }
     let oldShort = String(old.prefix(12))
     let headShort = String(head.prefix(12))
     let installed = try fixture.claudeCache(oldShort)
@@ -2460,12 +2461,18 @@ extension HostPluginExecutorTests {
     }
   }
 
-  @Test(arguments: ["nonGit", "parentGit", "unborn"])
+  @Test(arguments: ["nonGit", "parentGit", "unborn", "invalidHead"])
   func claudeVersionlessDirectoryWithoutOwnCommitStaysCurrent(_ origin: String) throws {
     let fixture = try HostPluginFixture()
     let pack = try fixture.declareVersionlessClaudePlugin(selection: .user)
     if origin == "parentGit" { try initGitRepo(fixture.project) }
     if origin == "unborn" { try FixtureGit.initialize(pack, branch: "master") }
+    if origin == "invalidHead" {
+      try initGitRepo(pack)
+      let missingCommit = String(repeating: "a", count: 40)
+      try fixture.write(missingCommit + "\n", at: pack.appendingPathComponent(".git/HEAD"))
+      #expect(try gitHead(pack) == missingCommit)
+    }
     let installed = try fixture.claudeCache("unknown")
     try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: installed)])
 

@@ -31,6 +31,7 @@ extension SkillOperations {
     }
     let store = StateStore(scope: options.scope, environment: options.environment)
     let organization = try OrganizationPolicySnapshot(store: store)
+    let automatic = options.skillNames.isEmpty && !options.all
     let (declaration, digest, ledger, source, id, available, alias) = try store.withReadLock {
       let declaration = try store.readDeclaration()
       let digest = try store.declarationDocument(prepared: nil)?.digest ?? "absent"
@@ -42,8 +43,13 @@ extension SkillOperations {
         try organization.requireSource(
           source, reference: options.alias ?? "skill source", in: store)
       }
+      func discover() throws -> (id: String, skills: [Skill]) {
+        try SkillOperations.inspect(
+          options, source: source, acquisitions: acquisitions.freshAdmission())
+      }
+      let discovered = try (options.listOnly || automatic) ? discover() : nil
       var alias: String?
-      if !options.listOnly {
+      if !options.listOnly && (discovered == nil || discovered?.skills.count == 1) {
         let id = try source.identity(environment: options.environment)
         let existing = try argument.existingAlias(
           in: declaration, sourceID: id, path: source.path, environment: options.environment)
@@ -57,15 +63,14 @@ extension SkillOperations {
         }
         alias = name
       }
-      let (id, available) = try SkillOperations.inspect(
-        options, source: source, acquisitions: acquisitions.freshAdmission())
+      let (id, available) = try discovered ?? discover()
       try organization.validate()
       return (declaration, digest, try store.readLedger(), source, id, available, alias)
     }
-    guard let alias, !options.skillNames.isEmpty || options.all || available.count <= 1 else {
+    if options.listOnly || (automatic && available.count > 1) {
       return AddOutcome(source: source, sourceID: id, availableSkills: available, installed: [])
     }
-    guard !available.isEmpty else {
+    guard let alias, !available.isEmpty else {
       throw CoreError.notFound("no skills found in " + source.location)
     }
     var next = declaration
@@ -135,7 +140,7 @@ extension SkillOperations {
     var request = UpdateRequest(
       operation: .declaration(next), kinds: [.skills], names: names,
       expectedDeclarationDigest: digest)
-    if options.skillNames.isEmpty && !options.all {
+    if automatic {
       request.automaticSkill = (id, available[0].name)
     }
     return try UpdateOperations.withDomainUpdate(

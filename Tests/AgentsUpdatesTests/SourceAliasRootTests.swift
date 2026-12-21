@@ -30,6 +30,25 @@ struct SourceAliasRootTests {
         #expect(result.installed.map(\.skill) == ["demo"])
       }
     }
+
+    func addWithoutNames(in fixture: UpdateFixture, all: Bool = false) throws -> [String] {
+      switch self {
+      case .instruction:
+        let result = try InstructionOperations.add(
+          .init(
+            source: "shared@path:nested", all: all, agents: [.codex], scope: fixture.store.scope,
+            environment: fixture.environment))
+        #expect(result.result == nil)
+        return result.available.map(\.record.name).sorted()
+      case .skill:
+        let result = try SkillOperations.add(
+          .init(
+            source: "shared@path:nested", agents: [.codex], scope: fixture.store.scope,
+            mode: .copy, all: all, environment: fixture.environment))
+        #expect(result.installed.isEmpty)
+        return result.availableSkills.map(\.name).sorted()
+      }
+    }
   }
 
   static let references = [
@@ -145,6 +164,49 @@ struct SourceAliasRootTests {
         environment: fixture.environment))
     #expect(result.availableSkills.map(\.description) == ["Nested skill"])
     #expect(result.installed.isEmpty)
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test func instructionListingCanInspectAnotherRootWithoutChangingTheAlias() throws {
+    let fixture = try sourceFixture(reference: "hostPlugin")
+    let before = try fixture.snapshot()
+    let result = try InstructionOperations.add(
+      .init(
+        source: "shared@path:nested", listOnly: true, scope: fixture.store.scope,
+        environment: fixture.environment))
+    #expect(result.available.map(\.record.name) == ["rules"])
+    #expect(result.result == nil)
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test(arguments: Operation.allCases)
+  func unselectedSourcesWithMultipleItemsReturnChoices(_ operation: Operation) throws {
+    let fixture = try sourceFixture(reference: "hostPlugin")
+    try fixture.write(
+      "---\nname: extra\ndescription: Another skill\n---\n\nAnother skill\n",
+      to: fixture.repo.appendingPathComponent("nested/skills/extra/SKILL.md"))
+    try fixture.write(
+      "---\ndescription: More rules\n---\n# More\n\nMore rules\n",
+      to: fixture.repo.appendingPathComponent("nested/instructions/more.md"))
+    let before = try fixture.snapshot()
+    let expected = operation == .instruction ? ["more", "rules"] : ["demo", "extra"]
+    #expect(try operation.addWithoutNames(in: fixture) == expected)
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test(arguments: Operation.allCases, [false, true])
+  func singleItemAdditionsRejectChangesToTheReferencedAlias(_ operation: Operation, all: Bool)
+    throws
+  {
+    let fixture = try sourceFixture(reference: "hostPlugin")
+    let before = try fixture.snapshot()
+    #expect(
+      throws: CoreError.invalidSource(
+        "source alias 'shared' is already used at '.' and cannot be changed to 'nested'. Declare a separate source alias for the new subpath."
+      )
+    ) {
+      _ = try operation.addWithoutNames(in: fixture, all: all)
+    }
     #expect(try fixture.snapshot() == before)
   }
 

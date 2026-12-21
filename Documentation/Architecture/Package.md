@@ -578,13 +578,13 @@ checked when the declaration requests enablement:
   executable bits. Internal symbolic links are expanded for this comparison;
   escaping, dangling, and cyclic links in a declared copy source are rejected.
   Codex project sync does not refresh user caches.
-- Claude Code directory marketplaces use the source plugin manifest version,
-  falling back to the marketplace entry's version. A same-version directory
-  plugin is live even when its skill files change. If neither declares a
-  version and the marketplace has a resolvable Git `HEAD`, freshness compares
-  that commit with the selected installation row's `gitCommitSha` or its
-  12-character commit version. Installation matching uses the exact scope
-  and project.
+- For source-backed Claude Code bundles in directory marketplaces, freshness
+  uses the source plugin manifest version, falling back to the marketplace
+  entry's version. A same-version directory plugin is live even when its skill
+  files change. If neither declares a version and the marketplace has a
+  resolvable Git `HEAD`, freshness compares that commit with the selected
+  installation row's `gitCommitSha` or its 12-character commit version.
+  Installation matching uses the exact scope and project.
 
 Antigravity project discovery only admits bundles that resolve inside the
 project. Sync registers in-project bundles by relative path and copies
