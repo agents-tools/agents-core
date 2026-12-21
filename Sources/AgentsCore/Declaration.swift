@@ -508,6 +508,33 @@ public struct Declaration: Equatable, Sendable {
 }
 
 extension Declaration {
+  package func sourcePathForAddition(
+    _ path: String?, replacing prior: SourceDeclaration, alias: String, allowsRootChange: Bool
+  ) throws -> String? {
+    let priorRoot = try PathSafety.sanitizeSubpath(prior.path ?? ".")
+    let newRoot = try PathSafety.sanitizeSubpath(path ?? ".")
+    if priorRoot == newRoot { return prior.path }
+    guard allowsRootChange else {
+      throw CoreError.invalidSource("source alias already refers to another source")
+    }
+    guard !referencesSource(alias) else {
+      throw CoreError.invalidSource(
+        "source alias '\(alias)' is already used at '\(priorRoot)' and cannot be changed to '\(newRoot)'. Declare a separate source alias for the new subpath."
+      )
+    }
+    return path
+  }
+
+  private func referencesSource(_ alias: String) -> Bool {
+    watch?.contains(alias) == true
+      || uses.contains { $0.source == alias }
+      || components.contains { $0.referencesSource(alias) }
+      || groups.contains { group in
+        group.uses.contains { $0.source == alias }
+          || group.components.contains { $0.referencesSource(alias) }
+      }
+  }
+
   /// The alias a newly declared source receives: the location's last path component,
   /// prefixed by preceding components and then numbered while another source holds it.
   package func derivedAlias(for location: String) -> String {

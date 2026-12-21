@@ -353,6 +353,29 @@ public enum ComponentDeclaration: Equatable, Sendable {
 
   case hostPlugin(HostPluginDeclaration)
 
+  func referencesSource(_ alias: String) -> Bool {
+    switch self {
+    case .skills(let source, _), .plugin(_, _, let source, _, _, _, _, _, _):
+      return source == alias
+    case .instructions(let instructions):
+      return instructions.sectionReferences.contains { $0.source == alias }
+        || instructions.prompts.contains { entry in
+          entry.prompt.sectionReferences.contains { $0.source == alias }
+        }
+    case .mcpServer(_, .stdio(let run), _, _, _, _), .hook(_, _, let run, _, _, _, _, _),
+      .lspServer(_, let run, _, _, _, _, _):
+      return run.executableSource == alias || run.workingDirectory?.source == alias
+    case .subagent(_, _, let prompt, _, _, _, _, _), .command(_, _, let prompt, _, _, _, _):
+      if case .file(let resource) = prompt { return resource.source == alias }
+      return false
+    case .hostPlugin(let plugin):
+      if case .bundle(let source, _) = plugin.selector { return source == alias }
+      return false
+    case .mcpServer, .permissions, .ignore:
+      return false
+    }
+  }
+
   public var kind: DeclaredComponentKind {
     switch self {
     case .skills: .skills

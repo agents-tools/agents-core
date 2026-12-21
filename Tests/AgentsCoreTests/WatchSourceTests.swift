@@ -116,6 +116,43 @@ struct WatchSourceTests {
     #expect(!FileManager.default.fileExists(atPath: fixture.mirror.path))
   }
 
+  @Test(arguments: ["alias", "identity", "location"])
+  func changingAUsedRootDoesNotWriteWatchState(_ input: String) throws {
+    let fixture = try WatchGitFixture()
+    var declaration = try fixture.store.loadDeclaration()
+    declaration.components = [.skills(source: "source", .init(select: .all))]
+    try fixture.store.save(declaration: declaration, ledger: ResolvedLedger())
+    let before = try fixture.stateBytes()
+    let location =
+      input == "alias" ? "source" : input == "identity" ? fixture.id : fixture.repo.path
+
+    #expect(
+      throws: CoreError.invalidSource(
+        "source alias 'source' is already used at '.' and cannot be changed to 'rules'. Declare a separate source alias for the new subpath."
+      )
+    ) {
+      try fixture.watch.add(location + "@path:rules", environment: fixture.environment)
+    }
+    #expect(try fixture.stateBytes() == before)
+    #expect(!FileManager.default.fileExists(atPath: fixture.mirror.path))
+  }
+
+  @Test func anExistingSubscriptionKeepsItsRoot() throws {
+    let fixture = try WatchGitFixture()
+    _ = try fixture.watch.add("source", path: "./", environment: fixture.environment)
+    #expect(try fixture.store.loadDeclaration().sources["source"]?.path == nil)
+    let before = try fixture.stateBytes()
+
+    #expect(
+      throws: CoreError.invalidSource(
+        "source alias 'source' is already used at '.' and cannot be changed to 'rules'. Declare a separate source alias for the new subpath."
+      )
+    ) {
+      try fixture.watch.add("source", path: "rules", environment: fixture.environment)
+    }
+    #expect(try fixture.stateBytes() == before)
+  }
+
   @Test func declaredIdentityIsPlannedBeforeGit() throws {
     let fixture = try WatchGitFixture()
     let before = try fixture.stateBytes()

@@ -62,14 +62,13 @@ extension InstructionOperations {
           in: declaration, sourceID: id, path: source.path, environment: options.environment)
         let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
         if let prior = declaration.sources[name] {
-          let sameRoot =
-            try PathSafety.sanitizeSubpath(prior.path ?? ".")
-            == PathSafety.sanitizeSubpath(source.path ?? ".")
-          guard try prior.identity(environment: options.environment) == id,
-            sameRoot || argument.location == name
-          else { throw CoreError.invalidSource("source alias already refers to another source") }
+          guard try prior.identity(environment: options.environment) == id else {
+            throw CoreError.invalidSource("source alias already refers to another source")
+          }
+          let path = try declaration.sourcePathForAddition(
+            source.path, replacing: prior, alias: name, allowsRootChange: argument.location == name)
           source = selection.applied(to: prior)
-          if sameRoot { source.path = prior.path }
+          source.path = path
         }
         try organization.requireSource(
           source, reference: options.alias ?? "instruction source", in: store)

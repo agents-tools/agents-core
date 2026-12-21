@@ -1,0 +1,172 @@
+import AgentsCore
+import AgentsInstructions
+import AgentsManifest
+import AgentsSkills
+import AgentsUpdates
+import Foundation
+import StateTestSupport
+import Testing
+
+@Suite("Source alias discovery roots on add", .functionalFileSystem)
+struct SourceAliasRootTests {
+  enum Operation: CaseIterable {
+    case instruction, skill
+
+    func add(
+      _ source: String, alias: String? = nil, path: String? = nil, in fixture: UpdateFixture
+    ) throws {
+      switch self {
+      case .instruction:
+        let result = try InstructionOperations.add(
+          .init(
+            source: source, alias: alias, names: ["rules"], agents: [.codex],
+            scope: fixture.store.scope, path: path, environment: fixture.environment))
+        #expect(result.result != nil)
+      case .skill:
+        let result = try SkillOperations.add(
+          .init(
+            source: source, alias: alias, agents: [.codex], skillNames: ["demo"],
+            scope: fixture.store.scope, mode: .copy, path: path, environment: fixture.environment))
+        #expect(result.installed.map(\.skill) == ["demo"])
+      }
+    }
+  }
+
+  static let references = [
+    "hostPlugin":
+      "components: [{kind: hostPlugin, name: review, source: shared, path: review, agents: [codex]}]",
+    "skills": "components: [{kind: skills, source: shared, select: [demo]}]",
+    "instructions": "components: [{kind: instructions, sections: [{name: rules, source: shared}]}]",
+    "chatgpt":
+      "components: [{kind: instructions, chatgpt: {review: {sections: [{name: rules, source: shared}]}}}]",
+    "watch": "watch: [shared]",
+    "plugin": "components: [{kind: plugin, name: review, source: shared, path: review}]",
+    "executable":
+      "components: [{kind: mcpServer, name: server, transport: {kind: stdio, executable: ./server, executableSource: shared}}]",
+    "workingDirectory":
+      "components: [{kind: hook, name: start, event: sessionStart, run: {executable: tool, workingDirectory: {path: dir, source: shared}}}]",
+    "lspServer":
+      "components: [{kind: lspServer, name: language, run: {executable: ./server, executableSource: shared}, languages: {'.ext': lang}}]",
+    "subagent":
+      "components: [{kind: subagent, name: review, description: Review, prompt: {file: {path: rules.md, source: shared}}}]",
+    "command":
+      "components: [{kind: command, name: review, description: Review, prompt: {file: {path: rules.md, source: shared}}}]",
+    "group": "groups: {review: {components: [{kind: skills, source: shared, select: [demo]}]}}",
+    "groupUse": "groups: {review: {uses: [{group: imported, source: shared}]}}",
+    "use": "uses: [{group: imported, source: shared}]",
+  ]
+
+  @Test(arguments: Operation.allCases, references.keys.sorted())
+  func pathOptionRejectsChangesToReferencedAliases(_ operation: Operation, _ reference: String)
+    throws
+  {
+    let fixture = try sourceFixture(reference: reference)
+    let before = try fixture.snapshot()
+    #expect(
+      throws: CoreError.invalidSource(
+        "source alias 'shared' is already used at '.' and cannot be changed to 'nested'. Declare a separate source alias for the new subpath."
+      )
+    ) {
+      try operation.add("shared", path: "./nested/", in: fixture)
+    }
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test(arguments: Operation.allCases, ["hostPlugin", "skills", "instructions", "watch"])
+  func pathSelectorRejectsChangesToReferencedAliases(_ operation: Operation, _ reference: String)
+    throws
+  {
+    let fixture = try sourceFixture(reference: reference, priorPath: "./")
+    let before = try fixture.snapshot()
+    #expect(
+      throws: CoreError.invalidSource(
+        "source alias 'shared' is already used at '.' and cannot be changed to 'nested'. Declare a separate source alias for the new subpath."
+      )
+    ) {
+      try operation.add("shared@path:nested", in: fixture)
+    }
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test(arguments: Operation.allCases, [nil, "hostPlugin", "skills", "instructions", "watch"])
+  func aliasOptionRejectsARootCollision(_ operation: Operation, _ reference: String?) throws {
+    let fixture = try sourceFixture(reference: reference)
+    let before = try fixture.snapshot()
+    #expect(throws: CoreError.invalidSource("source alias already refers to another source")) {
+      try operation.add(fixture.repo.path + "@path:nested", alias: "shared", in: fixture)
+    }
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test(arguments: Operation.allCases)
+  func aliasOptionRejectsAnIdentityCollision(_ operation: Operation) throws {
+    let fixture = try sourceFixture()
+    let before = try fixture.snapshot()
+    #expect(throws: CoreError.invalidSource("source alias already refers to another source")) {
+      try operation.add(fixture.root.path, alias: "shared", in: fixture)
+    }
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test(arguments: Operation.allCases, [nil, ".", "./"] as [String?])
+  func equivalentRootsPreserveTheAuthoredPath(_ operation: Operation, _ priorPath: String?) throws {
+    let fixture = try sourceFixture(reference: "hostPlugin", priorPath: priorPath)
+    let original = try fixture.store.loadDeclaration().sources
+    try operation.add("shared@path:./", in: fixture)
+    #expect(try fixture.store.loadDeclaration().sources == original)
+  }
+
+  @Test(arguments: Operation.allCases)
+  func aSeparateAliasKeepsTheHostPluginRoot(_ operation: Operation) throws {
+    let fixture = try sourceFixture(reference: "hostPlugin")
+    let original = try fixture.store.loadDeclaration()
+    try operation.add("shared@path:nested", alias: "nested", in: fixture)
+    let declaration = try fixture.store.loadDeclaration()
+    #expect(declaration.sources["shared"] == original.sources["shared"])
+    #expect(declaration.sources["nested"]?.path == "nested")
+    #expect(declaration.components.first == original.components.first)
+  }
+
+  @Test(arguments: Operation.allCases)
+  func anExplicitUnusedAliasCanChangeRoots(_ operation: Operation) throws {
+    let fixture = try sourceFixture()
+    try operation.add("shared@path:nested", in: fixture)
+    let declaration = try fixture.store.loadDeclaration()
+    #expect(declaration.sources.keys.sorted() == ["shared"])
+    #expect(declaration.sources["shared"]?.path == "nested")
+  }
+
+  @Test func skillListingCanInspectAnotherRootWithoutChangingTheAlias() throws {
+    let fixture = try sourceFixture(reference: "hostPlugin")
+    let before = try fixture.snapshot()
+    let result = try SkillOperations.add(
+      .init(
+        source: "shared@path:nested", scope: fixture.store.scope, listOnly: true,
+        environment: fixture.environment))
+    #expect(result.availableSkills.map(\.description) == ["Nested skill"])
+    #expect(result.installed.isEmpty)
+    #expect(try fixture.snapshot() == before)
+  }
+
+  private func sourceFixture(reference: String? = nil, priorPath: String? = nil) throws
+    -> UpdateFixture
+  {
+    let fixture = try UpdateFixture(scope: .user, source: .local)
+    try fixture.write(
+      "---\nname: demo\ndescription: Nested skill\n---\n\nNested skill\n",
+      to: fixture.repo.appendingPathComponent("nested/skills/demo/SKILL.md"))
+    try fixture.write(
+      "---\ndescription: Nested rules\n---\n# Rules\n\nNested rules\n",
+      to: fixture.repo.appendingPathComponent("nested/instructions/rules.md"))
+    let subpath = priorPath.map { ", subpath: \"\($0)\"" } ?? ""
+    let referenceYAML = try reference.map { name in try #require(Self.references[name]) } ?? ""
+    try fixture.write(
+      """
+      # Preserve this comment and the authored source entry.
+      version: 1
+      sources: {shared: {path: "\(fixture.repo.path)"\(subpath)}}
+      \(referenceYAML)
+      """, to: fixture.store.declarationURL)
+    return fixture
+  }
+}

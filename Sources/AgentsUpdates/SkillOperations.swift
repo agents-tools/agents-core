@@ -31,37 +31,44 @@ extension SkillOperations {
     }
     let store = StateStore(scope: options.scope, environment: options.environment)
     let organization = try OrganizationPolicySnapshot(store: store)
-    let (declaration, digest, ledger, source, id, available) = try store.withReadLock {
+    let (declaration, digest, ledger, source, id, available, alias) = try store.withReadLock {
       let declaration = try store.readDeclaration()
       let digest = try store.declarationDocument(prepared: nil)?.digest ?? "absent"
+      let selection = try argument.selection(
+        in: declaration, requirement: options.sourceRequirement, path: options.path,
+        environment: options.environment)
+      var source = selection.applied(to: selection.source)
       if OrganizationPolicySnapshot.configured(store) {
-        let selection = try argument.selection(
-          in: declaration, requirement: options.sourceRequirement, path: options.path,
-          environment: options.environment)
         try organization.requireSource(
-          selection.applied(to: selection.source), reference: options.alias ?? "skill source",
-          in: store)
+          source, reference: options.alias ?? "skill source", in: store)
       }
-      let (source, id, available) = try SkillOperations.inspect(
-        options, declaration: declaration, acquisitions: acquisitions.freshAdmission())
+      var alias: String?
+      if !options.listOnly {
+        let id = try source.identity(environment: options.environment)
+        let existing = try argument.existingAlias(
+          in: declaration, sourceID: id, path: source.path, environment: options.environment)
+        let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
+        if let prior = declaration.sources[name] {
+          guard try prior.identity(environment: options.environment) == id else {
+            throw CoreError.invalidSource("source alias already refers to another source")
+          }
+          source.path = try declaration.sourcePathForAddition(
+            source.path, replacing: prior, alias: name, allowsRootChange: argument.location == name)
+        }
+        alias = name
+      }
+      let (id, available) = try SkillOperations.inspect(
+        options, source: source, acquisitions: acquisitions.freshAdmission())
       try organization.validate()
-      return (declaration, digest, try store.readLedger(), source, id, available)
+      return (declaration, digest, try store.readLedger(), source, id, available, alias)
     }
-    if options.listOnly || (options.skillNames.isEmpty && !options.all && available.count > 1) {
+    guard let alias, !options.skillNames.isEmpty || options.all || available.count <= 1 else {
       return AddOutcome(source: source, sourceID: id, availableSkills: available, installed: [])
     }
     guard !available.isEmpty else {
       throw CoreError.notFound("no skills found in " + source.location)
     }
     var next = declaration
-    let existing = try argument.existingAlias(
-      in: declaration, sourceID: id, path: source.path, environment: options.environment)
-    let alias = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
-    if let prior = declaration.sources[alias],
-      try prior.identity(environment: options.environment) != id
-    {
-      throw CoreError.invalidSource("source alias already refers to another source")
-    }
     let names = available.map { PathSafety.sanitizeName($0.name) }
     let recipients = options.agents ?? declaration.defaultAgents
     for deployment in ledger.deployments.sorted(by: { $0.id < $1.id })
