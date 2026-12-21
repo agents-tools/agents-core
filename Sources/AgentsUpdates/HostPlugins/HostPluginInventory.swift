@@ -18,6 +18,8 @@ struct ObservedHostPlugin {
   var hasCodexConfigEntry = false
   var claudeInstallationCount = 0
   var claudeInstalledVersion: String?
+  var claudeInstalledRowVersion: String?
+  var claudeInstalledGitCommitSha: String?
   var claudeDirectoryBundle: URL?
 }
 
@@ -370,7 +372,8 @@ struct HostPluginLocations: Sendable {
     for id in ids.sorted() {
       let installations = try HostPluginDocuments.list(entries[id]).map {
         try HostPluginDocuments.fields($0)
-      }.compactMap { entry -> (scope: ClaudePluginScope, path: URL?, version: String?)? in
+      }.compactMap {
+        entry -> (scope: ClaudePluginScope, path: URL?, version: String?, gitCommitSha: String?)? in
         guard let name = entry["scope"]?.hostString, let level = ClaudePluginScope(rawValue: name),
           scopes.contains(level)
         else { return nil }
@@ -387,7 +390,9 @@ struct HostPluginLocations: Sendable {
           let url = URL(fileURLWithPath: path)
           return Self.isDirectory(url) ? url : nil
         }
-        return (level, url, entry["version"]?.pluginVersion)
+        return (
+          level, url, entry["version"]?.pluginVersion, entry["gitCommitSha"]?.hostString
+        )
       }
       let selected = installations.filter { $0.scope == selection }
       let locations = scopes.reversed().flatMap { level in
@@ -434,7 +439,8 @@ struct HostPluginLocations: Sendable {
       result.plugins[id] = .init(
         id: id, name: name, installed: installed, explicit: explicit, effective: effective,
         locations: locations, claudeInstallationCount: selected.count,
-        claudeInstalledVersion: selectedVersion,
+        claudeInstalledVersion: selectedVersion, claudeInstalledRowVersion: selectedRow?.version,
+        claudeInstalledGitCommitSha: HostPluginDocuments.claudeCommit(selectedRow?.gitCommitSha),
         claudeDirectoryBundle: liveBundle)
     }
     return result

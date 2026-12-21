@@ -46,6 +46,15 @@ enum HostPluginDocuments {
       && !value.contains("/") && !value.contains("\\") && !value.contains("\0")
   }
 
+  static func claudeCommit(_ value: String?, length: Int = 40) -> String? {
+    guard let value, value.utf8.count == length,
+      value.utf8.allSatisfy({
+        (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
+      })
+    else { return nil }
+    return value.lowercased()
+  }
+
   static func fields(_ value: NativeValue?) throws -> [String: NativeValue] {
     guard let value else { return [:] }
     guard case .object(let fields) = value else {

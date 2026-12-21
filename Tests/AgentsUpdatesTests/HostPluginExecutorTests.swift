@@ -2309,6 +2309,192 @@ extension HostPluginExecutorTests {
     }
   }
 
+  @Test(arguments: [ClaudePluginScope.user, .project, .local])
+  func claudeVersionlessDirectoryRefreshTracksSelectedCommit(_ selection: ClaudePluginScope)
+    async throws
+  {
+    let fixture = try HostPluginFixture()
+    let scope: InstallScope = selection == .user ? .user : .project
+    let pack = try fixture.declareVersionlessClaudePlugin(selection: selection)
+    try initGitRepo(pack)
+    let old = try gitHead(pack)
+    try fixture.write("new content", at: pack.appendingPathComponent("review/helper"))
+    try FixtureGit.run(pack, ["add", "."])
+    try FixtureGit.run(pack, ["commit", "-m", "advance marketplace"])
+    let head = try gitHead(pack)
+    let oldShort = String(old.prefix(12))
+    let headShort = String(head.prefix(12))
+    let installed = try fixture.claudeCache(oldShort)
+    let updated = installed.deletingLastPathComponent().appendingPathComponent(headShort)
+    try fixture.writeClaudeRows([
+      fixture.claudeRow(selection, installed: installed, version: headShort, gitCommitSha: old)
+    ])
+
+    let update = ["claude", "plugin", "update", "review@work", "--scope", selection.rawValue]
+    let stale = try fixture.claudePreview(scope)
+    #expect(stale.status.drift == .content)
+    #expect(stale.commands == [update])
+    #expect(
+      stale.status.diagnostic
+        == "Installed commit \(oldShort) does not match marketplace commit \(headShort).")
+    let runner = RecordingHostRunner { argv, _ in
+      guard argv == update else { return .failed }
+      do {
+        try FileManager.default.createDirectory(at: updated, withIntermediateDirectories: false)
+        try fixture.writeClaudeRows([
+          fixture.claudeRow(selection, installed: updated, version: headShort, gitCommitSha: head)
+        ])
+        return .success
+      } catch {
+        Issue.record(error)
+        return .failed
+      }
+    }
+    let result = try #require(
+      try await HostPluginExecutor.sync(
+        scope: scope, agents: [.claudeCode], apply: true, environment: fixture.environment,
+        runner: runner
+      ).first)
+    #expect(result.outcome == .updated)
+    #expect(result.commandsRun == [update])
+    #expect(result.status.drift == .current)
+    #expect(result.status.locations.map(\.path) == [updated.path])
+    #expect(try fixture.claudePreview(scope).commands.isEmpty)
+    #expect(await runner.calls == [update])
+  }
+
+  @Test func claudeVersionlessDirectoryIgnoresUncommittedEditsAtInstalledCommit() throws {
+    let fixture = try HostPluginFixture()
+    let pack = try fixture.declareVersionlessClaudePlugin(selection: .user)
+    try fixture.write("committed", at: pack.appendingPathComponent("review/helper"))
+    try initGitRepo(pack)
+    let head = try gitHead(pack)
+    let installed = try fixture.claudeCache(String(head.prefix(12)))
+    try fixture.writeClaudeRows([
+      fixture.claudeRow(
+        .user, installed: installed, version: "bbbbbbbbbbbb", gitCommitSha: head.uppercased())
+    ])
+    try fixture.write("uncommitted", at: pack.appendingPathComponent("review/helper"))
+
+    let preview = try fixture.claudePreview(.user)
+    #expect(preview.status.drift == .current)
+    #expect(preview.commands.isEmpty)
+  }
+
+  @Test(arguments: [("absent", true), ("absent", false), ("malformed", true)])
+  func claudeVersionlessDirectoryFallsBackToShortRowVersion(_ sha: String, matching: Bool) throws {
+    let fixture = try HostPluginFixture()
+    let pack = try fixture.declareVersionlessClaudePlugin(selection: .user)
+    try initGitRepo(pack)
+    let head = String(try gitHead(pack).prefix(12))
+    let version = matching ? head : "bbbbbbbbbbbb"
+    let installed = try fixture.claudeCache(version)
+    try fixture.writeClaudeRows([
+      fixture.claudeRow(
+        .user, installed: installed, version: version.uppercased(),
+        gitCommitSha: sha == "absent" ? nil : String(repeating: "g", count: 40))
+    ])
+
+    let preview = try fixture.claudePreview(.user)
+    if matching {
+      #expect(preview.status.drift == .current)
+      #expect(preview.commands.isEmpty)
+    } else {
+      #expect(preview.status.drift == .content)
+      #expect(
+        preview.status.diagnostic
+          == "Installed commit \(version) does not match marketplace commit \(head).")
+      #expect(
+        preview.commands == [["claude", "plugin", "update", "review@work", "--scope", "user"]])
+    }
+  }
+
+  @Test(arguments: ["ambiguous", "missingCommit", "invalidVersion", "anotherProject", "otherScope"])
+  func claudeVersionlessDirectoryVerifiesOnlySelectedInstallation(_ scenario: String) throws {
+    let fixture = try HostPluginFixture()
+    let pack = try fixture.declareVersionlessClaudePlugin(selection: .project)
+    try initGitRepo(pack)
+    let head = try gitHead(pack)
+    let short = String(head.prefix(12))
+    let user = try fixture.claudeCache("user")
+    let project = try fixture.claudeCache("project")
+    let local = try fixture.claudeCache("local")
+    let userRow = fixture.claudeRow(.user, installed: user, version: short, gitCommitSha: head)
+    let localRow = fixture.claudeRow(.local, installed: local, version: short, gitCommitSha: head)
+    var foreignRow = fixture.claudeRow(.project, installed: project, gitCommitSha: head)
+    foreignRow["projectPath"] = fixture.root.path
+    let selected = fixture.claudeRow(.project, installed: project)
+    var rows = [userRow, localRow]
+    switch scenario {
+    case "ambiguous":
+      rows += [selected, fixture.claudeRow(.project, installed: project, gitCommitSha: head)]
+    case "missingCommit":
+      try fixture.write(
+        #"{"name":"cached","version":"\#(short)"}"#,
+        at: project.appendingPathComponent(".claude-plugin/plugin.json"))
+      rows += [selected, foreignRow]
+    case "invalidVersion":
+      rows.append(
+        fixture.claudeRow(
+          .project, installed: project, version: "gggggggggggg", gitCommitSha: short))
+    case "anotherProject":
+      rows.append(foreignRow)
+    default:
+      break
+    }
+    try fixture.writeClaudeRows(rows)
+
+    let preview = try fixture.claudePreview(.project)
+    if scenario == "anotherProject" || scenario == "otherScope" {
+      #expect(preview.status.drift == .missing)
+      #expect(preview.status.installed == false)
+      #expect(preview.status.locations.map(\.path) == [local.path, user.path])
+      #expect(
+        preview.commands == [["claude", "plugin", "install", "review@work", "--scope", "project"]])
+    } else {
+      #expect(preview.status.drift == .unverified)
+      #expect(
+        preview.status.diagnostic
+          == "The installed Claude Code plugin commit could not be verified.")
+      #expect(preview.commands.isEmpty)
+    }
+  }
+
+  @Test(arguments: ["nonGit", "parentGit", "unborn"])
+  func claudeVersionlessDirectoryWithoutOwnCommitStaysCurrent(_ origin: String) throws {
+    let fixture = try HostPluginFixture()
+    let pack = try fixture.declareVersionlessClaudePlugin(selection: .user)
+    if origin == "parentGit" { try initGitRepo(fixture.project) }
+    if origin == "unborn" { try FixtureGit.initialize(pack, branch: "master") }
+    let installed = try fixture.claudeCache("unknown")
+    try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: installed)])
+
+    let preview = try fixture.claudePreview(.user)
+    #expect(preview.status.drift == .current)
+    #expect(preview.commands.isEmpty)
+  }
+
+  @Test(arguments: ["manifest", "marketplace"])
+  func claudeDirectoryExplicitVersionTakesPrecedenceOverGit(_ versionSource: String) throws {
+    let fixture = try HostPluginFixture()
+    let bundle = try fixture.declareClaudePlugin(
+      selection: .user, entryVersion: versionSource == "marketplace" ? "1" : "2")
+    if versionSource == "marketplace" {
+      try fixture.write(
+        #"{"name":"review"}"#, at: bundle.appendingPathComponent(".claude-plugin/plugin.json"))
+    }
+    try initGitRepo(bundle.deletingLastPathComponent())
+    let installed = try fixture.claudeCache("1")
+    try fixture.writeClaudeRows([
+      fixture.claudeRow(
+        .user, installed: installed, version: "1", gitCommitSha: String(repeating: "a", count: 40))
+    ])
+
+    let preview = try fixture.claudePreview(.user)
+    #expect(preview.status.drift == .current)
+    #expect(preview.commands.isEmpty)
+  }
+
   @Test(arguments: ["file", "directory-entry", "directory-no-entry"])
   func claudeUsesOnlyDirectoryMarketplaceEntryVersionAsFallback(_ registration: String) throws {
     let fixture = try HostPluginFixture()
@@ -2364,12 +2550,33 @@ extension HostPluginFixture {
     return bundle
   }
 
-  func claudeRow(_ scope: ClaudePluginScope, installed: URL, version: String? = nil)
-    -> [String: String]
-  {
+  fileprivate func declareVersionlessClaudePlugin(selection: ClaudePluginScope) throws -> URL {
+    let bundle = try declareClaudePlugin(selection: selection)
+    try write(
+      #"{"name":"review"}"#, at: bundle.appendingPathComponent(".claude-plugin/plugin.json"))
+    return bundle.deletingLastPathComponent()
+  }
+
+  fileprivate func claudeCache(_ version: String) throws -> URL {
+    let installed = home.appendingPathComponent(".claude/plugins/cache/work/review/" + version)
+    try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+    return installed
+  }
+
+  fileprivate func claudePreview(_ scope: InstallScope) throws -> HostPluginPreview {
+    try #require(
+      HostPluginExecutor.preview(scope: scope, agents: [.claudeCode], environment: environment)
+        .first
+    )
+  }
+
+  func claudeRow(
+    _ scope: ClaudePluginScope, installed: URL, version: String? = nil, gitCommitSha: String? = nil
+  ) -> [String: String] {
     var row = ["scope": scope.rawValue, "installPath": installed.path]
     if scope != .user { row["projectPath"] = project.path }
     row["version"] = version
+    row["gitCommitSha"] = gitCommitSha
     return row
   }
 
