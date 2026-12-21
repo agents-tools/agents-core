@@ -59,43 +59,36 @@ extension InstructionOperations {
           environment: options.environment)
         var source = selection.applied(to: selection.source)
         id = try source.identity(environment: options.environment)
+        let existing = try argument.existingAlias(
+          in: declaration, sourceID: id, path: source.path, environment: options.environment)
+        let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
+        let prior = declaration.sources[name]
+        let matchesPrior =
+          try prior.map { try $0.identity(environment: options.environment) == id }
+          ?? true
+        if let prior, matchesPrior {
+          source = try selection.inheriting(from: prior)
+        }
         func discover(_ source: SourceDeclaration) throws -> [InstructionUnit] {
           try organization.requireSource(
             source, reference: options.alias ?? "instruction source", in: store)
           return try inspectSource(
             source, store: store, acquisitions: acquisitions.freshAdmission())
         }
-        if options.listOnly {
-          available = try discover(source)
-          alias = nil
-        } else {
-          let existing = try argument.existingAlias(
-            in: declaration, sourceID: id, path: source.path, environment: options.environment)
-          let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
-          let prior = declaration.sources[name]
-          let matchesPrior =
-            try prior.map { try $0.identity(environment: options.environment) == id }
-            ?? true
-          let requestedPath = source.path
-          if let prior, matchesPrior {
-            source = selection.applied(to: prior)
-            source.path = requestedPath
+        let discovered = try (options.listOnly || automatic) ? discover(source) : nil
+        if !options.listOnly && (discovered == nil || discovered?.count == 1) {
+          guard matchesPrior else {
+            throw CoreError.invalidSource("source alias already refers to another source")
           }
-          let discovered = try automatic ? discover(source) : nil
-          if discovered == nil || discovered?.count == 1 {
-            guard matchesPrior else {
-              throw CoreError.invalidSource("source alias already refers to another source")
-            }
-            if let prior {
-              source.path = try declaration.sourcePathForAddition(
-                requestedPath, replacing: prior, alias: name,
-                allowsRootChange: argument.location == name)
-            }
-            next.sources[name] = source
+          if let prior {
+            source.path = try declaration.sourcePathForAddition(
+              source.path, replacing: prior, alias: name,
+              allowsRootChange: argument.location == name)
           }
-          available = try discovered ?? discover(source)
-          alias = name
+          next.sources[name] = source
         }
+        available = try discovered ?? discover(source)
+        alias = name
       }
       try organization.validate()
       return (digest, next, available, id, alias)

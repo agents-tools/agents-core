@@ -179,6 +179,46 @@ struct SourceAliasRootTests {
     #expect(try fixture.snapshot() == before)
   }
 
+  @Test func instructionListingByLocationInheritsTheAliasRevision() throws {
+    let (fixture, revision) = try pinnedSourceFixture()
+    let before = try fixture.snapshot()
+    func list(_ source: String) throws -> InstructionAddOutcome {
+      try InstructionOperations.add(
+        .init(
+          source: source, listOnly: true, scope: fixture.store.scope,
+          environment: fixture.environment))
+    }
+
+    let named = try list("shared")
+    let located = try list(fixture.repo.path)
+    #expect(named.available.map(\.record.revision) == [revision])
+    #expect(located.available.map(\.record.revision) == [revision])
+    #expect(located.available == named.available)
+    #expect(named.result == nil && located.result == nil)
+    #expect(try fixture.snapshot() == before)
+  }
+
+  @Test func skillListingByLocationInheritsTheAliasRevision() throws {
+    let (fixture, revision) = try pinnedSourceFixture()
+    let before = try fixture.snapshot()
+    func list(_ source: String) throws -> AddOutcome {
+      try SkillOperations.add(
+        .init(
+          source: source, scope: fixture.store.scope, listOnly: true,
+          environment: fixture.environment
+        ))
+    }
+
+    let named = try list("shared")
+    let located = try list(fixture.repo.path + "@path:./")
+    #expect(named.availableSkills.map(\.description) == ["fixture"])
+    #expect(located.availableSkills == named.availableSkills)
+    #expect(located.source.requirement == .revision(revision))
+    #expect(located.source.path == "./")
+    #expect(named.installed.isEmpty && located.installed.isEmpty)
+    #expect(try fixture.snapshot() == before)
+  }
+
   @Test(arguments: Operation.allCases)
   func unselectedSourcesWithMultipleItemsReturnChoices(_ operation: Operation) throws {
     let fixture = try sourceFixture(reference: "hostPlugin")
@@ -208,6 +248,22 @@ struct SourceAliasRootTests {
       _ = try operation.addWithoutNames(in: fixture, all: all)
     }
     #expect(try fixture.snapshot() == before)
+  }
+
+  private func pinnedSourceFixture() throws -> (UpdateFixture, String) {
+    let fixture = try UpdateFixture(scope: .user, source: .realGit)
+    let revision = try fixture.head()
+    try fixture.store.save(
+      declaration: Declaration(sources: [
+        "shared": SourceDeclaration(
+          kind: .local, location: fixture.repo.path, requirement: .revision(revision), path: "./")
+      ]), ledger: ResolvedLedger())
+    try fixture.writeSource("New instructions")
+    try fixture.write(
+      "---\nname: demo\ndescription: New skill\n---\n\nNew skill\n",
+      to: fixture.repo.appendingPathComponent("skills/demo/SKILL.md"))
+    try fixture.commit()
+    return (fixture, revision)
   }
 
   private func sourceFixture(reference: String? = nil, priorPath: String? = nil) throws

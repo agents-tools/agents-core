@@ -39,6 +39,17 @@ extension SkillOperations {
         in: declaration, requirement: options.sourceRequirement, path: options.path,
         environment: options.environment)
       var source = selection.applied(to: selection.source)
+      let sourceID = try source.identity(environment: options.environment)
+      let existing = try argument.existingAlias(
+        in: declaration, sourceID: sourceID, path: source.path, environment: options.environment)
+      let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
+      let prior = declaration.sources[name]
+      let matchesPrior =
+        try prior.map { try $0.identity(environment: options.environment) == sourceID }
+        ?? true
+      if let prior, matchesPrior {
+        source = try selection.inheriting(from: prior)
+      }
       if OrganizationPolicySnapshot.configured(store) {
         try organization.requireSource(
           source, reference: options.alias ?? "skill source", in: store)
@@ -48,29 +59,23 @@ extension SkillOperations {
           options, source: source, acquisitions: acquisitions.freshAdmission())
       }
       let discovered = try (options.listOnly || automatic) ? discover() : nil
-      var alias: String?
       if !options.listOnly && (discovered == nil || discovered?.skills.count == 1) {
-        let id = try source.identity(environment: options.environment)
-        let existing = try argument.existingAlias(
-          in: declaration, sourceID: id, path: source.path, environment: options.environment)
-        let name = options.alias ?? existing ?? declaration.derivedAlias(for: source.location)
-        if let prior = declaration.sources[name] {
-          guard try prior.identity(environment: options.environment) == id else {
-            throw CoreError.invalidSource("source alias already refers to another source")
-          }
+        guard matchesPrior else {
+          throw CoreError.invalidSource("source alias already refers to another source")
+        }
+        if let prior {
           source.path = try declaration.sourcePathForAddition(
             source.path, replacing: prior, alias: name, allowsRootChange: argument.location == name)
         }
-        alias = name
       }
       let (id, available) = try discovered ?? discover()
       try organization.validate()
-      return (declaration, digest, try store.readLedger(), source, id, available, alias)
+      return (declaration, digest, try store.readLedger(), source, id, available, name)
     }
     if options.listOnly || (automatic && available.count > 1) {
       return AddOutcome(source: source, sourceID: id, availableSkills: available, installed: [])
     }
-    guard let alias, !available.isEmpty else {
+    guard !available.isEmpty else {
       throw CoreError.notFound("no skills found in " + source.location)
     }
     var next = declaration
