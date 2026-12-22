@@ -110,8 +110,7 @@ extension UpdateOperations {
       }
       for (id, resource) in ledger.resources {
         paths.append(
-          try ArtifactAggregation.resourceDestination(
-            id, ledger: ledger, store: store, roots: roots))
+          try ledger.resourceDestination(id, store: store, roots: roots))
         if let root = try localRoot(resource.source) {
           let selected = try PathSafety.resolvedChild(base: root, subpath: resource.path)
           paths.append(selected)

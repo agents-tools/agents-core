@@ -167,20 +167,10 @@ public enum SkillOperations {
             && (agents.map { !Set($0).isDisjoint(with: deployment.recipients) } ?? true)
           {
             let url = SkillLifecycle.physicalTarget(try deployment.target.resolve(roots: roots))
-            var info = stat()
             guard !wanted.contains(url.path), seen.insert(url.path).inserted,
-              lstat(url.path, &info) == 0
+              let id = try SkillLifecycle.retiredStatus(
+                deployment, at: url, state: state, store: store, roots: roots)
             else { continue }
-            let id: String
-            if state.driftedOrphans.contains(where: { $0.path == url.path }) {
-              id = "drifted-orphan"
-            } else if info.st_mode & S_IFMT == S_IFLNK {
-              id =
-                FileManager.default.fileExists(atPath: url.path)
-                ? "stale-link" : "stale-broken-link"
-            } else {
-              id = "stale-managed-entry"
-            }
             checks.append(
               .init(
                 id: id, status: .warning, message: "\(url.lastPathComponent): \(id)", path: url.path

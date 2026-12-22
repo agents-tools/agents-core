@@ -1034,8 +1034,7 @@ final class UpdatePlan {
           let installed: URL
           if change.afterLink != nil {
             guard
-              let expected = try? ArtifactAggregation.resourceDestination(
-                id, ledger: ledger, store: store, roots: roots),
+              let expected = try? ledger.resourceDestination(id, store: store, roots: roots),
               let retained = PathSafety.realPath(expected.path),
               let target = PathSafety.realPath(change.url.path),
               retained.utf8.elementsEqual(target.utf8)

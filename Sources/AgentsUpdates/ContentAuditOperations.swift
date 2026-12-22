@@ -337,8 +337,7 @@ struct ContentAuditInspection {
       destination = try SourceCache.artifactContentLocation(digest: artifact.digest)
         .resolve(roots: roots)
     } else {
-      destination = try ArtifactAggregation.resourceDestination(
-        skill.resourceID, ledger: ledger, store: store, roots: roots)
+      destination = try ledger.resourceDestination(skill.resourceID, store: store, roots: roots)
     }
     guard let target = ContentAuditProfile.relative(destination, to: profile.root), target != "."
     else {

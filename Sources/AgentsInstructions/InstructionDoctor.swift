@@ -67,13 +67,9 @@ extension InstructionOperations {
             let key = try applied.instructionTargetKey(prior.target, roots: appliedRoots)
             guard deployments[key] == nil else { continue }
             let file = InstructionLocations.physical(try prior.target.resolve(roots: appliedRoots))
-            guard FileManager.default.fileExists(atPath: file.path) else { continue }
-            let drift = checkout.driftedOrphans.contains { $0.path == file.path }
-            let code =
-              drift
-              ? "drifted-orphan"
-              : prior.ownership == .importBlock ? "stale-managed-region" : "stale-managed-entry"
-            report(.drift, code, file)
+            if let code = InstructionCompatibility.retiredStatus(prior, at: file, state: checkout) {
+              report(.drift, code, file)
+            }
           }
         }
         let targets = InstructionTargets(store: store)

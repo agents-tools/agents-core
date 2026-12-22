@@ -238,7 +238,8 @@ extension UpdateOperations {
             ])
             let roots = store.ledgerRoots(recordedIn: ledger).merging(
               store.ledgerRoots(recordedIn: applied), uniquingKeysWith: { first, _ in first })
-            let orphaned = try orphanedDeployments(state, wanted: ledger, roots: roots)
+            let orphaned = try orphanedDeployments(
+              state, wanted: ledger, store: store, roots: roots)
             func source(_ id: String) throws -> String {
               try ledger.sourceIdentity(id, roots: roots)
             }
@@ -265,8 +266,7 @@ extension UpdateOperations {
                 sourceRecord: r.source, identity: id, source: try source(r.source), path: r.path,
                 hash: r.hash,
                 kind: r.kind.rawValue,
-                location: try ArtifactAggregation.resourceDestination(
-                  id, ledger: ledger, store: store, roots: roots),
+                location: try ledger.resourceDestination(id, store: store, roots: roots),
                 entries: r.entries.map(entry), support: r.support.map(entry))
             }
             let deployments = try ledger.deployments.map { d in
@@ -327,7 +327,7 @@ extension UpdateOperations {
   }
 
   private static func orphanedDeployments(
-    _ state: CheckoutState?, wanted: ResolvedLedger,
+    _ state: CheckoutState?, wanted: ResolvedLedger, store: StateStore,
     roots: [String: URL]
   ) throws -> [OrphanedDeploymentInspection] {
     guard let state else { return [] }
@@ -347,18 +347,37 @@ extension UpdateOperations {
         deployment.ownership == .ownedValues || !occupied.contains(url.path),
         let owner = deployment.owners.first, let component = applied.components[owner]
       else { continue }
-      var info = stat()
-      guard lstat(url.path, &info) == 0 else { continue }
       let record = state.driftedOrphans.first {
         $0.path == url.path && $0.component == component.kind && $0.name == component.name
       }
       let code: String
-      if record != nil {
-        code = "drifted-orphan"
-      } else if info.st_mode & S_IFMT == S_IFLNK {
-        code = FileManager.default.fileExists(atPath: url.path) ? "stale-link" : "stale-broken-link"
+      var diagnostic = record?.reason
+      if deployment.route == "agents/skill@1" {
+        guard
+          let status = try SkillLifecycle.retiredStatus(
+            deployment, at: url, state: state, store: store, roots: roots)
+        else { continue }
+        code = status
+      } else if InstructionLocations.isInstructionFormat(deployment.route) {
+        guard let status = InstructionCompatibility.retiredStatus(deployment, at: url, state: state)
+        else { continue }
+        code = status
       } else {
-        code = deployment.ownership == .generated ? "stale-managed-entry" : "stale-managed-region"
+        var info = stat()
+        guard lstat(url.path, &info) == 0 else { continue }
+        if record != nil || ![S_IFREG, S_IFDIR].contains(info.st_mode & S_IFMT) {
+          code = "drifted-orphan"
+        } else {
+          let observed = try ArtifactAggregation.inspectDeployment(
+            deployment, ledger: applied, store: store, roots: roots, offline: true)
+          if observed.status == "current" {
+            code =
+              deployment.ownership == .generated ? "stale-managed-entry" : "stale-managed-region"
+          } else {
+            code = "drifted-orphan"
+            diagnostic = observed.diagnostic
+          }
+        }
       }
       let region =
         record?.region
@@ -368,7 +387,10 @@ extension UpdateOperations {
         .init(
           location: url, kind: component.kind, name: component.name,
           recipients: deployment.recipients, status: code, region: region,
-          diagnostic: record?.reason ?? "The applied deployment is absent from the current lock."))
+          diagnostic: diagnostic
+            ?? (code == "drifted-orphan"
+              ? "The retired deployment no longer matches its applied state."
+              : "The applied deployment is absent from the current lock.")))
     }
     return result.sorted { ($0.location.path, $0.name) < ($1.location.path, $1.name) }
   }

@@ -16,27 +16,6 @@ package enum CheckoutReconciler {
         + deployment.recipients.map(\.rawValue).sorted() + owners.sorted())
   }
 
-  static func ownsSkill(
-    _ deployment: LedgerDeployment, in ledger: ResolvedLedger,
-    evidence: TargetPrecondition, destination: (String) throws -> URL
-  ) throws -> Bool {
-    guard let lowering = ledger.lowerings.first(where: { $0.deployments.contains(deployment.id) }),
-      let id = lowering.resources.first, let resource = ledger.resources[id]
-    else { return false }
-    switch lowering.layout.object?["mode"]?.text {
-    case "edit", "link":
-      guard evidence.isSymbolicLink else { return false }
-      return try PathSafety.matchesSymbolicLink(at: evidence.url, destination: destination(id))
-    case "copy":
-      let flags = Dictionary(
-        uniqueKeysWithValues: resource.entries.filter { $0.kind == .file }.map {
-          ($0.path, $0.executable)
-        })
-      return try evidence.matchesDirectory(hash: resource.hash, executableFlags: flags)
-    default: return false
-    }
-  }
-
   /// Keep the smallest self-contained input graph for the retained outputs. Package
   /// provenance and plugin expansions are linked units, including their producer records.
   static func slice(_ ledger: ResolvedLedger, lowerings: Set<String>) throws -> ResolvedLedger {

@@ -1,4 +1,5 @@
 import AgentsCore
+import AgentsInstructions
 import AgentsSkills
 import AgentsUpdates
 import Foundation
@@ -6,6 +7,100 @@ import Testing
 
 @Suite("Drifted checkout retirements")
 struct DriftedOrphanAndPartialReconciliationTests {
+  private func expectRetiredSkillDrift(_ f: UpdateFixture) throws {
+    let doctor = try SkillOperations.doctor(environment: f.environment)
+    #expect(doctor.checks.filter { $0.path == f.target().path }.map(\.id) == ["drifted-orphan"])
+    let inspection = try UpdateOperations.inspect(environment: f.environment)
+    #expect(
+      inspection.orphanedDeployments.filter { $0.location.path == f.target().path }.map(\.status)
+        == ["drifted-orphan"])
+  }
+
+  @Test func doctorAndInspectionDetectRetiredEditsBeforeRestore() throws {
+    let f = try UpdateFixture(source: .local)
+    let claude = f.root.appendingPathComponent("CLAUDE.md")
+    let ignore = f.root.appendingPathComponent(".cursorignore")
+    let mcp = f.root.appendingPathComponent(".mcp.json")
+    let settings = f.root.appendingPathComponent(".claude/settings.json")
+    try f.write("Existing notes\n", to: claude)
+    let declaration = Declaration(
+      sources: ["fixture": .init(kind: .local, location: f.repo.path)],
+      instructions: .init(
+        agents: [.codex, .claudeCode, .antigravity], sections: ["fixture:rules"]),
+      components: [
+        .skills(source: "fixture", .init(select: .all, agents: [.codex], mode: .copy)),
+        .ignore(name: "generated", patterns: ["managed-pattern"], agents: [.cursor]),
+        .mcpServer(
+          name: "managed", transport: .stdio(.init(executable: "managed-server")),
+          agents: [.claudeCode]),
+        .mcpServer(
+          name: "sibling", transport: .stdio(.init(executable: "other-server")),
+          agents: [.claudeCode]),
+        hook("managed"),
+        .command(name: "retire", description: "", prompt: .literal("Command"), agents: [.cursor]),
+      ])
+    try f.store.save(declaration: declaration, ledger: ResolvedLedger())
+    _ = try f.apply()
+    let installed = try UpdateOperations.inspect(environment: f.environment)
+    let rule = try #require(
+      installed.deployments.first { $0.location.path.contains("/.agents/rules/") }?.location)
+    let command = try #require(
+      installed.deployments.first { $0.location.path.contains("/.cursor/commands/") }?.location)
+    try f.store.save(declaration: Declaration(), ledger: ResolvedLedger())
+    let state = try f.bytes(f.store.installedStateURL)
+    try f.write("User notes\n" + String(contentsOf: claude, encoding: .utf8), to: claude)
+    try f.write("user-pattern\n" + String(contentsOf: ignore, encoding: .utf8), to: ignore)
+    let clean = try UpdateOperations.inspect(environment: f.environment)
+    for file in [f.target(), f.instruction(), rule, command, claude, ignore, mcp, settings] {
+      #expect(
+        clean.orphanedDeployments.contains {
+          $0.location.path == file.path && $0.status.hasPrefix("stale-")
+        })
+    }
+
+    try f.write("user edit", to: f.target().appendingPathComponent("SKILL.md"))
+    for file in [f.instruction(), rule, command] {
+      try f.write("user edit", to: file)
+    }
+    for (file, value) in [
+      (claude, "@AGENTS.md"), (ignore, "managed-pattern"), (mcp, "managed-server"),
+      (settings, "run-managed"),
+    ] {
+      let text = try String(contentsOf: file, encoding: .utf8)
+      try #require(text.contains(value))
+      try f.write(text.replacingOccurrences(of: value, with: "edited"), to: file)
+    }
+    try expectRetiredSkillDrift(f)
+    let instructions = try InstructionOperations.doctor(environment: f.environment)
+    for file in [f.instruction(), rule, claude] {
+      #expect(
+        instructions.diagnostics.contains { $0.path == file && $0.message == "drifted-orphan" })
+    }
+    let edited = try UpdateOperations.inspect(environment: f.environment)
+    for file in [f.instruction(), rule, command, claude, ignore, settings] {
+      #expect(
+        edited.orphanedDeployments.contains { $0.location == file && $0.status == "drifted-orphan" }
+      )
+    }
+    let servers = edited.orphanedDeployments.filter { $0.location == mcp }
+    #expect(servers.contains { $0.name == "managed" && $0.status == "drifted-orphan" })
+    #expect(servers.contains { $0.name == "sibling" && $0.status == "stale-managed-region" })
+    #expect(try f.bytes(f.store.installedStateURL) == state)
+  }
+
+  @Test(arguments: [InstallMode.link, .edit])
+  func retiredLinkWithChangedDestinationOrKindIsDrifted(_ mode: InstallMode) throws {
+    let f = try UpdateFixture(source: .local)
+    try f.install(mode: mode, agents: [.codex])
+    try f.store.save(declaration: Declaration(), ledger: ResolvedLedger())
+    try FileManager.default.removeItem(at: f.target())
+    try FileManager.default.createSymbolicLink(at: f.target(), withDestinationURL: f.repo)
+    try expectRetiredSkillDrift(f)
+    try FileManager.default.removeItem(at: f.target())
+    try FileManager.default.createDirectory(at: f.target(), withIntermediateDirectories: false)
+    try expectRetiredSkillDrift(f)
+  }
+
   @Test func copiedSkillReplacedByIdenticalSymlinkIsPreserved() throws {
     let f = try UpdateFixture(source: .local)
     try f.install(mode: .copy, agents: [.codex])
@@ -15,6 +110,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     try FileManager.default.moveItem(at: target, to: moved)
     try FileManager.default.createSymbolicLink(at: target, withDestinationURL: moved)
     try f.store.save(declaration: Declaration(), ledger: ResolvedLedger())
+    try expectRetiredSkillDrift(f)
 
     let preview = try UpdateOperations.preview(
       .init(operation: .restore), environment: f.environment)
@@ -37,6 +133,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     try FileManager.default.setAttributes(
       [.posixPermissions: permissions ^ 0o100], ofItemAtPath: script.path)
     try f.store.save(declaration: Declaration(), ledger: ResolvedLedger())
+    try expectRetiredSkillDrift(f)
 
     let preview = try UpdateOperations.preview(
       .init(operation: .restore), environment: f.environment)

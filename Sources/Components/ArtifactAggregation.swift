@@ -435,9 +435,8 @@ package final class ArtifactAggregation: PreparedEvidence {
           if capture.exists {
             guard
               try old.allSatisfy({ item in
-                try CheckoutReconciler.ownsSkill(item, in: previous, evidence: capture) {
-                  try resourceDestination($0, in: previous)
-                }
+                try SkillLifecycle.ownsSkill(
+                  item, in: previous, evidence: capture, store: store, roots: roots)
               })
             else {
               for item in old { orphan(item, path: path, previous: previous) }
@@ -742,7 +741,7 @@ package final class ArtifactAggregation: PreparedEvidence {
   }
 
   private func resourceDestination(_ id: String, in selected: ResolvedLedger? = nil) throws -> URL {
-    try Self.resourceDestination(id, ledger: selected ?? ledger, store: store, roots: roots)
+    try (selected ?? ledger).resourceDestination(id, store: store, roots: roots)
   }
 
   private func installationURL(_ deployment: LedgerDeployment) throws -> URL {
@@ -764,48 +763,6 @@ package final class ArtifactAggregation: PreparedEvidence {
       throw CoreError.invalidState("skill installation was not admitted")
     }
     return admitted.url
-  }
-
-  package static func resourceDestination(
-    _ id: String, ledger: ResolvedLedger, store: StateStore, roots: [String: URL]? = nil
-  ) throws -> URL {
-    guard let resource = ledger.resources[id] else {
-      throw CoreError.invalidState("missing deployment resource")
-    }
-    if let location = resource.location {
-      if let artifact = resource.artifact {
-        return try SourceCache(store: store).artifactContentURL(digest: artifact.digest)
-      }
-      return try location.resolve(roots: roots ?? store.ledgerRoots)
-    }
-    if resource.kind == .archive {
-      let source = try ledger.rootSource(resource.source)
-      guard let evidence = source.archive, let transport = source.transport else {
-        throw SourceAccessError.invalidArchive
-      }
-      let root = SourceCache(store: store).archiveTree(transport: transport, evidence: evidence)
-      return resource.path == "." ? root : root.appendingPathComponent(resource.path)
-    }
-    if let root = try gitDestination(resource, ledger: ledger, store: store, roots: roots) {
-      return resource.path == "." ? root : root.appendingPathComponent(resource.path)
-    }
-    let base = store.cacheDirectory.appendingPathComponent(
-      "artifact-content/" + String(id.dropFirst(7)))
-    return base.appendingPathComponent(resource.support.isEmpty ? "payload" : resource.path)
-  }
-
-  private static func gitDestination(
-    _ resource: LedgerResource, ledger: ResolvedLedger, store: StateStore, roots: [String: URL]?
-  ) throws -> URL? {
-    guard resource.kind == .git else { return nil }
-    var sourceID = resource.source
-    while let parent = ledger.sources[sourceID]?.container { sourceID = parent }
-    guard let source = ledger.sources[sourceID] else {
-      throw CoreError.invalidState("missing resource source")
-    }
-    return SourceCache(store: store).materializedURL(
-      sourceID: try ledger.sourceIdentity(sourceID, roots: roots ?? store.ledgerRoots),
-      revision: source.revision)
   }
 
   private func physicalPath(_ requested: NativeTargetRoute) throws -> String {
@@ -949,7 +906,7 @@ package final class ArtifactAggregation: PreparedEvidence {
       }
     }
     let paths = try selected.resources.keys.reduce(into: [String: String]()) {
-      $0[$1] = try Self.resourceDestination($1, ledger: selected, store: store, roots: roots).path
+      $0[$1] = try selected.resourceDestination($1, store: store, roots: roots).path
     }
     return try value.stagedValue(
       bindings: values ?? RuntimeBindingValues(symbolic), environment: environment,
@@ -2290,8 +2247,8 @@ package final class ArtifactAggregation: PreparedEvidence {
       if let resource = contribution.resourcePlacements.first(where: { $0.path == path }),
         ledger.resources[resource.resource] != nil
       {
-        let destination = try resourceDestination(
-          resource.resource, ledger: ledger, store: store, roots: roots)
+        let destination = try ledger.resourceDestination(
+          resource.resource, store: store, roots: roots)
         return .string(destination.path)
       }
       switch value.kind {
@@ -2383,7 +2340,7 @@ package final class ArtifactAggregation: PreparedEvidence {
       guard let resource = ledger.resources[id], resource.kind != .liveEdit,
         resource.kind != .archive, resource.kind != .git
       else { continue }
-      let destination = try Self.resourceDestination(id, ledger: ledger, store: store, roots: roots)
+      let destination = try ledger.resourceDestination(id, store: store, roots: roots)
       let retainedArtifact = resource.kind == .artifact && resource.location != nil
       let container =
         retainedArtifact
@@ -2544,7 +2501,7 @@ extension ArtifactAggregation {
   /// Observes only the owned region. Private receipts validate the entire physical preimage.
   package static func inspectDeployment(
     _ deployment: LedgerDeployment, ledger: ResolvedLedger, store: StateStore,
-    roots admittedRoots: [String: URL]? = nil, permitReplay: Bool = true
+    roots admittedRoots: [String: URL]? = nil, permitReplay: Bool = true, offline: Bool = false
   ) throws -> (status: String, diagnostic: String?) {
     let roots = admittedRoots ?? store.ledgerRoots
     if let rule = InstructionLocations.Rule(rawValue: deployment.route) {
@@ -2598,7 +2555,7 @@ extension ArtifactAggregation {
           let resource = ledger.resources[id], resource.kind == .artifact, resource.location != nil,
           try !PathSafety.matchesSymbolicLink(
             at: url,
-            destination: resourceDestination(id, ledger: ledger, store: store, roots: roots))
+            destination: ledger.resourceDestination(id, store: store, roots: roots))
         {
           return ("drifted", "managed skill is not linked to its retained artifact")
         }
@@ -2656,7 +2613,7 @@ extension ArtifactAggregation {
         }
         return try LedgerReplay.withLockedResources(
           ledger, store: store, roots: roots, limits: .standard,
-          lowerings: [lowering.id]
+          lowerings: [lowering.id], offline: offline
         ) { artifacts, _, _ in
           let contribution = try NativeGeneratedPluginContribution.decode(
             lowering, ledger: ledger, artifacts: artifacts, limits: .standard)
@@ -2682,8 +2639,13 @@ extension ArtifactAggregation {
         guard permitReplay else {
           return ("unverified", "This native layout needs resource replay to verify drift.")
         }
+        let siblings = Set(ledger.deployments.filter { $0.target == deployment.target }.map(\.id))
+        let contributors = ledger.lowerings.filter {
+          $0.format.hasSuffix("-components@1") && !siblings.isDisjoint(with: $0.deployments)
+        }
         return try LedgerReplay.withLockedResources(
-          ledger, store: store, roots: roots, limits: .standard
+          ledger, store: store, roots: roots, limits: .standard,
+          lowerings: Set(contributors.map(\.id)), offline: offline
         ) {
           artifacts, _, _ in
           let table = Dictionary(uniqueKeysWithValues: artifacts.map { ($0.name, $0) })
@@ -2751,7 +2713,7 @@ extension ArtifactAggregation {
                 == ledger.resources[resource]?.entries.map(\.executable)
           case .ignore:
             var patterns: [String] = []
-            for candidate in ledger.lowerings where candidate.format.hasSuffix("-components@1") {
+            for candidate in contributors {
               let other = try NativeComponentLayoutsV1.contribution(
                 candidate, ledger: ledger,
                 artifacts: try candidate.artifacts.map { item in
