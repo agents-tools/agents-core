@@ -33,10 +33,12 @@ struct LedgerCompatibilityTests {
     deployment.importReference = "AGENTS.md"
     deployment.created = true
     let block = Data(ClaudeForwarding.renderBlock(for: .root).utf8)
+    #expect(try InstructionCompatibility.obsolete(deployment, before: block) == block)
+    deployment.expectedHash = try resourceHash(block, root: root)
     #expect(try InstructionCompatibility.obsolete(deployment, before: block) == nil)
     let custom = Data("# My instructions\n\n".utf8) + block
     let after = try InstructionCompatibility.obsolete(deployment, before: custom)
-    #expect(after == Data("# My instructions\n".utf8))
+    #expect(after == Data("# My instructions\n\n".utf8))
     deployment.created = false
     #expect(try InstructionCompatibility.obsolete(deployment, before: block) != nil)
   }

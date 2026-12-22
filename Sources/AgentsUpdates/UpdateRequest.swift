@@ -33,6 +33,18 @@ public struct UpdateRequest: Sendable {
   public var names: [String]
   /// Recipient removal for skills and native components; replacement recipients for instruction removal.
   public var agents: [AgentID]?
+  public var pruneObsolete: Bool?
+  var isFiltered: Bool {
+    kinds != nil || !names.isEmpty || !selections.isEmpty || selectedIdentities != nil
+      || agents != nil
+  }
+  var shouldPrune: Bool {
+    if let pruneObsolete { return pruneObsolete }
+    switch operation {
+    case .restore, .update: return !isFiltered
+    default: return false
+    }
+  }
   public var replace: Bool
   public var expectedDeclarationDigest: String?
   public var changingAccess: Bool
@@ -47,7 +59,7 @@ public struct UpdateRequest: Sendable {
   public init(
     operation: UpdateOperation = .update, kinds: Set<DeclaredComponentKind>? = nil,
     names: [String] = [], selections: [ComponentSelection] = [], agents: [AgentID]? = nil,
-    replace: Bool = false,
+    replace: Bool = false, pruneObsolete: Bool? = nil,
     changingAccess: Bool = false, expectedDeclarationDigest: String? = nil, offline: Bool = false
   ) {
     self.selections = selections
@@ -55,6 +67,7 @@ public struct UpdateRequest: Sendable {
     self.kinds = kinds
     self.names = names
     self.agents = agents
+    self.pruneObsolete = pruneObsolete
     self.replace = replace
     self.changingAccess = changingAccess
     self.offline = offline

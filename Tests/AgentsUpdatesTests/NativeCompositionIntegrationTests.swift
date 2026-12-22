@@ -148,12 +148,11 @@ extension NativeCompositionIntegrationTests {
     #expect(try FileHash.folderHash(deployment.location) == hash)
     #expect(try FileHash.executableFlags(deployment.location) == flags)
     try f.write("Unmanaged child", to: deployment.location.appendingPathComponent("user-child"))
-    #expect(throws: (any Error).self) {
-      try UpdateOperations.withPreparedUpdate(
-        .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
-        environment: f.environment
-      ) { try $0.apply() }
-    }
+    let removed = try UpdateOperations.withPreparedUpdate(
+      .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
+      environment: f.environment
+    ) { try $0.apply() }
+    #expect(removed.report.driftedOrphans.map(\.path) == [deployment.location.path])
     #expect(
       try String(
         contentsOf: deployment.location.appendingPathComponent("user-child"), encoding: .utf8)

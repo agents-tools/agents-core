@@ -407,8 +407,10 @@ extension AntigravityInstructionTests {
     for kind in [DeclaredComponentKind.skills, .instructions] {
       let request = UpdateRequest(kinds: [kind])
       let preview = try UpdateOperations.preview(request, scope: .user, environment: f.environment)
-      #expect(!preview.hasChanges)
+      #expect(preview.hasChanges == (kind == .instructions))
       try apply(f, request: request, preview: preview)
+      let applied = try f.store.readCheckoutState()?.appliedLedger
+      #expect(applied == (kind == .instructions ? legacy : git))
       #expect(try f.bytes(f.store.resolvedURL) == original)
       #expect(
         try FileManager.default.attributesOfItem(atPath: f.store.resolvedURL.path)[
@@ -464,6 +466,7 @@ extension AntigravityInstructionTests {
     let ruleURL = try rule.target.resolve(roots: f.store.ledgerRoots)
     let ruleBytes = try f.bytes(ruleURL)
     try f.store.save(declaration: declaration, ledger: legacy)
+    let priorAuthority = try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities
     let settings = try f.store.withLock(footprint: [.claudeSettingsUser]) {
       try f.store.nativeTarget(for: .claudeSettingsUser).url
     }
@@ -483,7 +486,8 @@ extension AntigravityInstructionTests {
     #expect(recreated.resources == legacy.resources)
     #expect(recreated.deployments.contains(rule))
     #expect(try f.bytes(ruleURL) == ruleBytes)
-    #expect(recreated.nativeAuthorities != legacy.nativeAuthorities)
+    #expect(recreated.nativeAuthorities == nil)
+    #expect(try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities != priorAuthority)
 
     let lockBytes = try f.bytes(f.store.resolvedURL)
     func lockInode() throws -> NSNumber? {
@@ -501,7 +505,7 @@ extension AntigravityInstructionTests {
     ) { try $0.apply() }
     let remaining = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     #expect(!remaining.components.contains { $0.kind == .hook })
-    #expect(try f.store.loadLedger().nativeAuthorities == nil)
+    #expect(try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities == nil)
     let document = try #require(
       JSONSerialization.jsonObject(with: f.bytes(settings)) as? [String: Any])
     #expect(document["hooks"] == nil)

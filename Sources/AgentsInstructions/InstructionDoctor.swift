@@ -35,6 +35,7 @@ extension InstructionOperations {
       {
         let declaration = try store.readDeclaration()
         let ledger = try store.readLedger()
+        let checkout = try store.readCheckoutState()
         let roots = store.ledgerRoots(recordedIn: ledger)
         let lock = try ledger.domainProjection(roots: roots)
         let deployments = try Dictionary(
@@ -57,6 +58,23 @@ extension InstructionOperations {
           report(
             .missingLock, "Instruction declaration has no lock; update can reconstruct it.",
             store.resolvedURL)
+        }
+        if let checkout {
+          let applied = checkout.appliedLedger
+          let appliedRoots = store.ledgerRoots(recordedIn: applied)
+          for prior in applied.deployments
+          where InstructionLocations.isInstructionFormat(prior.route) {
+            let key = try applied.instructionTargetKey(prior.target, roots: appliedRoots)
+            guard deployments[key] == nil else { continue }
+            let file = InstructionLocations.physical(try prior.target.resolve(roots: appliedRoots))
+            guard FileManager.default.fileExists(atPath: file.path) else { continue }
+            let drift = checkout.driftedOrphans.contains { $0.path == file.path }
+            let code =
+              drift
+              ? "drifted-orphan"
+              : prior.ownership == .importBlock ? "stale-managed-region" : "stale-managed-entry"
+            report(.drift, code, file)
+          }
         }
         let targets = InstructionTargets(store: store)
         let policy = try SourcePolicySnapshot(store: store)
@@ -184,7 +202,6 @@ extension InstructionOperations {
         }.keys.sorted()
         if scope == .project, !claudeTargets.isEmpty {
           do {
-            let targets = InstructionTargets(store: store)
             let rootFiles = try targets.claudeFiles()
             if claudeTargets.contains("AGENTS.md"),
               case .needsImport(let path) = try ClaudeForwarding.classify(rootFiles)

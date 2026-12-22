@@ -40,7 +40,9 @@ struct MarketplaceGraphChange: Sendable {
   }
 
   static func stateDigest(in baseline: StatePrecondition, store: StateStore) throws -> String {
-    let digests = try [store.declarationURL, store.resolvedURL, store.watchURL].map { file in
+    let digests = try [
+      store.declarationURL, store.resolvedURL, store.watchURL, store.installedStateURL,
+    ].map { file in
       try baseline.bytes(for: file).map(BundleArchive.digest) ?? "absent"
     }
     return try ResolvedLedgerCodec.digest(digests)

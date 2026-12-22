@@ -116,6 +116,16 @@ public struct DeploymentInspection: Sendable {
   public let diagnostic: String?
 }
 
+public struct OrphanedDeploymentInspection: Sendable, Equatable {
+  public let location: URL
+  public let kind: String
+  public let name: String
+  public let recipients: [AgentID]
+  public let status: String
+  public let region: String?
+  public let diagnostic: String
+}
+
 public struct RecoveryInspection: Sendable {
   public let pending: Bool
   public let requiresOwner: Bool
@@ -139,6 +149,7 @@ public struct ScopeInspection: Sendable {
   public let pendingMarketplaceDeployment: MarketplacePendingDeployment?
   public let resources: [ResourceInspection]
   public let deployments: [DeploymentInspection]
+  public let orphanedDeployments: [OrphanedDeploymentInspection]
   public let watch: WatchState?
   public let recovery: RecoveryInspection
   /// Actual state, source and deployment paths, including absent leaves for directory watching.
@@ -187,7 +198,7 @@ extension UpdateOperations {
     var admitted = Set<NativeTargetRoute>()
     var installations: [String: SkillInstallationTarget] = [:]
     let stateLocations =
-      [store.declarationURL, store.resolvedURL, store.watchURL]
+      [store.declarationURL, store.resolvedURL, store.watchURL, store.installedStateURL]
       + SourcePolicySnapshot.locations(in: store).map { $0.1 }
       + [SourceAccessSettingsEditor.settingsURL(environment: environment)]
     while true {
@@ -200,7 +211,7 @@ extension UpdateOperations {
               generation: nil,
               sources: [], components: [], groups: [], marketplacePackages: [],
               marketplaceGraph: nil, marketplaceIssue: nil, pendingMarketplaceDeployment: nil,
-              resources: [], deployments: [], watch: nil,
+              resources: [], deployments: [], orphanedDeployments: [], watch: nil,
               recovery: .init(
                 pending: true, requiresOwner: diagnostic.requiresOwner,
                 diagnostic: diagnostic.message),
@@ -211,8 +222,13 @@ extension UpdateOperations {
             let document = try store.declarationDocument(prepared: baseline)
             let declaration = try store.readDeclaration(prepared: baseline)
             let ledger = try store.readLedger(prepared: baseline)
-            let routes = try DeploymentConstruction.routes(ledger)
-            let required = try SkillLifecycle.installationTargets(ledger, store: store)
+            let state = try store.readCheckoutState(prepared: baseline)
+            let applied = state?.appliedLedger ?? ledger
+            let routes = try DeploymentConstruction.routes(ledger).union(
+              DeploymentConstruction.routes(applied))
+            let required = try SkillLifecycle.installationTargets(ledger, store: store).merging(
+              SkillLifecycle.installationTargets(applied, store: store),
+              uniquingKeysWith: { first, _ in first })
             guard routes.isSubset(of: admitted),
               Set(required.keys).isSubset(of: Set(installations.keys))
             else { throw RequiredRoutes(routes: routes, installations: required) }
@@ -220,7 +236,9 @@ extension UpdateOperations {
             let generation = try ResolvedLedgerCodec.digest([
               ResolvedLedgerCodec.digest(ledger), document?.digest ?? "absent",
             ])
-            let roots = store.ledgerRoots(recordedIn: ledger)
+            let roots = store.ledgerRoots(recordedIn: ledger).merging(
+              store.ledgerRoots(recordedIn: applied), uniquingKeysWith: { first, _ in first })
+            let orphaned = try orphanedDeployments(state, wanted: ledger, roots: roots)
             func source(_ id: String) throws -> String {
               try ledger.sourceIdentity(id, roots: roots)
             }
@@ -277,7 +295,7 @@ extension UpdateOperations {
             let paths =
               try readLocations(
                 declarations: [declaration], ledgers: [ledger], store: store, roots: roots)
-              + installations.values.map(\.url) + stateLocations
+              + installations.values.map(\.url) + stateLocations + orphaned.map(\.location)
             let marketplaceIssue: MarketplaceError?
             do {
               try MarketplaceChanges.validateInspection(
@@ -297,7 +315,7 @@ extension UpdateOperations {
               marketplaceGraph: ledger.marketplaceGraph, marketplaceIssue: marketplaceIssue,
               pendingMarketplaceDeployment: ledger.pendingMarketplaceDeployment,
               resources: resources,
-              deployments: deployments, watch: watch,
+              deployments: deployments, orphanedDeployments: orphaned, watch: watch,
               recovery: .init(pending: false, requiresOwner: false, diagnostic: nil),
               readLocations: Array(Set(paths)).sorted { $0.path < $1.path })
           })
@@ -306,6 +324,53 @@ extension UpdateOperations {
         installations.merge(required.installations, uniquingKeysWith: { _, next in next })
       }
     }
+  }
+
+  private static func orphanedDeployments(
+    _ state: CheckoutState?, wanted: ResolvedLedger,
+    roots: [String: URL]
+  ) throws -> [OrphanedDeploymentInspection] {
+    guard let state else { return [] }
+    let applied = state.appliedLedger
+    let current = try Set(
+      wanted.deployments.map { try CheckoutReconciler.identity($0, in: wanted, roots: roots) })
+    let occupied = try Set(
+      wanted.deployments.map {
+        InstructionLocations.physical(try $0.target.resolve(roots: roots)).path
+      })
+    var result = [OrphanedDeploymentInspection]()
+    var seen = Set<String>()
+    for deployment in applied.deployments {
+      let url = InstructionLocations.physical(try deployment.target.resolve(roots: roots))
+      guard
+        !current.contains(try CheckoutReconciler.identity(deployment, in: applied, roots: roots)),
+        deployment.ownership == .ownedValues || !occupied.contains(url.path),
+        let owner = deployment.owners.first, let component = applied.components[owner]
+      else { continue }
+      var info = stat()
+      guard lstat(url.path, &info) == 0 else { continue }
+      let record = state.driftedOrphans.first {
+        $0.path == url.path && $0.component == component.kind && $0.name == component.name
+      }
+      let code: String
+      if record != nil {
+        code = "drifted-orphan"
+      } else if info.st_mode & S_IFMT == S_IFLNK {
+        code = FileManager.default.fileExists(atPath: url.path) ? "stale-link" : "stale-broken-link"
+      } else {
+        code = deployment.ownership == .generated ? "stale-managed-entry" : "stale-managed-region"
+      }
+      let region =
+        record?.region
+        ?? (deployment.ownership == .generated ? nil : deployment.importReference ?? component.name)
+      guard seen.insert(url.path + "\0" + (region ?? "")).inserted else { continue }
+      result.append(
+        .init(
+          location: url, kind: component.kind, name: component.name,
+          recipients: deployment.recipients, status: code, region: region,
+          diagnostic: record?.reason ?? "The applied deployment is absent from the current lock."))
+    }
+    return result.sorted { ($0.location.path, $0.name) < ($1.location.path, $1.name) }
   }
 
   static func componentInspections(

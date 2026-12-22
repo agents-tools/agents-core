@@ -74,7 +74,11 @@ struct NativeAuthorityIntegrationTests {
     let bytes = try Data(contentsOf: f.store.resolvedURL)
     let text = String(decoding: bytes, as: UTF8.self)
     #expect(!text.contains("actual-private-array-canary"))
-    #expect(text.contains("privateArray"))
+    #expect(!text.contains("privateArray"))
+    let installed = try String(contentsOf: f.store.installedStateURL, encoding: .utf8)
+    #expect(installed.contains("privateArray"))
+    #expect(!installed.contains("actual-private-array-canary"))
+    #expect(!installed.contains("semanticDigest"))
     #expect(!text.contains("semanticDigest"))
     let snapshot = try UpdateOperations.inspect(environment: f.environment)
     try FileManager.default.removeItem(at: file)
@@ -93,7 +97,7 @@ struct NativeAuthorityIntegrationTests {
     let object = try #require(
       JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
     #expect(object["hooks"] == nil)
-    #expect(try f.store.readLedger().nativeAuthorities == nil)
+    #expect(try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities == nil)
   }
 
   @Test func pruneRightsRetireWhenUnmanagedContainerContentRemains() throws {
@@ -116,7 +120,7 @@ struct NativeAuthorityIntegrationTests {
       .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
       environment: f.environment
     ) { try $0.apply() }
-    #expect(try f.store.readLedger().nativeAuthorities == nil)
+    #expect(try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities == nil)
     #expect(try String(contentsOf: file, encoding: .utf8).contains("unmanaged"))
     try f.store.save(
       declaration: Declaration(components: [
@@ -125,7 +129,8 @@ struct NativeAuthorityIntegrationTests {
       ]), ledger: try f.store.readLedger())
     _ = try f.apply()
     #expect(
-      try f.store.readLedger().nativeAuthorities?.flatMap(\.createdContainers).isEmpty == true)
+      try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities?.flatMap(\.createdContainers)
+        .isEmpty == true)
   }
 
   @Test func independentScopeSiblingEditRetainsPrivateArrayTokenAndFreshRemoval() throws {

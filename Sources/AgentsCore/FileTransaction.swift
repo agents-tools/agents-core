@@ -387,7 +387,26 @@ package final class FileTransaction {
   package func stageResolvedLedger(
     expecting original: TargetPrecondition, producing replacement: @escaping () throws -> Data?
   ) throws {
-    let (path, evidence, security) = try request(store.resolvedURL, expecting: original)
+    try stageState(store.resolvedURL, expecting: original, producing: replacement)
+  }
+
+  package func stageCheckoutState(_ state: CheckoutState, expecting original: TargetPrecondition)
+    throws
+  {
+    try replace(store.installedStateURL, with: .data(state.encoded()), expecting: original)
+  }
+
+  package func stageCheckoutState(
+    expecting original: TargetPrecondition, producing replacement: @escaping () throws -> Data?
+  ) throws {
+    try stageState(store.installedStateURL, expecting: original, producing: replacement)
+  }
+
+  private func stageState(
+    _ url: URL, expecting original: TargetPrecondition,
+    producing replacement: @escaping () throws -> Data?
+  ) throws {
+    let (path, evidence, security) = try request(url, expecting: original)
     guard !security.isPrivate else { throw CoreError.invalidState("invalid ledger access") }
     requests.append(
       .init(
@@ -570,7 +589,8 @@ package final class FileTransaction {
       try session.checkCapabilities()
       // Capability probing may only touch missing ancestry, journal and private containers.
       if session.journal.entries.contains(where: {
-        ["state/agents.watch", "state/agents.resolved"].contains($0.path)
+        ["state/agents.watch", "state/agents.resolved", "state/cache/installed.json"].contains(
+          $0.path)
       }) {
         try SourceCache(store: store, checkpoint: checkpoint).beginWatchReferenceUpdate()
       }

@@ -149,13 +149,36 @@ package enum LedgerReplay {
   static func withPriorOutputs<T>(
     _ ledger: ResolvedLedger, store: StateStore, roots: [String: URL],
     lowerings: Set<String>, offline: Bool, sourcePolicy: EffectiveSourcePolicy,
-    _ body: ([ReplayedArtifact]) throws -> T
+    _ body: ([ReplayedArtifact], Set<String>) throws -> T
   ) throws -> T {
-    try run(
+    if lowerings.isEmpty { return try body([], []) }
+    // Separate unavailable historical pins from byte-backed outputs. Never catch errors
+    // raised by the caller's ownership checks or retry a publication callback.
+    var available = lowerings
+    var missing = Set<String>()
+    for lowering in ledger.lowerings
+    where lowerings.contains(lowering.id)
+      && lowering.resources.contains(where: {
+        ledger.resources[$0]?.kind == .git || ledger.resources[$0]?.kind == .archive
+      })
+    {
+      do {
+        try run(
+          ledger, store: store, roots: roots, limits: .standard, renderers: nil,
+          recording: false, selectedLowerings: [lowering.id], offline: true,
+          sourcePolicy: sourcePolicy, completeSourceAdmission: false
+        ) { _, _, _, _ in }
+      } catch {
+        try Task.checkCancellation()
+        available.remove(lowering.id)
+        missing.insert(lowering.id)
+      }
+    }
+    return try run(
       ledger, store: store, roots: roots, limits: .standard, renderers: nil, recording: false,
-      selectedLowerings: lowerings, offline: offline, sourcePolicy: sourcePolicy,
+      selectedLowerings: available, offline: offline, sourcePolicy: sourcePolicy,
       completeSourceAdmission: false
-    ) { artifacts, _, _, _ in try body(artifacts) }
+    ) { artifacts, _, _, _ in try body(artifacts, missing) }
   }
 
   /// Acquires just the selected locked inputs, independently of their target renderers.

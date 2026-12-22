@@ -117,7 +117,12 @@ package final class SkillLifecycle {
           onPendingRecovery: onPendingRecovery, installations: Array(targets.values)
         ) {
           let ledger = try store.readLedger()
-          let required = try installationTargets(ledger, store: store)
+          var required = try installationTargets(ledger, store: store)
+          if let applied = try store.readCheckoutState()?.appliedLedger {
+            required.merge(
+              try installationTargets(applied, store: store),
+              uniquingKeysWith: { first, _ in first })
+          }
           guard Set(required.keys).isSubset(of: Set(targets.keys)) else {
             throw RequiredInstallations(targets: required)
           }

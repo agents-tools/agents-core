@@ -17,6 +17,7 @@ struct MarketplaceLockPlan: PreparedEvidence {
   let ledger: ResolvedLedger
   let acquisitions: GitAcquisitionCaptures
   let requireRecordedTransport: Bool
+  let adoption: CheckoutState?
   let previousReferences: RetentionReferences
 
   init(
@@ -42,9 +43,16 @@ struct MarketplaceLockPlan: PreparedEvidence {
         || previous.pendingDeployment != nil,
       let bytes = try declaration?.bytes ?? baseline.bytes(for: store.declarationURL)
     else { throw CoreError.notFound("marketplace requirements to lock") }
-    let pending = try MarketplacePendingDeploymentRecord(
-      ledger: desired, deployed: previous, declarationDigest: BundleArchive.digest(bytes))
+    let checkout = try store.readCheckoutState(prepared: baseline)
     var next = previous
+    next.pendingDeployment = nil
+    try next.retainReachableContentObjects()
+    adoption =
+      checkout == nil && previous.nativeAuthorities != nil
+      ? CheckoutState(appliedLedger: next) : nil
+    next.nativeAuthorities = nil
+    let pending = try MarketplacePendingDeploymentRecord(
+      ledger: desired, deployed: next, declarationDigest: BundleArchive.digest(bytes))
     next.pendingDeployment = pending
     // Validate the exact wire record before asking for writer ownership.
     _ = try ResolvedLedgerCodec.encode(next, limits: .standard)
@@ -62,7 +70,8 @@ struct MarketplaceLockPlan: PreparedEvidence {
       decisions: decisionInputs, originals: originalInputs)
     self.declaration = declaration
     ledger = next
-    previousReferences = try RetentionReferences(ledger: previous, roots: roots)
+    previousReferences = try RetentionReferences(
+      ledger: previous, roots: roots, applied: checkout?.appliedLedger)
     report = try MarketplaceLockReport(
       scope: store.scope, pendingDeployment: pending.info, deployedGraph: previous.marketplaceGraph,
       marketplaceGraphChange: MarketplaceGraphUpdate.between(previous, desired),
@@ -110,7 +119,10 @@ struct MarketplaceLockPlan: PreparedEvidence {
             checkpoint: checkpoint)
           try cache.withArchivePublication(
             previous: previousReferences,
-            next: RetentionReferences(ledger: ledger, roots: roots), offline: false
+            next: RetentionReferences(
+              ledger: ledger, roots: roots,
+              applied: store.readCheckoutState(prepared: baseline)?.appliedLedger),
+            acquiring: RetentionReferences(ledger: ledger, roots: roots), offline: false
           ) {
             if let pending = ledger.pendingDeployment {
               try cache.retain(
@@ -122,6 +134,10 @@ struct MarketplaceLockPlan: PreparedEvidence {
             try store.stageDeclaration(declaration, in: transaction, prepared: baseline)
             try store.stageLedger(
               ledger, limits: .standard, transaction: transaction, prepared: baseline)
+            if let adoption {
+              try transaction.stageCheckoutState(
+                adoption, expecting: baseline.evidence(for: store.installedStateURL))
+            }
             try transaction.commit()
           }
         }

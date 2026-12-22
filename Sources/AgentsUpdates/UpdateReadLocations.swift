@@ -9,7 +9,7 @@ extension UpdateOperations {
     declarations: [Declaration], ledgers: [ResolvedLedger], store: StateStore,
     roots admittedRoots: [String: URL]? = nil
   ) throws -> [URL] {
-    var paths = [store.declarationURL, store.resolvedURL, store.watchURL]
+    var paths = [store.declarationURL, store.resolvedURL, store.watchURL, store.installedStateURL]
     let scopeRoot = store.scope == .user ? store.directory : store.environment.projectDirectory
     for declaration in declarations {
       for source in declaration.sources.values where source.kind == .local {

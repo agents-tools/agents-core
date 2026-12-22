@@ -151,6 +151,51 @@ public enum SkillOperations {
             id: $0.status.rawValue, status: .warning, message: "\($0.name): \($0.status.rawValue)",
             path: $0.path)
         }
+        let state = try store.readCheckoutState()
+        let wanted = try SkillLinkAudit.paths(ledger, store: store)
+        var seen = Set<String>()
+        checks = checks.filter { check in
+          guard let path = check.path else { return true }
+          return seen.insert(SkillLifecycle.physicalTarget(URL(fileURLWithPath: path)).path)
+            .inserted
+        }
+        if let state {
+          let applied = state.appliedLedger
+          let roots = store.ledgerRoots(recordedIn: applied)
+          for deployment in applied.deployments
+          where deployment.route == "agents/skill@1"
+            && (agents.map { !Set($0).isDisjoint(with: deployment.recipients) } ?? true)
+          {
+            let url = SkillLifecycle.physicalTarget(try deployment.target.resolve(roots: roots))
+            var info = stat()
+            guard !wanted.contains(url.path), seen.insert(url.path).inserted,
+              lstat(url.path, &info) == 0
+            else { continue }
+            let id: String
+            if state.driftedOrphans.contains(where: { $0.path == url.path }) {
+              id = "drifted-orphan"
+            } else if info.st_mode & S_IFMT == S_IFLNK {
+              id =
+                FileManager.default.fileExists(atPath: url.path)
+                ? "stale-link" : "stale-broken-link"
+            } else {
+              id = "stale-managed-entry"
+            }
+            checks.append(
+              .init(
+                id: id, status: .warning, message: "\(url.lastPathComponent): \(id)", path: url.path
+              ))
+          }
+        }
+        for link in try SkillLinkAudit.scan(
+          store: store, ledgers: [ledger, state?.appliedLedger].compactMap({ $0 }),
+          declaration: declaration, agents: agents)
+        where seen.insert(link.url.path).inserted {
+          checks.append(
+            .init(
+              id: link.id, status: .warning, message: "\(link.url.lastPathComponent): \(link.id)",
+              path: link.url.path))
+        }
         let cache = try SourceCache(
           store: store, sourcePolicy: SourcePolicySnapshot(store: store).effective)
         let bundledSources = try ledger.bundledSourceIdentities(in: store, roots: roots)
@@ -199,7 +244,10 @@ public enum SkillOperations {
             }
           }
         }
-        return DoctorReport(checks: checks)
+        return DoctorReport(
+          checks: checks.sorted {
+            ($0.path ?? "", $0.id, $0.message) < ($1.path ?? "", $1.id, $1.message)
+          })
       })
   }
 

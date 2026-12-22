@@ -406,9 +406,8 @@ package struct SourceCache {
     }
     try recoverMirrorLocks(in: directory)
     guard try directory.info("watch-refs.pending") != nil else { return false }
-    let watch = try store.readWatch()
-    var references = try store.retentionReferences()
-    try references.include(watch: watch)
+    let references = try store.retentionReferences(
+      applied: store.readCheckoutState()?.appliedLedger)
     let sourceLocations = Dictionary(
       uniqueKeysWithValues: references.sourceLocations.map {
         (key($0.key) + ".git", $0.value)
@@ -420,6 +419,10 @@ package struct SourceCache {
     // Even a manually supplied generation must reach storage before its obsolete pins go away.
     for file in ["agents.watch", "agents.resolved"] where try directory.info(file) != nil {
       try directory.syncFile(file)
+    }
+    if let cache = try directory.directory("cache"), try cache.info("installed.json") != nil {
+      try cache.syncFile("installed.json")
+      try cache.sync()
     }
     try directory.sync()
     if try directory.info("cache") != nil {
@@ -1023,11 +1026,13 @@ package struct SourceCache {
   }
 
   package func withArchivePublication<T>(
-    previous: RetentionReferences, next: RetentionReferences, offline: Bool,
+    previous: RetentionReferences, next: RetentionReferences, acquiring: RetentionReferences? = nil,
+    offline: Bool,
     _ body: () throws -> T
   ) throws -> T {
     try PrivateSourceRecovery(environment: store.environment).withPublication(
-      store: store, previous: previous.archives, next: next.archives, captures: acquisitions,
+      store: store, previous: previous.archives, next: next.archives,
+      acquiring: acquiring?.archives, captures: acquisitions,
       policy: sourcePolicy, offline: offline, checkpoint: checkpoint, body)
   }
 

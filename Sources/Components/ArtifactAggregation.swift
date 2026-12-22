@@ -11,6 +11,7 @@ package struct AggregatedChange {
   package let after: Data?
   package let changed: Bool
   package let native: Bool
+  package var retired = false
   package var instructionForeign: Bool? = nil
   package var afterLink: URL? = nil
   package var accessChange: PrivateAccessChange? = nil
@@ -30,6 +31,10 @@ package final class ArtifactAggregation: PreparedEvidence {
   package private(set) var changes: [AggregatedChange] = []
   package private(set) var fingerprints: [String] = []
   private var antigravityConflicts: [String] = []
+  private var orphanIDs = Set<String>()
+  private var priorArtifacts = [String: ReplayedArtifact]()
+  package private(set) var orphans = [DriftedOrphanRecord]()
+  package private(set) var legacyPruned = [String]()
   private var cursorConflicts: [String] = []
   package var instructionConflicts: [String] { antigravityConflicts + cursorConflicts }
   package private(set) var instructionDecisionLocations: [URL] = []
@@ -40,6 +45,9 @@ package final class ArtifactAggregation: PreparedEvidence {
   private let resources: [String: URL]
   private let snapshotRoots: [String: URL]
   private let replace: Bool
+  private let cold: Bool
+  private var untouched = Set<String>()
+  private let selectedAgents: Set<AgentID>?
   private let selectedKinds: Set<DeclaredComponentKind>?
   private let selectedNames: Set<String>
   private let selectedIdentities: Set<String>?
@@ -76,7 +84,10 @@ package final class ArtifactAggregation: PreparedEvidence {
     selectedIdentities: Set<String>? = nil,
     installations: [SkillInstallationTarget] = [], retargetedInstructions: Set<String> = [],
     offlineBaseline: Bool = false, sourcePolicy: EffectiveSourcePolicy = .init(),
-    verifyPriorSkillLinks: Bool = false
+    verifyPriorSkillLinks: Bool = false, pinBaseline: ResolvedLedger? = nil, cold: Bool = false,
+    prune: Bool = true,
+    agents: Set<AgentID>? = nil, lockMissing: Bool = false, legacy: [SkillLinkAudit.Finding] = [],
+    priorOrphans: [DriftedOrphanRecord] = []
   ) throws {
     self.ledger = ledger
     self.store = store
@@ -89,6 +100,8 @@ package final class ArtifactAggregation: PreparedEvidence {
       try SourceCache(store: store).requireArchivePublicationAccess()
     }
     for target in installations { skillTargets[target.url.path] = target }
+    self.cold = cold
+    selectedAgents = agents
     selectedKinds = kinds
     selectedNames = names
     self.selectedIdentities = selectedIdentities
@@ -102,7 +115,11 @@ package final class ArtifactAggregation: PreparedEvidence {
       resourceEvidence.append(try TargetPrecondition(file))
     }
     func selected(_ deployment: LedgerDeployment, in ledger: ResolvedLedger) throws -> Bool {
-      try deployment.owners.contains { try isSelected($0, in: ledger) }
+      if let agents, !deployment.recipients.isEmpty, agents.isDisjoint(with: deployment.recipients)
+      {
+        return false
+      }
+      return try deployment.owners.contains { try isSelected($0, in: ledger) }
     }
     var retainedArtifactEvidence: [String: TargetPrecondition] = [:]
     for (id, source) in resources where ledger.resources[id]?.kind != .liveEdit {
@@ -145,54 +162,128 @@ package final class ArtifactAggregation: PreparedEvidence {
         resourceEvidence.append(try TargetPrecondition(capsule))
       }
     }
-    let artifacts = Dictionary(uniqueKeysWithValues: artifacts.map { ($0.name, $0) })
-    let affectedPaths = try Set(
-      previous.deployments.filter { try selected($0, in: previous) }.map {
-        try installationURL($0).path
-      }
-        + ledger.deployments.filter { try selected($0, in: ledger) }.map {
-          try installationURL($0).path
-        })
-    let previousByPath = try Dictionary(
-      grouping: previous.deployments.filter { try affectedPaths.contains(installationURL($0).path) }
-    ) { try installationURL($0).path }
-    var byPath = try Dictionary(
-      grouping: ledger.deployments.filter { try affectedPaths.contains(installationURL($0).path) }
-    ) { try installationURL($0).path }
-    var native: [String: [(LockedLowering, NativeMCPContribution, MaterializationTarget)]] = [:]
-    for lowering in ledger.lowerings
-    where lowering.format.hasSuffix("-mcp@1") {
-      let contribution = try MCPLayoutV1.contribution(lowering, ledger: ledger)
-      let route = try DeploymentConstruction.physicalRoute(
-        DeploymentConstruction.route(contribution), ledger: previous, store: store)
-      let target = try store.nativeTarget(for: route)
-      native[try physicalPath(route), default: []].append((lowering, contribution, target))
-    }
-    // Removed native regions still participate in the same physical aggregation.
-    for lowering in previous.lowerings
-    where lowering.format.hasSuffix("-mcp@1") {
-      let c = try MCPLayoutV1.contribution(lowering, ledger: previous)
-      let path = try physicalPath(
-        DeploymentConstruction.physicalRoute(
-          DeploymentConstruction.route(c), ledger: previous, store: store))
-      if native[path] == nil { native[path] = [] }
-    }
-    let currentComponents = try componentOutputs(ledger, artifacts: artifacts, routing: previous)
     let oldNative = Set(
       previous.lowerings.filter {
         $0.format.hasSuffix("-components@1") || $0.format.hasSuffix("-generated-plugin@1")
       }.map(\.id))
+    if lockMissing && !previous.deployments.isEmpty {
+      for deployment in previous.deployments
+      where deployment.route != "agents/skill@1"
+        && !InstructionLocations.isInstructionFormat(deployment.route)
+      {
+        let path = try installationURL(deployment)
+        if try TargetPrecondition(path).exists {
+          throw CoreError.invalidState("restore agents.resolved before reconciling installed files")
+        }
+      }
+    }
+    let candidate = ledger
+    let deployedBaseline = previous
     try LedgerReplay.withPriorOutputs(
       previous, store: store, roots: roots, lowerings: oldNative,
       offline: offlineBaseline, sourcePolicy: sourcePolicy
-    ) { oldArtifacts in
+    ) { oldArtifacts, missing in
+      priorArtifacts = Dictionary(uniqueKeysWithValues: oldArtifacts.map { ($0.name, $0) })
+      var previous = deployedBaseline
+      if !missing.isEmpty {
+        for lowering in previous.lowerings where missing.contains(lowering.id) {
+          for deployment in previous.deployments where lowering.deployments.contains(deployment.id)
+          {
+            let path = try installationURL(deployment).path
+            let capture = try TargetPrecondition(URL(fileURLWithPath: path))
+            targets[path] = capture
+            fingerprints.append(try capture.displayEvidence(includeContent: false))
+            if capture.exists {
+              orphan(
+                deployment, path: path, previous: previous, reason: "prior source is unavailable")
+            }
+          }
+        }
+        previous = try CheckoutReconciler.slice(
+          previous, lowerings: Set(previous.lowerings.map(\.id)).subtracting(missing))
+      }
+      let filtered = kinds != nil || !names.isEmpty || selectedIdentities != nil || agents != nil
+      let (effective, retainedArtifacts) = try CheckoutReconciler.effective(
+        candidate, previous: previous,
+        pin: pinBaseline ?? previous, roots: roots, priorArtifacts: priorArtifacts,
+        filtered: filtered,
+        prune: prune, agents: agents, selected: { try isSelected($0, in: $1) })
+      self.ledger = effective
+      if !prune {
+        let wanted = Set(candidate.lowerings.flatMap(\.inputs))
+        let pinned = Set((pinBaseline ?? previous).lowerings.flatMap(\.inputs))
+        untouched = Set(effective.lowerings.flatMap(\.inputs)).subtracting(wanted).subtracting(
+          pinned)
+      }
+      let ledger = effective
+      let rendered = Set(ledger.lowerings.flatMap(\.artifacts).map(\.name))
+      var artifacts = Dictionary(
+        uniqueKeysWithValues: artifacts.filter { rendered.contains($0.name) }.map { ($0.name, $0) })
+      for artifact in retainedArtifacts { artifacts[artifact.name] = artifact }
+      for link in legacy where link.isPrunable {
+        let path = link.url.path
+        guard let target = skillTargets[path], target.url == link.url, link.evidence.isSymbolicLink
+        else {
+          throw CoreError.invalidState("legacy skill installation was not admitted")
+        }
+        targets[path] = try link.evidence.capturingPublicationAccess()
+        fingerprints.append(try link.evidence.displayEvidence(includeContent: true))
+        deletes.insert(path)
+        skillDeletePaths.insert(path)
+        legacyPruned.append(path)
+      }
+      for record in priorOrphans {
+        if let d = try previous.deployments.first(where: { deployment in
+          try installationURL(deployment).path == record.path
+            && deployment.owners.contains {
+              previous.components[$0]?.name == record.name
+                && previous.components[$0]?.kind == record.component
+            }
+        }), try !selected(d, in: previous) {
+          orphans.append(record)
+        }
+      }
+      let affectedPaths = try Set(
+        previous.deployments.filter { try selected($0, in: previous) }.map {
+          try installationURL($0).path
+        }
+          + ledger.deployments.filter { try selected($0, in: ledger) }.map {
+            try installationURL($0).path
+          })
+      let previousByPath = try Dictionary(
+        grouping: previous.deployments.filter {
+          try affectedPaths.contains(installationURL($0).path)
+        }
+      ) { try installationURL($0).path }
+      var byPath = try Dictionary(
+        grouping: ledger.deployments.filter { try affectedPaths.contains(installationURL($0).path) }
+      ) { try installationURL($0).path }
+      var native: [String: [(LockedLowering, NativeMCPContribution, MaterializationTarget)]] = [:]
+      for lowering in ledger.lowerings
+      where lowering.format.hasSuffix("-mcp@1") {
+        let contribution = try MCPLayoutV1.contribution(lowering, ledger: ledger)
+        let route = try DeploymentConstruction.physicalRoute(
+          DeploymentConstruction.route(contribution), ledger: previous, store: store)
+        let target = try store.nativeTarget(for: route)
+        native[try physicalPath(route), default: []].append((lowering, contribution, target))
+      }
+      // Removed native regions still participate in the same physical aggregation.
+      for lowering in previous.lowerings
+      where lowering.format.hasSuffix("-mcp@1") {
+        let c = try MCPLayoutV1.contribution(lowering, ledger: previous)
+        let path = try physicalPath(
+          DeploymentConstruction.physicalRoute(
+            DeploymentConstruction.route(c), ledger: previous, store: store))
+        if native[path] == nil { native[path] = [] }
+      }
+      let currentComponents = try componentOutputs(ledger, artifacts: artifacts, routing: previous)
       let oldComponents = try componentOutputs(
         previous,
-        artifacts: Dictionary(uniqueKeysWithValues: oldArtifacts.map { ($0.name, $0) }),
+        artifacts: priorArtifacts,
         routing: previous)
       let generatedPaths = try prepareGeneratedPlugins(
-        previous: previous, artifacts: artifacts,
-        oldArtifacts: Dictionary(uniqueKeysWithValues: oldArtifacts.map { ($0.name, $0) }),
+        previous: previous, next: generatedEntries(ledger, artifacts),
+        old: generatedEntries(previous, priorArtifacts),
         workspace: workspace, changingAccess: changingAccess)
       guard
         generatedPaths.isDisjoint(
@@ -210,63 +301,116 @@ package final class ArtifactAggregation: PreparedEvidence {
         let next = currentComponents[path] ?? []
         let old = oldComponents[path] ?? []
         let entries = next + old
-        if let first = entries.first {
-          switch first.output.content {
-          case .file, .nativePlugin, .generatedLSPPlugin:
-            guard native[path] == nil else {
-              throw CoreError.invalidState("whole native object overlaps a shared document")
-            }
-            if try entries.contains(where: {
-              try isSelected(
-                $0.contribution.component,
-                in: ledger.components[$0.contribution.component] == nil ? previous : ledger)
-            }) {
-              try prepareWholeNative(
-                path: path, next: next, old: old, previous: previous,
-                artifacts: artifacts, workspace: workspace, changingAccess: changingAccess)
-            } else {
-              for entry in next {
-                let privatePlan =
-                  try store.materializationReceipt(for: entry.target) == nil
-                  ? nil : store.preparePrivateMaterialization(entry.target)
-                try record(
-                  entry, previous: previous, changed: false,
-                  readers: Array(
-                    Set(
-                      entry.contribution.knownReaders
-                        + DeploymentConstruction.route(
-                          entry.output, request: entry.contribution.request
-                        )
-                        .knownReaders)
-                  ).sorted { $0.rawValue < $1.rawValue },
-                  privatePlan: privatePlan, ownership: .generated)
+        do {
+          if let first = entries.first {
+            switch first.output.content {
+            case .file, .nativePlugin, .generatedLSPPlugin:
+              guard native[path] == nil else {
+                throw CoreError.invalidState("whole native object overlaps a shared document")
               }
+              if try entries.contains(where: {
+                try isSelected(
+                  $0.contribution.component,
+                  in: ledger.components[$0.contribution.component] == nil ? previous : ledger,
+                  recipients: $0.contribution.recipients)
+              }) {
+                try prepareWholeNative(
+                  path: path, next: next, old: old, previous: previous,
+                  artifacts: artifacts, workspace: workspace, changingAccess: changingAccess)
+              } else {
+                for entry in next {
+                  let privatePlan =
+                    try store.materializationReceipt(for: entry.target) == nil
+                    ? nil : store.preparePrivateMaterialization(entry.target)
+                  try record(
+                    entry, previous: previous, changed: false,
+                    readers: Array(
+                      Set(
+                        entry.contribution.knownReaders
+                          + DeploymentConstruction.route(
+                            entry.output, request: entry.contribution.request
+                          )
+                          .knownReaders)
+                    ).sorted { $0.rawValue < $1.rawValue },
+                    privatePlan: privatePlan, ownership: .generated)
+                }
+              }
+            case .ignore:
+              guard native[path] == nil else {
+                throw CoreError.invalidState("ignore block overlaps a structured document")
+              }
+              if try entries.contains(where: {
+                try isSelected(
+                  $0.contribution.component,
+                  in: ledger.components[$0.contribution.component] == nil ? previous : ledger,
+                  recipients: $0.contribution.recipients)
+              }) {
+                try prepareIgnore(path: path, next: next, old: old, previous: previous)
+              } else {
+                for entry in next {
+                  try record(
+                    entry, previous: previous, changed: false,
+                    readers: entry.contribution.knownReaders)
+                }
+              }
+            default:
+              try prepareNative(
+                path: path, contributions: native[path] ?? [], previous: previous,
+                changingAccess: changingAccess, components: next, oldComponents: old)
             }
-          case .ignore:
-            guard native[path] == nil else {
-              throw CoreError.invalidState("ignore block overlaps a structured document")
-            }
-            try prepareIgnore(path: path, next: next, old: old, previous: previous)
-          default:
+          } else {
             try prepareNative(
               path: path, contributions: native[path] ?? [], previous: previous,
-              changingAccess: changingAccess, components: next, oldComponents: old)
+              changingAccess: changingAccess)
           }
-        } else {
-          try prepareNative(
-            path: path, contributions: native[path] ?? [], previous: previous,
-            changingAccess: changingAccess)
+        } catch {
+          guard next.isEmpty, (native[path] ?? []).isEmpty, writes[path] == nil,
+            !deletes.contains(path),
+            let retired = previousByPath[path], !retired.isEmpty
+          else { throw error }
+          let capture = try targets[path] ?? TargetPrecondition(URL(fileURLWithPath: path))
+          guard capture.exists else { throw error }
+          targets[path] = capture
+          fingerprints.append(try capture.displayEvidence(includeContent: false))
+          for deployment in retired { orphan(deployment, path: path, previous: previous) }
         }
         native[path] = native[path] ?? []
         byPath.removeValue(forKey: path)
       }
+      try prepareFiles(
+        byPath: byPath, previousByPath: previousByPath, native: Set(native.keys),
+        candidate: candidate, previous: previous, artifacts: artifacts,
+        retainedArtifactEvidence: retainedArtifactEvidence,
+        verifyPriorSkillLinks: verifyPriorSkillLinks,
+        lockMissing: lockMissing)
     }
-    for path in Set(byPath.keys).union(previousByPath.keys).sorted() where native[path] == nil {
+    orphans = Array(Set(orphans)).sorted {
+      ($0.path, $0.component, $0.name, $0.region ?? "") < (
+        $1.path, $1.component, $1.name, $1.region ?? ""
+      )
+    }
+    try validate()
+  }
+
+  private func prepareFiles(
+    byPath: [String: [LedgerDeployment]], previousByPath: [String: [LedgerDeployment]],
+    native: Set<String>, candidate: ResolvedLedger, previous: ResolvedLedger,
+    artifacts: [String: ReplayedArtifact], retainedArtifactEvidence: [String: TargetPrecondition],
+    verifyPriorSkillLinks: Bool, lockMissing: Bool
+  ) throws {
+    for path in Set(byPath.keys).union(previousByPath.keys).sorted() where !native.contains(path) {
       let url = URL(fileURLWithPath: path)
       let capture = try TargetPrecondition(url).capturingPublicationAccess()
       targets[path] = capture
       let old = previousByPath[path] ?? []
       let next = byPath[path] ?? []
+      if !next.isEmpty,
+        !candidate.deployments.contains(where: {
+          (try? installationURL($0).path) == path
+        })
+      {
+        continue
+      }
       if verifyPriorSkillLinks, capture.exists,
         let prior = old.first(where: { $0.route == "agents/skill@1" }),
         let lowering = previous.lowerings.first(where: { $0.deployments.contains(prior.id) }),
@@ -280,7 +424,7 @@ package final class ArtifactAggregation: PreparedEvidence {
       }
       let sharedImport = (old + next).contains { $0.ownership == .importBlock }
       fingerprints.append(try capture.displayEvidence(includeContent: !sharedImport))
-      if sharedImport {
+      if sharedImport && !next.isEmpty {
         let observed = try InstructionTargets.ownedImportBytes(
           TargetPrecondition.readingFile(url).bytes)
         fingerprints.append(try ResolvedLedgerCodec.digest([path: observed]))
@@ -288,27 +432,57 @@ package final class ArtifactAggregation: PreparedEvidence {
       if next.isEmpty {
         guard let deployment = old.first else { continue }
         if deployment.route == "agents/skill@1" {
-          deletes.insert(path)
-          skillDeletePaths.insert(path)
+          if capture.exists {
+            guard
+              try old.allSatisfy({ item in
+                try CheckoutReconciler.ownsSkill(item, in: previous, evidence: capture) {
+                  try resourceDestination($0, in: previous)
+                }
+              })
+            else {
+              for item in old { orphan(item, path: path, previous: previous) }
+              continue
+            }
+            deletes.insert(path)
+            skillDeletePaths.insert(path)
+          }
           changes.append(
             .init(
               deployment: deployment, url: url, before: nil, after: nil,
-              changed: FileManager.default.fileExists(atPath: path), native: false))
+              changed: capture.exists, native: false, retired: true))
         } else {
+          if capture.isDirectory || capture.isSymbolicLink {
+            orphan(deployment, path: path, previous: previous)
+            continue
+          }
           let before = try TargetPrecondition.readingFile(url).bytes
-          let after = try InstructionCompatibility.obsolete(deployment, before: before)
+          let after: Data?
+          do {
+            after = try InstructionCompatibility.obsolete(deployment, before: before)
+            if let before, before == after {
+              if deployment.ownership == .importBlock,
+                try InstructionTargets.ownedImportBytes(before) == nil
+              {
+                continue
+              }
+              orphan(deployment, path: path, previous: previous)
+              changes.append(
+                .init(
+                  deployment: deployment, url: url, before: before, after: before,
+                  changed: false, native: false, retired: true))
+              continue
+            }
+          } catch {
+            orphan(deployment, path: path, previous: previous)
+            continue
+          }
           if before != after {
             if let after { writes[path] = .data(after) } else { deletes.insert(path) }
-          } else if before != nil,
-            try replacesCursorInstruction(deployment, previous: previous)
-          {
-            cursorConflicts.append(
-              "Edited instructions would remain active after moving the Cursor rule: " + path)
           }
           changes.append(
             .init(
               deployment: deployment, url: url, before: before, after: after,
-              changed: before != after, native: false,
+              changed: before != after, native: false, retired: true,
               instructionForeign: InstructionLocations.Rule(rawValue: deployment.route) == nil
                 ? nil : false))
         }
@@ -360,7 +534,7 @@ package final class ArtifactAggregation: PreparedEvidence {
         {
           resourceEvidence.append(try TargetPrecondition(URL(fileURLWithPath: resolved)))
         }
-        if old.isEmpty, FileManager.default.fileExists(atPath: path) {
+        if old.isEmpty || lockMissing, FileManager.default.fileExists(atPath: path) {
           unownedSkills.append(
             "skill '\(ledger.components[deployment.owners[0]]!.name)' in \(store.scope.rawValue) scope has unmanaged content at \(path); move or remove it first"
           )
@@ -429,7 +603,8 @@ package final class ArtifactAggregation: PreparedEvidence {
           throw CoreError.invalidState("missing rendered \(rule.agent.displayName) rule")
         }
         let evidence = try prepareRule(
-          rule, deployment: deployment, at: url, bytes: bytes, previouslyManaged: !old.isEmpty)
+          rule, deployment: deployment, at: url, bytes: bytes,
+          previouslyManaged: !lockMissing && !old.isEmpty)
         if rule == .antigravity {
           try prepareMemexMigration(deployment, lowering: first.2, ruleEvidence: evidence)
         }
@@ -458,38 +633,44 @@ package final class ArtifactAggregation: PreparedEvidence {
             changed: before != after, native: false))
       }
     }
-    try validate()
   }
 
-  private func replacesCursorInstruction(_ obsolete: LedgerDeployment, previous: ResolvedLedger)
-    throws -> Bool
-  {
-    guard store.scope == .project else { return false }
-    let cursor = InstructionLocations.Rule.cursor.rawValue
-    func isAgentsMarkdown(_ deployment: LedgerDeployment) -> Bool {
-      deployment.route == "agents/instructions@1"
-        && (deployment.target.path as NSString).lastPathComponent == "AGENTS.md"
+  private func orphan(
+    _ deployment: LedgerDeployment, path: String, previous: ResolvedLedger,
+    reason: String = "installed content differs from the applied version", region: String? = nil
+  ) {
+    orphanIDs.insert(deployment.id)
+    for owner in deployment.owners {
+      guard let component = previous.components[owner] else { continue }
+      let kind: DriftedOrphanRecord.Kind =
+        deployment.route == "agents/skill@1"
+        ? .skill
+        : deployment.ownership == .generated ? .wholeFile : .region
+      orphans.append(
+        .init(
+          path: path, kind: kind, component: component.kind, name: component.name,
+          reason: reason,
+          region: kind == .region ? region ?? deployment.importReference ?? component.name : nil))
     }
-    guard obsolete.route == cursor || isAgentsMarkdown(obsolete) else { return false }
+  }
 
-    // Routing or revision changes can change owner and resource IDs without changing the section.
-    func sections(_ deployment: LedgerDeployment, in ledger: ResolvedLedger) throws -> Set<[String]>
-    {
-      try Set(
-        deployment.owners.compactMap { id in
-          guard let owner = ledger.components[id],
-            let path = owner.resources.first.flatMap({ ledger.resources[$0]?.path })
-          else { return nil }
-          return try [ledger.sourceIdentity(owner.source, roots: roots), path]
-        })
+  package func checkoutState(previous: ResolvedLedger) throws -> CheckoutState {
+    var applied = ledger
+    if !orphanIDs.isEmpty {
+      let retained = try CheckoutReconciler.slice(
+        previous,
+        lowerings: Set(
+          previous.lowerings.filter {
+            !orphanIDs.isDisjoint(with: $0.deployments)
+          }.map(\.id)))
+      applied = try CheckoutReconciler.merge(
+        retained, into: applied, priorArtifacts: priorArtifacts
+      ).0
     }
-    let oldSections = try sections(obsolete, in: previous)
-    return try ledger.deployments.contains { replacement in
-      let movesToOtherFormat =
-        obsolete.route == cursor ? isAgentsMarkdown(replacement) : replacement.route == cursor
-      return try movesToOtherFormat
-        && !oldSections.isDisjoint(with: sections(replacement, in: ledger))
-    }
+    try applied.retainReachableContentObjects()
+    let state = CheckoutState(appliedLedger: applied, driftedOrphans: orphans)
+    try state.validate()
+    return state
   }
 
   private func prepareRule(
@@ -639,8 +820,13 @@ package final class ArtifactAggregation: PreparedEvidence {
     return target.url.path
   }
 
-  private func isSelected(_ id: String, in selected: ResolvedLedger) throws -> Bool {
-    guard let c = selected.components[id] else { return false }
+  private func isSelected(_ id: String, in selected: ResolvedLedger, recipients: [AgentID] = [])
+    throws -> Bool
+  {
+    if let selectedAgents, !recipients.isEmpty && selectedAgents.isDisjoint(with: recipients) {
+      return false
+    }
+    guard !untouched.contains(id), let c = selected.components[id] else { return false }
     if try retargetedInstructions.contains(
       LedgerImpact.identity(c, ledger: selected, roots: roots))
     {
@@ -939,8 +1125,11 @@ package final class ArtifactAggregation: PreparedEvidence {
       default: throw CoreError.invalidState("native whole-object content has a regional shape")
       }
     }
-    let exists = FileManager.default.fileExists(atPath: path)
+    let exists = capture.exists
     if exists {
+      guard !capture.isSymbolicLink else {
+        throw CoreError.invalidState("native target replaced by link")
+      }
       guard let old = old.first,
         let deployment = previous.deployments.first(where: { $0.id == old.id }),
         deployment.ownership == .generated
@@ -1043,7 +1232,7 @@ package final class ArtifactAggregation: PreparedEvidence {
       changes.append(
         .init(
           deployment: deployment, url: target.url, before: nil, after: nil,
-          changed: exists, native: true, accessChange: privatePlan?.accessChange,
+          changed: exists, native: true, retired: true, accessChange: privatePlan?.accessChange,
           effectiveReaders: readers, privateMaterialization: privatePlan != nil,
           symbolicBefore: previous.components[entry.contribution.component]?.payload))
     }
@@ -1113,7 +1302,7 @@ package final class ArtifactAggregation: PreparedEvidence {
         changes.append(
           .init(
             deployment: deployment, url: url, before: nil, after: nil, changed: changed,
-            native: true, effectiveReaders: readers,
+            native: true, retired: true, effectiveReaders: readers,
             symbolicBefore: previous.components[deployment.owners[0]]?.payload))
       }
     }
@@ -1200,22 +1389,24 @@ package final class ArtifactAggregation: PreparedEvidence {
         })
     }
     func mcp(_ c: NativeMCPContribution, selected: ResolvedLedger) throws -> NativeRegionOwner? {
+      guard
+        let lowering = selected.lowerings.first(where: {
+          $0.inputs.contains(c.component) && $0.format.hasSuffix("-mcp@1")
+            && $0.layout.object?["surface"]?.text == c.descriptor.request.surface.rawValue
+        })
+      else { throw CoreError.invalidState("missing MCP lowering") }
       let region = try c.descriptor.region(
         server: c.name,
         nativeProjectKey: c.descriptor.request.scope == .local
           ? try store.nativeTarget(for: .claudeMCPProject).url.deletingLastPathComponent().path
           : nil)
       let key = try ResolvedLedgerCodec.digest(c.descriptor.request.scope.rawValue + ":" + c.name)
-      if try !isSelected(c.component, in: selected) {
+      if try !isSelected(c.component, in: selected, recipients: c.recipients) {
         guard let observed = try document.read(region)?.value else { return nil }
         return .init(
           key: key, region: region,
-          deployments: [
-            contributions.first(where: { $0.1.component == c.component })?.0.id
-              ?? previous.lowerings.first(where: {
-                $0.inputs.contains(c.component) && $0.format.hasSuffix("-mcp@1")
-              })!.id
-          ], bindings: [], symbolic: c.value, render: { _ in observed })
+          deployments: [lowering.id], selected: false, bindings: [], symbolic: c.value,
+          render: { _ in observed })
       }
       let bindings = Set(
         c.bindings.filter { !$0.reference }.compactMap {
@@ -1226,12 +1417,7 @@ package final class ArtifactAggregation: PreparedEvidence {
         })
       return .init(
         key: key, region: region,
-        deployments: [
-          contributions.first(where: { $0.1.component == c.component })?.0.id
-            ?? previous.lowerings.first(where: {
-              $0.inputs.contains(c.component) && $0.format.hasSuffix("-mcp@1")
-            })!.id
-        ], bindings: bindings, symbolic: c.value,
+        deployments: [lowering.id], bindings: bindings, symbolic: c.value,
         render: {
           try Self.nativeValue(
             c, values: $0, ledger: selected, store: selectedStore,
@@ -1241,18 +1427,20 @@ package final class ArtifactAggregation: PreparedEvidence {
     func regional(_ entry: ComponentOutputEntry, selected: ResolvedLedger) throws
       -> [NativeRegionOwner]
     {
+      let active = try isSelected(
+        entry.contribution.component, in: selected, recipients: entry.contribution.recipients)
       func region(
         _ keys: [String], symbolic: LedgerValue,
         bindings: Set<String> = [], render: @escaping (RuntimeBindingValues?) throws -> NativeValue
       ) throws -> NativeRegionOwner {
         .init(
           key: try ResolvedLedgerCodec.digest(keys), region: .init(keys: keys),
-          deployments: [entry.id], bindings: bindings,
+          deployments: [entry.id], selected: active, bindings: bindings,
           symbolic: symbolic, render: render)
       }
       switch entry.output.content {
       case .member(let member, let value):
-        if try !isSelected(entry.contribution.component, in: selected) {
+        if !active {
           guard let observed = try document.read(.init(keys: member.keys))?.value else { return [] }
           return [
             try region(
@@ -1290,7 +1478,7 @@ package final class ArtifactAggregation: PreparedEvidence {
           .init(
             key: "hook:" + identity + ":" + String(entry.index), region: .init(keys: hook.keys),
             deployments: [entry.id], append: true,
-            selected: try isSelected(entry.contribution.component, in: selected),
+            selected: active,
             bindings: names(hook.value.bindings),
             symbolic: selected.components[entry.contribution.component]!.payload,
             render: {
@@ -1303,12 +1491,11 @@ package final class ArtifactAggregation: PreparedEvidence {
         let identity = try LedgerImpact.identity(
           selected.components[entry.contribution.component]!, ledger: selected,
           roots: roots)
-        let selectedOwner = try isSelected(entry.contribution.component, in: selected)
         return rules.enumerated().map { index, rule in
           .init(
             key: "permission:" + identity + ":" + String(index),
             region: .init(keys: ["permissions"]), deployments: [entry.id], append: true,
-            selected: selectedOwner,
+            selected: active,
             bindings: [], symbolic: selected.components[entry.contribution.component]!.payload,
             render: { _ in
               .object([
@@ -1356,6 +1543,17 @@ package final class ArtifactAggregation: PreparedEvidence {
     var expected: [String: NativeExpectedRegion] = [:]
     var staleKeys = Set<String>()
     var staleRegions: [LedgerNativeOwnedRegion] = []
+    func preserveRetired(_ key: String) -> Bool {
+      guard desired[key] == nil, let item = prior[key] else { return false }
+      for deployment in previous.deployments where item.deployments.contains(deployment.id) {
+        orphan(
+          deployment, path: path, previous: previous,
+          region: item.region.steps.compactMap { if case .key(let key) = $0 { key } else { nil } }
+            .joined(separator: "."))
+      }
+      staleKeys.insert(key)
+      return true
+    }
     for key in keys {
       if let old = prior[key], old.append, capture.bytes != nil {
         let records =
@@ -1365,6 +1563,12 @@ package final class ArtifactAggregation: PreparedEvidence {
             $0.key == key
           } ?? 0
         guard records.indices.contains(index) else {
+          if cold, try document.read(old.region) == nil {
+            prior.removeValue(forKey: key)
+            expected[key] = .absent
+            continue
+          }
+          if preserveRetired(key) { continue }
           throw CoreError.invalidState("missing durable native occurrence authority")
         }
         let region: NativeRegion
@@ -1372,6 +1576,7 @@ package final class ArtifactAggregation: PreparedEvidence {
           region = try NativeAuthorityComposition.region(
             records[index].path, document: document, arrays: receiptArrays)
         } catch {
+          if preserveRetired(key) { continue }
           guard let next = desired[key], !next.selected else { throw error }
           staleKeys.insert(key)
           staleRegions.append(.init(deployments: next.deployments, path: records[index].path))
@@ -1388,7 +1593,9 @@ package final class ArtifactAggregation: PreparedEvidence {
       }
       if let observation = try document.read(region) {
         guard let old = prior[key] else { throw NativeDocumentError.ownershipMismatch(region) }
-        if old.bindings.isEmpty, try observation.value != old.render(nil) {
+        if cold && preserveRetired(key) { continue }
+        if old.selected && old.bindings.isEmpty, try observation.value != old.render(nil) {
+          if preserveRetired(key) { continue }
           throw NativeDocumentError.ownershipMismatch(region)
         }
         expected[key] = .owned(observation)
@@ -1442,7 +1649,9 @@ package final class ArtifactAggregation: PreparedEvidence {
       {
         result.append(.put(region: .init(keys: ["version"]), expected: .absent, value: .integer(1)))
       }
-      let selectedOldDeployments = Set(prior.values.filter(\.selected).flatMap(\.deployments))
+      let selectedOldDeployments = Set(
+        prior.filter { !staleKeys.contains($0.key) && $0.value.selected }.values.flatMap(
+          \.deployments))
       for region in created
       where authority?.createdContainers.contains(where: { record in
         !Set(record.deployments).isDisjoint(with: selectedOldDeployments)
@@ -1615,11 +1824,12 @@ package final class ArtifactAggregation: PreparedEvidence {
               ledger.components[$0]!, ledger: ledger, roots: roots)
           }) == oldOwners
       }
-      if retained { continue }
+      if retained || orphanIDs.contains(deployment.id) { continue }
       changes.append(
         .init(
           deployment: deployment, url: url, before: nil, after: nil, changed: changed,
-          native: true, accessChange: privatePlan?.accessChange, effectiveReaders: effectiveReaders,
+          native: true, retired: true, accessChange: privatePlan?.accessChange,
+          effectiveReaders: effectiveReaders,
           privateMaterialization: sensitive,
           symbolicBefore: previous.components[deployment.owners[0]]?.payload))
     }
@@ -1641,37 +1851,38 @@ package final class ArtifactAggregation: PreparedEvidence {
     ledger.nativeAuthorities = records.isEmpty ? nil : records
   }
 
+  private typealias GeneratedEntry = (
+    LockedLowering, NativeGeneratedPluginContribution, MaterializationTarget
+  )
+  private func generatedEntries(_ selected: ResolvedLedger, _ outputs: [String: ReplayedArtifact])
+    throws
+    -> [String: GeneratedEntry]
+  {
+    var result: [String: GeneratedEntry] = [:]
+    for lowering in selected.lowerings where lowering.format.hasSuffix("-generated-plugin@1") {
+      let contribution = try NativeGeneratedPluginContribution.decode(
+        lowering, ledger: selected,
+        artifacts: lowering.artifacts.map {
+          guard let output = outputs[$0.name] else {
+            throw CoreError.invalidState("missing generated native artifact")
+          }
+          return output
+        }, limits: .standard)
+      let route = try DeploymentConstruction.generatedRoute(lowering, ledger: selected)
+      let target = try store.nativeTarget(for: route)
+      let path = try physicalPath(route)
+      guard result[path] == nil else {
+        throw CoreError.invalidState("overlapping generated native containers")
+      }
+      result[path] = (lowering, contribution, target)
+    }
+    return result
+  }
+
   private func prepareGeneratedPlugins(
-    previous: ResolvedLedger, artifacts: [String: ReplayedArtifact],
-    oldArtifacts: [String: ReplayedArtifact],
+    previous: ResolvedLedger, next: [String: GeneratedEntry], old: [String: GeneratedEntry],
     workspace: URL, changingAccess: Bool
   ) throws -> Set<String> {
-    typealias Entry = (LockedLowering, NativeGeneratedPluginContribution, MaterializationTarget)
-    func entries(_ selected: ResolvedLedger, _ outputs: [String: ReplayedArtifact]) throws
-      -> [String: Entry]
-    {
-      var result: [String: Entry] = [:]
-      for lowering in selected.lowerings where lowering.format.hasSuffix("-generated-plugin@1") {
-        let contribution = try NativeGeneratedPluginContribution.decode(
-          lowering, ledger: selected,
-          artifacts: lowering.artifacts.map {
-            guard let output = outputs[$0.name] else {
-              throw CoreError.invalidState("missing generated native artifact")
-            }
-            return output
-          }, limits: .standard)
-        let route = try DeploymentConstruction.generatedRoute(lowering, ledger: selected)
-        let target = try store.nativeTarget(for: route)
-        let path = try physicalPath(route)
-        guard result[path] == nil else {
-          throw CoreError.invalidState("overlapping generated native containers")
-        }
-        result[path] = (lowering, contribution, target)
-      }
-      return result
-    }
-    let next = try entries(ledger, artifacts)
-    let old = try entries(previous, oldArtifacts)
     func bindings(_ contribution: NativeGeneratedPluginContribution) -> Set<String> {
       var names = Set<String>()
       func collect(_ binding: RuntimeBinding) {
@@ -1789,16 +2000,27 @@ package final class ArtifactAggregation: PreparedEvidence {
       targets[path] = capture
       fingerprints.append(try capture.displayEvidence(includeContent: false))
       let receipt = try store.materializationReceipt(for: target)
-      let selected = try isSelected(entry.1.component, in: next[path] == nil ? previous : ledger)
+      let selected = try isSelected(
+        entry.1.component, in: next[path] == nil ? previous : ledger, recipients: entry.1.recipients
+      )
       let names = bindings(entry.1)
       let priorNames = old[path].map { bindings($0.1) } ?? []
       let sensitive = !names.isEmpty || !priorNames.isEmpty || receipt != nil
-      let privatePlan =
-        try sensitive
-        ? store.preparePrivateMaterialization(
-          target, changingAccess: changingAccess,
-          requiringReceiptForExistingTarget: !priorNames.isEmpty) : nil
-      let exists = FileManager.default.fileExists(atPath: path)
+      let privatePlan: PreparedPrivateMaterialization?
+      do {
+        privatePlan =
+          try sensitive
+          ? store.preparePrivateMaterialization(
+            target, changingAccess: changingAccess,
+            requiringReceiptForExistingTarget: !priorNames.isEmpty) : nil
+      } catch {
+        guard capture.exists, next[path] == nil, let prior = old[path],
+          let deployment = previous.deployments.first(where: { $0.id == prior.0.id })
+        else { throw error }
+        orphan(deployment, path: path, previous: previous)
+        continue
+      }
+      let exists = capture.exists
       let priorFiles = try old[path].map { try symbolicFiles($0.1, target: target) }
       let configurationBefore = try old[path].map {
         try preview($0.1, target: target, selected: previous, files: priorFiles!)
@@ -1812,7 +2034,15 @@ package final class ArtifactAggregation: PreparedEvidence {
         }
         if receipt == nil {
           let expected = priorFiles!
-          guard try Self.generatedTreeMatches(prior.1, target: target, files: expected) else {
+          guard capture.isDirectory,
+            (try? Self.generatedTreeMatches(prior.1, target: target, files: expected)) == true
+          else {
+            if next[path] == nil,
+              let deployment = previous.deployments.first(where: { $0.id == prior.0.id })
+            {
+              orphan(deployment, path: path, previous: previous)
+              continue
+            }
             throw CoreError.invalidState("owned generated native container drifted")
           }
         }
@@ -1914,7 +2144,7 @@ package final class ArtifactAggregation: PreparedEvidence {
         changes.append(
           .init(
             deployment: deployment, url: target.url, before: nil, after: nil, changed: exists,
-            native: true,
+            native: true, retired: true,
             privateMaterialization: sensitive,
             configurationBefore: configurationBefore))
       }
@@ -2558,14 +2788,20 @@ extension ArtifactAggregation {
           case .hook, .orderedPermissions:
             let document = try NativeDocument(
               bytes: Data(contentsOf: url), format: output.route.documentFormat!, budget: budget)
-            guard
-              let authority = ledger.nativeAuthorities?.first(where: {
+            let state = try store.readCheckoutState()
+            let applied = state?.appliedLedger ?? ledger
+            let identity = try CheckoutReconciler.identity(deployment, in: ledger, roots: roots)
+            let local = try applied.deployments.first {
+              try CheckoutReconciler.identity($0, in: applied, roots: roots) == identity
+            }
+            guard let local,
+              let authority = applied.nativeAuthorities?.first(where: {
                 (try? $0.target.resolve(roots: roots)) == url
               })
             else {
               return ("unverified", "managed native occurrence authority is missing")
             }
-            let records = authority.regions.filter { $0.deployments.contains(deployment.id) }
+            let records = authority.regions.filter { $0.deployments.contains(local.id) }
             let expected: [NativeValue]
             switch output.content {
             case .hook(let hook):

@@ -54,6 +54,9 @@ package enum InstructionCompatibility {
     case .generated:
       return Instructions.hash(before) == deployment.expectedHash ? nil : before
     case .importBlock:
+      guard
+        try Instructions.detectDrift(in: before, lockedBlockHash: deployment.expectedHash) == .clean
+      else { return before }
       let edit = try Instructions.removeBlock(from: before)
       return deployment.created && !edit.hasCustomContent ? nil : edit.bytes
     case .ownedValues:

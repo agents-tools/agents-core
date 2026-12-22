@@ -22,6 +22,25 @@ public struct StateStore: Sendable {
   public var declarationURL: URL { directory.appendingPathComponent(Self.declarationFileName) }
   public var resolvedURL: URL { directory.appendingPathComponent(Self.resolvedFileName) }
   public var watchURL: URL { directory.appendingPathComponent(Self.watchFileName) }
+  public var installedStateURL: URL { cacheDirectory.appendingPathComponent("installed.json") }
+  package static func isArchiveRecoveryKey(_ key: String) -> Bool {
+    PrivateSourceRecovery.isKey(key)
+  }
+  package var archiveRecoveryDirectory: URL { PrivateSourceRecovery.root(environment: environment) }
+
+  package func readCheckoutState(prepared: StatePrecondition? = nil) throws -> CheckoutState? {
+    let data: Data?
+    if let prepared {
+      data = try prepared.bytes(for: installedStateURL)
+    } else {
+      data = try existingData(installedStateURL)
+    }
+    guard let data else { return nil }
+    do { return try CheckoutState.decode(data) } catch {
+      throw CoreError.invalidState("invalid installed.json: \(error)")
+    }
+  }
+
   public var cacheDirectory: URL { directory.appendingPathComponent("cache") }
 
   package static let declarationFileName = "agents.yaml"
@@ -187,8 +206,10 @@ public struct StateStore: Sendable {
   /// Only the supplied scope root may resolve through links; state and cache ancestry may not.
   func openDirectoryIfPresent() throws -> DirectoryHandle? {
     let root = scope == .project ? environment.projectDirectory : environment.homeDirectory
-    guard FileManager.default.fileExists(atPath: root.path) else { return nil }
-    let parent = try DirectoryHandle(at: root.resolvingSymlinksInPath())
+    let parent: DirectoryHandle
+    do {
+      parent = try DirectoryHandle(at: root.resolvingSymlinksInPath(), reportMissing: true)
+    } catch CoreError.notFound { return nil }
     let name = scope == .project ? ".agent" : ".agents"
     guard try parent.info(name) != nil else { return nil }
     return try parent.child(name)
@@ -251,6 +272,13 @@ public struct StateStore: Sendable {
   }
 
   package func existingData(_ url: URL) throws -> Data? {
+    if url == installedStateURL {
+      guard let cache = try openDirectoryIfPresent()?.directory("cache"),
+        let info = try cache.info(url.lastPathComponent)
+      else { return nil }
+      return try cache.read(
+        url.lastPathComponent, matching: info, maximumBytes: LedgerLimits.standard.encodedBytes)
+    }
     guard let directory = try openDirectoryIfPresent(),
       try directory.info(url.lastPathComponent) != nil
     else { return nil }

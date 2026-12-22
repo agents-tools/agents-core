@@ -102,7 +102,11 @@ final class TransactionSession {
       .preparing: [.applying, .rolledBack], .applying: [.committed, .rolledBack],
       .committed: [], .rolledBack: [],
     ]
-    guard legal[journal.phase]?.contains(next) == true else {
+    // Unchanged deferred replacements have no publication intent to enter applying.
+    let unchangedCommit =
+      journal.phase == .preparing && next == .committed && !journal.entries.isEmpty
+      && journal.entries.allSatisfy { $0.progress == .skipped && $0.permitsDeferredSkip }
+    guard legal[journal.phase]?.contains(next) == true || unchangedCommit else {
       throw CoreError.invalidState(
         "illegal transaction phase transition: \(journal.phase) -> \(next)")
     }
@@ -301,10 +305,7 @@ final class TransactionSession {
     let requiresStaging = entry.action == .install && entry.progress != .queued && !skipped
     guard allowed.contains(entry.progress),
       (entry.staged != nil) == requiresStaging,
-      !skipped
-        || (entry.path == "state/" + StateStore.resolvedFileName
-          && entry.action == .install && entry.preimage?.isRegular == true
-          && !entry.security.isPrivate),
+      !skipped || entry.permitsDeferredSkip,
       !journal.disposing || journal.phase == .committed || journal.phase == .rolledBack
     else {
       throw conflict(index, "operation progress contradicts its evidence or journal phase")

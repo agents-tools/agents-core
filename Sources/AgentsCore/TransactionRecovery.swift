@@ -9,6 +9,13 @@ package struct TransactionRecoveryDiagnostic {
   static let conflictMessage = "Unresolved transaction conflict; owner action is required"
 }
 
+extension TransactionJournal.Entry {
+  var permitsDeferredSkip: Bool {
+    ["state/" + StateStore.resolvedFileName, "state/cache/installed.json"].contains(path)
+      && action == .install && preimage?.isRegular == true && !security.isPrivate && staged == nil
+  }
+}
+
 extension FileTransaction {
   package static func recover(
     store: StateStore, outcome: TransactionOutcome? = nil,
@@ -222,6 +229,9 @@ extension FileTransaction {
     _ journal: TransactionJournal, store: StateStore, directory: DirectoryHandle
   ) throws {
     try journal.validateCoordination()
+    guard journal.entries.allSatisfy({ $0.progress != .skipped || $0.permitsDeferredSkip }) else {
+      throw CoreError.invalidState("invalid skipped state replacement")
+    }
     guard try directory.identity == journal.scope else {
       throw CoreError.invalidState("transaction scope identity changed")
     }

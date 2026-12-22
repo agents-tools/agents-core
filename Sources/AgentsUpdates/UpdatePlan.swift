@@ -49,7 +49,9 @@ final class UpdatePlan {
   private let aggregation: ArtifactAggregation
   private let pins: MaterializedPinPlan
   private let ledgerReplacement: Data?
-  private let stagesDeferredLedger: Bool
+  private let deployedBaseline: ResolvedLedger
+  private let checkout: CheckoutState
+  private let stageCheckout: Bool
   private let checkpoint: (String) throws -> Void
   private let provider: any RuntimeBindingProvider
   private let inputs: UpdateInputs
@@ -81,7 +83,12 @@ final class UpdatePlan {
     var importInputs = try (request.importPreparation?.capture() ?? []) + catalogInputs
     let baseline = try StatePrecondition(store: store)
     let previous = try store.readLedger(prepared: baseline)
-    let roots = store.ledgerRoots(recordedIn: previous)
+    let state = try store.readCheckoutState(prepared: baseline)
+    var deployed = state?.appliedLedger ?? previous
+    deployed.pendingDeployment = nil
+    let hasLock = try baseline.bytes(for: store.resolvedURL) != nil
+    let roots = store.ledgerRoots(recordedIn: previous).merging(
+      store.ledgerRoots(recordedIn: deployed), uniquingKeysWith: { first, _ in first })
     let instructionReferences = try resolveSelection(
       &request, ledger: previous, store: store, roots: roots, baseline: baseline)
     let restoringRequest: Bool
@@ -101,6 +108,42 @@ final class UpdatePlan {
       // Standalone components restore from their locked inputs. Package and
       // organization admission still require a readable declaration.
       declaration = Declaration()
+    }
+    func admit(_ wanted: ResolvedLedger, request: UpdateRequest) throws -> [SkillLinkAudit.Finding]
+    {
+      let graphs = [previous, deployed, wanted]
+      var routes = Set<NativeTargetRoute>()
+      var required = [String: SkillInstallationTarget]()
+      for graph in graphs {
+        routes.formUnion(try DeploymentConstruction.routes(graph))
+        required.merge(
+          try SkillLifecycle.installationTargets(graph, store: store),
+          uniquingKeysWith: { first, _ in first })
+      }
+      guard routes.isSubset(of: admitted) else {
+        throw RequiredRoutes(routes: routes, installations: required)
+      }
+      var legacy = [SkillLinkAudit.Finding]()
+      if hasLock && request.shouldPrune && (request.kinds?.contains(.skills) ?? true) {
+        let nativePaths = try Set(
+          routes.filter(\.isContainer).map { try store.nativeTarget(for: $0).url.path })
+        legacy = try SkillLinkAudit.scan(store: store, ledgers: graphs, declaration: declaration)
+          .filter {
+            $0.isPrunable && !nativePaths.contains($0.url.path)
+              && (request.agents?.contains($0.agent) ?? true)
+              && (request.names.isEmpty || request.names.contains($0.url.lastPathComponent))
+              && request.selectedIdentities == nil
+          }
+        for link in legacy {
+          let target = try store.skillInstallationTarget(
+            for: link.agent, named: link.url.lastPathComponent)
+          required[target.ledgerRoot + "/" + link.url.lastPathComponent] = target
+        }
+      }
+      guard Set(required.keys).isSubset(of: Set(installations.keys)) else {
+        throw RequiredRoutes(routes: routes, installations: required)
+      }
+      return legacy
     }
     let pending = previous.pendingDeployment
     if pending != nil, !request.deployPendingMarketplace, marketplaceLock == nil {
@@ -235,13 +278,7 @@ final class UpdatePlan {
         initialFindings
           + organization.closure(
             baseline.bytes(for: store.resolvedURL) == nil ? nil : next, roots: roots))
-      let routes = try DeploymentConstruction.routes(previous).union(
-        DeploymentConstruction.routes(next))
-      let required = try SkillLifecycle.installationTargets(previous, store: store).merging(
-        SkillLifecycle.installationTargets(next, store: store),
-        uniquingKeysWith: { _, next in next })
-      guard routes.isSubset(of: admitted), Set(required.keys).isSubset(of: Set(installations.keys))
-      else { throw RequiredRoutes(routes: routes, installations: required) }
+      let legacy = try admit(next, request: request)
       return try LedgerReplay.withLockedResources(
         next, store: store, roots: roots, limits: .standard,
         offline: request.restoresOffline,
@@ -261,7 +298,7 @@ final class UpdatePlan {
             request: request, store: store, roots: roots, baseline: baseline,
             sourcePolicy: sourcePolicy, organization: organization,
             initialFindings: initialFindings,
-            previous: previous,
+            previous: previous, deployed: deployed, legacy: legacy, state: state,
             next: next,
             watch: watch, change: nil, artifacts: artifacts, resources: resources,
             workspace: workspace,
@@ -450,7 +487,8 @@ final class UpdatePlan {
         }
       }
       let routes = try DeploymentConstruction.routes(native).union(
-        DeploymentConstruction.routes(previous))
+        DeploymentConstruction.routes(previous)
+      ).union(DeploymentConstruction.routes(deployed))
       guard routes.isSubset(of: admitted) else { throw RequiredRoutes(routes: routes) }
       let filtered =
         request.kinds != nil || !request.names.isEmpty || request.selectedIdentities != nil
@@ -462,17 +500,11 @@ final class UpdatePlan {
           retargetedInstructions: retargetedInstructions)
       }
       let complete = try DeploymentConstruction.complete(
-        native, linked: linked, store: store, previous: previous, platform: platform, roots: roots,
+        native, linked: linked, store: store, previous: hasLock ? deployed : previous,
+        platform: platform, roots: roots,
         session: session)
       let desired = complete.ledger
-      if marketplaceLock == nil {
-        let required = try SkillLifecycle.installationTargets(previous, store: store).merging(
-          SkillLifecycle.installationTargets(desired, store: store),
-          uniquingKeysWith: { _, next in next })
-        guard Set(required.keys).isSubset(of: Set(installations.keys)) else {
-          throw RequiredRoutes(routes: routes, installations: required)
-        }
-      }
+      let legacy = try marketplaceLock == nil ? admit(desired, request: request) : []
       let originals = try linked.components.flatMap { c -> [TargetPrecondition] in
         if case .skill(_, .edit, _) = c.payload { return [] }
         return try c.resources.filter { $0.snapshot.revision == "live" }.map {
@@ -480,7 +512,6 @@ final class UpdatePlan {
         }
       }
       try checkpoint("plan.skills")
-      let roots = store.ledgerRoots(recordedIn: previous)
       return try LedgerReplay.withPreparedLowerings(
         desired, store: store, roots: roots, limits: .standard,
         sourcePolicy: sourcePolicy.effective,
@@ -515,7 +546,7 @@ final class UpdatePlan {
               request: request, store: store, roots: roots, baseline: baseline,
               sourcePolicy: sourcePolicy, organization: organization,
               initialFindings: initialFindings,
-              previous: previous,
+              previous: previous, deployed: deployed, legacy: legacy, state: state,
               next: next,
               watch: watch, change: change, artifacts: artifacts, resources: resources,
               workspace: workspace,
@@ -528,7 +559,7 @@ final class UpdatePlan {
               acquisitions: session.acquisitions, preserveLedger: preserveLedger))
         }
         if filtered, change == nil,
-          migration.onlyRepresentationChanged(previous: previous, sealed: next)
+          migration.onlyRepresentationChanged(previous: previous, sealed: next, deployed: deployed)
         {
           return try LedgerReplay.withLockedResources(
             previous, store: store, roots: roots, limits: .standard,
@@ -589,7 +620,9 @@ final class UpdatePlan {
   private init(
     request: UpdateRequest, store: StateStore, roots: [String: URL], baseline: StatePrecondition,
     sourcePolicy: SourcePolicySnapshot, organization: OrganizationInstallEvaluation,
-    initialFindings: [OrganizationPolicyFinding], previous: ResolvedLedger, next: ResolvedLedger,
+    initialFindings: [OrganizationPolicyFinding], previous: ResolvedLedger,
+    deployed: ResolvedLedger,
+    legacy: [SkillLinkAudit.Finding], state: CheckoutState?, next: ResolvedLedger,
     watch: WatchState,
     change: DeclarationChange?, artifacts: [ReplayedArtifact],
     resources replayed: ReplayedResources,
@@ -621,15 +654,36 @@ final class UpdatePlan {
     inputs = try UpdateInputs(
       ledger: next, roots: roots, resources: resources, decisions: decisionInputs,
       originals: originalInputs + bundlePublications.map(\.destination) + bundleRemovals)
+    deployedBaseline = deployed
+    let lockBytes = try baseline.bytes(for: store.resolvedURL)
+    let lockMissing = lockBytes == nil
+    let missingRestore: Bool
+    if case .restore = request.operation {
+      missingRestore = lockMissing
+    } else {
+      missingRestore = false
+    }
+    var retirementBaseline = previous
+    let recipients: Set<AgentID>?
+    switch request.operation {
+    case .update, .restore:
+      if request.pruneObsolete == false { retirementBaseline = ResolvedLedger() }
+      recipients = request.agents.map(Set.init)
+    default: recipients = nil
+    }
     aggregation = try ArtifactAggregation(
-      ledger: next, previous: previous, artifacts: artifacts,
+      ledger: next, previous: missingRestore ? ResolvedLedger() : deployed, artifacts: artifacts,
       resources: replayed, workspace: workspace, store: store, roots: roots,
       replace: request.replace,
       changingAccess: request.changingAccess, kinds: request.kinds,
       names: Set(request.names), selectedIdentities: request.selectedIdentities,
       installations: installations, retargetedInstructions: retargetedInstructions,
       offlineBaseline: restoresOffline || sourcePolicy.effective.isConfigured,
-      sourcePolicy: sourcePolicy.effective, verifyPriorSkillLinks: deployPendingMarketplace)
+      sourcePolicy: sourcePolicy.effective, verifyPriorSkillLinks: deployPendingMarketplace,
+      pinBaseline: retirementBaseline, cold: state == nil && previous.nativeAuthorities == nil,
+      prune: request.shouldPrune && !lockMissing,
+      agents: recipients, lockMissing: lockMissing, legacy: legacy,
+      priorOrphans: state?.driftedOrphans ?? [])
     try request.catalogPreparation?.validateStandalone(replacing: aggregation.changes.map(\.url))
     if let imported = request.importPreparation {
       for resource in imported.proposal.resources
@@ -651,7 +705,14 @@ final class UpdatePlan {
         }
       }
     }
-    self.next = preserveLedger ? previous : aggregation.ledger
+    checkout = try aggregation.checkoutState(previous: deployed)
+    var portable =
+      preserveLedger
+      ? previous
+      : try CheckoutReconciler.portable(
+        next, pin: previous, applied: aggregation.ledger, roots: roots)
+    portable.nativeAuthorities = nil
+    self.next = portable
     try self.next.validate()
     workspacePolicy = try OrganizationWorkspaceInspection(
       evaluator: organization.evaluator, store: store, ledger: self.next, previous: previous,
@@ -659,25 +720,26 @@ final class UpdatePlan {
     let policyReport = try organization.policy.report(
       initialFindings + organization.closure(self.next, roots: roots) + workspacePolicy.findings)
     try policyReport.requireAdmission()
-    let lockBytes = try baseline.bytes(for: store.resolvedURL)
-    let lockMissing = lockBytes == nil
     let stagesLedger =
       try baseline.bytes(for: store.declarationURL) != nil || change != nil
       || !lockMissing || previous.deployments != self.next.deployments
-    stagesDeferredLedger = stagesLedger && aggregation.hasDeferredLedgerEvidence
-    if stagesLedger {
+    stageCheckout =
+      stagesLedger && !missingRestore
+      && (checkout != state || aggregation.hasDeferredLedgerEvidence)
+    if stagesLedger && !missingRestore {
       ledgerReplacement = try ResolvedLedgerCodec.replacement(
         self.next, existing: lockBytes, limits: .standard)
     } else {
       ledgerReplacement = nil
     }
     pins = try MaterializedPinPlan(
-      request: request, previous: previous, next: self.next, store: store, roots: roots,
-      snapshotRoots: replayed.snapshotRoots, workspace: workspace)
-    let before = try previous.domainProjection(roots: roots)
+      request: request, previous: previous, next: self.next, deployed: deployed,
+      applied: checkout.appliedLedger, store: store, roots: roots,
+      snapshotRoots: replayed.snapshotRoots, workspace: workspace, watch: watch)
+    let before = try (lockMissing ? previous : deployed).domainProjection(roots: roots)
     let after = try self.next.domainProjection(roots: roots)
     let allResults = try UpdateReporting.skills(
-      previous: previous, next: self.next, resources: resources,
+      previous: lockMissing ? previous : deployed, next: self.next, resources: resources,
       changes: aggregation.changes, store: store, roots: roots, lockMissing: lockMissing,
       included: request.kinds == nil || request.kinds!.contains(.skills),
       selectedIdentities: request.selectedIdentities, names: Set(request.names))
@@ -720,6 +782,8 @@ final class UpdatePlan {
     struct Fingerprint: Encodable {
       let version = 1
       let operation: String
+      let installed: String?
+      let prune: Bool
       let scope: InstallScope
       let kinds: [String]?
       let names: [String]
@@ -743,7 +807,10 @@ final class UpdatePlan {
     semanticBaseline.nativeAuthorities = nil
     let fingerprint = try ResolvedLedgerCodec.digest(
       Fingerprint(
-        operation: operation, scope: store.scope, kinds: request.kinds?.map(\.rawValue).sorted(),
+        operation: operation,
+        installed: try baseline.evidence(for: store.installedStateURL).generationEvidence(),
+        prune: request.shouldPrune, scope: store.scope,
+        kinds: request.kinds?.map(\.rawValue).sorted(),
         names: request.names.sorted(), selectedIdentities: request.selectedIdentities?.sorted(),
         replace: request.replace,
         changingAccess: request.changingAccess,
@@ -777,16 +844,32 @@ final class UpdatePlan {
     }
     let readPaths =
       try UpdateOperations.readLocations(
-        declarations: readDeclarations, ledgers: [previous, self.next], store: store, roots: roots)
+        declarations: readDeclarations, ledgers: [previous, deployed, self.next], store: store,
+        roots: roots)
       + decisionInputs.map(\.url) + installations.map(\.url) + pins.locations
       + aggregation.instructionDecisionLocations + sourcePolicy.readDependencies.map(\.url)
       + organization.policy.readDependencies.map(\.url)
       + (marketplaceGraphChange?.directoryInputs.flatMap(\.readLocations) ?? [])
     let finalNext = self.next
+    let effective = aggregation.ledger
+    let retirements = aggregation.changes.filter { $0.retired && $0.changed }
+    var pruned = retirements.compactMap { change -> PrunedDeployment? in
+      guard let owner = change.deployment.owners.first, let c = deployed.components[owner] else {
+        return nil
+      }
+      return .init(
+        path: change.url.path, kind: c.kind, name: c.name,
+        region: change.deployment.ownership == .generated
+          ? nil : change.deployment.importReference ?? c.name)
+    }
+    pruned += aggregation.legacyPruned.map {
+      .init(path: $0, kind: "skills", name: URL(fileURLWithPath: $0).lastPathComponent, region: nil)
+    }
     report = CombinedUpdateReport(
       scope: store.scope, skills: publicResults, instructions: instructions,
       lockMissing: lockMissing,
-      hasChanges: ledgerReplacement != nil || pins.hasChanges || change != nil
+      hasChanges: ledgerReplacement != nil || stageCheckout || !aggregation.legacyPruned.isEmpty
+        || pins.hasChanges || change != nil
         || !bundlePublications.isEmpty || !bundleRemovals.isEmpty
         || aggregation.needsRetainedArtifactPublication
         || aggregation.changes.contains(where: \.changed),
@@ -802,14 +885,14 @@ final class UpdatePlan {
         guard change.native else { return false }
         guard let identities = request.selectedIdentities else { return true }
         return try change.deployment.owners.contains { owner in
-          let ledger = finalNext.components[owner] == nil ? previous : finalNext
+          let ledger = change.retired ? deployed : effective
           return try identities.contains(
             LedgerImpact.identity(
               ledger.components[owner]!, ledger: ledger, roots: roots))
         }
       }.map { change in
         let owner = change.deployment.owners[0]
-        let ledger = finalNext.components[owner] == nil ? previous : finalNext
+        let ledger = change.retired ? deployed : effective
         let component = ledger.components[owner]!
         return ComponentUpdateChange(
           sourceIdentity: try ledger.sourceIdentity(component.source, roots: roots),
@@ -845,7 +928,8 @@ final class UpdatePlan {
             },
           kind: component.kind, name: component.name, path: change.url.path,
           agents: change.deployment.recipients, changed: change.changed)
-      })
+      }, pruned: pruned.sorted { ($0.path, $0.kind, $0.name) < ($1.path, $1.kind, $1.name) },
+      driftedOrphans: checkout.driftedOrphans.map(DriftedOrphan.init))
     try admission.validate()
   }
 
@@ -859,16 +943,20 @@ final class UpdatePlan {
     try inputs.validate()
     if !report.hasChanges { try pins.validate() }
     if report.hasChanges {
-      let ledgerReferences = try RetentionReferences(ledger: next, roots: roots)
+      let ledgerReferences = try RetentionReferences(
+        ledger: next, roots: roots, applied: checkout.appliedLedger)
+      var required = try RetentionReferences(ledger: next, roots: roots)
+      if !sourcePolicy.effective.isConfigured { try required.include(watch: watch) }
       var references = ledgerReferences
       try references.include(watch: watch)
       let cache = SourceCache(
         store: store, sourcePolicy: sourcePolicy.effective,
         requireRecordedTransport: organization.evaluator.requiresRecordedGitOrigin,
         acquisitions: acquisitions, checkpoint: checkpoint)
-      let priorReferences = try RetentionReferences(ledger: previous, roots: roots)
+      let priorReferences = try RetentionReferences(
+        ledger: previous, roots: roots, applied: deployedBaseline)
       try cache.withArchivePublication(
-        previous: priorReferences, next: ledgerReferences, offline: restoresOffline
+        previous: priorReferences, next: references, acquiring: required, offline: restoresOffline
       ) {
         // A watch subscription is independent from install policy and already owns its own pins.
         if !deployPendingMarketplace,
@@ -876,7 +964,7 @@ final class UpdatePlan {
             || aggregation.changes.contains(where: \.changed)
         {
           try cache.retain(
-            references: sourcePolicy.effective.isConfigured ? ledgerReferences : references,
+            references: required,
             offline: restoresOffline)
         }
         try checkpoint("apply.retained")
@@ -896,17 +984,23 @@ final class UpdatePlan {
           roots: store.ledgerRoots(recordedIn: previous)
         )
         try store.stageDeclaration(declarationChange, in: transaction, prepared: baseline)
-        if stagesDeferredLedger {
-          let original = try baseline.bytes(for: store.resolvedURL)
-          try transaction.stageResolvedLedger(expecting: baseline.evidence(for: store.resolvedURL))
-          {
-            try ResolvedLedgerCodec.replacement(
-              self.aggregation.ledger, existing: original, limits: .standard)
-          }
-        } else if let ledgerReplacement {
+        if let ledgerReplacement {
           try transaction.replace(
             store.resolvedURL, with: .data(ledgerReplacement),
             expecting: baseline.evidence(for: store.resolvedURL))
+        }
+        if stageCheckout {
+          let evidence = try baseline.evidence(for: store.installedStateURL)
+          if aggregation.hasDeferredLedgerEvidence {
+            let original = try baseline.bytes(for: store.installedStateURL)
+            try transaction.stageCheckoutState(expecting: evidence) {
+              let bytes = try self.aggregation.checkoutState(previous: self.deployedBaseline)
+                .encoded()
+              return bytes == original ? nil : bytes
+            }
+          } else {
+            try transaction.stageCheckoutState(checkout, expecting: evidence)
+          }
         }
         try cache.prune(references: references, transaction: transaction)
         try transaction.commit()

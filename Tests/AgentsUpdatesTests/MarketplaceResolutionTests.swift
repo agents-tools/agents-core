@@ -372,13 +372,16 @@ struct MarketplaceResolutionTests {
     try apply(.install(root), project)
     let installed = try project.bytes(config)
     let original = try project.store.loadLedger()
-    #expect(original.nativeAuthorities?.isEmpty == false)
+    #expect(original.nativeAuthorities == nil)
+    let authority = try project.store.readCheckoutState()?.appliedLedger.nativeAuthorities
+    #expect(authority?.isEmpty == false)
     #expect(String(decoding: installed, as: UTF8.self).contains("never-run-marketplace"))
     try FileManager.default.removeItem(at: market.catalog)
     try MarketplaceOperations.writeLockOnly(
       MarketplaceOperations.previewLockOnly(.remove("servers"), environment: project.environment))
     #expect(try project.bytes(config) == installed)
-    #expect(try project.store.loadLedger().nativeAuthorities == original.nativeAuthorities)
+    #expect(try project.store.loadLedger().nativeAuthorities == nil)
+    #expect(try project.store.readCheckoutState()?.appliedLedger.nativeAuthorities == authority)
     let preview = try MarketplaceOperations.previewFrozenDeployment(
       environment: project.environment)
     _ = try MarketplaceOperations.deployFrozen(preview)

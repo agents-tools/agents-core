@@ -287,17 +287,17 @@ struct TransactionPaths {
     -> Bool
   {
     guard agent.supportsSkills, !name.isEmpty, name != ".", name != "..", !name.contains("/"),
-      !name.contains("\\"), !name.contains("\0"),
-      let bytes = try store.existingData(store.resolvedURL)
+      !name.contains("\\"), !name.contains("\0")
     else { return false }
-    try LedgerAdmission.check(bytes, limits: .standard)
-    struct Version: Decodable { let version: Int }
-    if try JSONDecoder().decode(Version.self, from: bytes).version == 2 {
-      let ledger = try ResolvedLedgerCodec.decode(bytes, limits: .standard)
-      return ledger.deployments.contains {
+    for ledger in try [store.readLedger(), store.readCheckoutState()?.appliedLedger].compactMap({
+      $0
+    }) {
+      if ledger.deployments.contains(where: {
         $0.target.kind == .registered && $0.target.root == root
           && $0.target.path.utf8.elementsEqual(name.utf8) && $0.recipients.contains(agent)
           && $0.route == "agents/skill@1"
+      }) {
+        return true
       }
     }
     return false
@@ -335,7 +335,7 @@ struct TransactionPaths {
       let bundle =
         descendants.count == 2 && descendants[0] == BundleSourceLocation.directory
         && BundleSourceLocation.isKey(descendants[1])
-      guard stateFile || cache || bundle else {
+      guard stateFile || cache || bundle || descendants == ["cache", "installed.json"] else {
         throw CoreError.unsafePath("unmanaged state transaction path")
       }
     } else if let route = NativeTargetRoute.targetRoute(key) {

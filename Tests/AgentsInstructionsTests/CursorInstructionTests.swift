@@ -221,7 +221,7 @@ struct CursorInstructionTests {
   }
 
   @Test(arguments: [false, true])
-  func legacyCursorMarkdownReplaysAndMigratesOnlyWhenUnedited(_ edited: Bool) throws {
+  func legacyCursorMarkdownReplaysAndPreservesEdits(_ edited: Bool) throws {
     let f = try InstructionFixture()
     try f.own("rules")
     try f.addOwn(names: ["rules"], agents: [.cursor])
@@ -254,7 +254,7 @@ struct CursorInstructionTests {
     #expect(try diagnostics(f, at: markdown).isEmpty)
     #expect(!FileManager.default.fileExists(atPath: emitted.path))
     if edited {
-      try expectBlocked(f, obsolete: markdown, destination: emitted)
+      try expectPreserved(f, obsolete: markdown, destination: emitted)
       #expect(try diagnostics(f, at: markdown) == [.drift])
     } else {
       try expectInterruptedMove(
@@ -272,25 +272,28 @@ struct CursorInstructionTests {
     }
   }
 
-  @Test(arguments: [false, true])
-  func projectRouteTransitionChecksObsoleteBytesAndRollsBackTogether(_ startsShared: Bool) throws {
+  @Test(arguments: [false, true], [false, true])
+  func projectRouteTransitionChecksObsoleteBytesAndRollsBackTogether(
+    _ startsShared: Bool, edited: Bool
+  ) throws {
     let f = try InstructionFixture()
     try f.own("rules")
     let shared: [AgentID] = [.cursor, .codex]
     try f.addOwn(names: ["rules"], agents: startsShared ? shared : [.cursor])
     let obsolete = try #require(try update(f).targets.first?.url)
-    let bytes = try Data(contentsOf: obsolete)
     let agents = startsShared ? [AgentID.cursor] : shared
     let preview = try InstructionOperations.updateInstalled(
       agents: agents, environment: f.environment)
     let destination = try #require(preview.targets.first { $0.after != nil }?.url)
     #expect(preview.targets.contains { $0.url == obsolete && $0.after == nil })
     #expect(preview.conflicts.isEmpty)
-    try expectBlocked(f, obsolete: obsolete, destination: destination, agents: agents)
-    try bytes.write(to: obsolete)
     var declaration = try f.store().loadDeclaration()
     try declaration.updateInstructions { $0?.agents = agents }
     let request = UpdateRequest(operation: .declaration(declaration), kinds: [.instructions])
+    if edited {
+      try expectPreserved(f, obsolete: obsolete, destination: destination, request: request)
+      return
+    }
     try expectInterruptedMove(f, obsolete: obsolete, destination: destination, request: request)
     _ = try InstructionOperations.updateInstalled(
       agents: agents, environment: f.environment, apply: true)
@@ -335,23 +338,18 @@ struct CursorInstructionTests {
       .filter { $0.path == url }.map(\.kind)
   }
 
-  private func expectBlocked(
-    _ f: InstructionFixture, obsolete: URL, destination: URL, agents: [AgentID]? = nil
+  private func expectPreserved(
+    _ f: InstructionFixture, obsolete: URL, destination: URL,
+    request: UpdateRequest = UpdateRequest(kinds: [.instructions])
   ) throws {
     let edited = try Data(contentsOf: obsolete) + Data("Handwritten changes.\n".utf8)
     try edited.write(to: obsolete)
-    let lock = try Data(contentsOf: f.store().resolvedURL)
-    let declaration = try Data(contentsOf: f.store().declarationURL)
-    let preview = try InstructionOperations.updateInstalled(
-      agents: agents, environment: f.environment)
-    #expect(preview.conflicts.contains { $0.contains(obsolete.path) })
-    #expect(throws: InstructionError.cursorConflicts(preview.conflicts)) {
-      try InstructionOperations.updateInstalled(
-        agents: agents, environment: f.environment, apply: true, replace: true)
+    let preview = try UpdateOperations.preview(request, environment: f.environment)
+    #expect(preview.driftedOrphans.contains { $0.path == obsolete.path })
+    _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
+      try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)
     }
     #expect(try Data(contentsOf: obsolete) == edited)
-    #expect(try Data(contentsOf: f.store().resolvedURL) == lock)
-    #expect(try Data(contentsOf: f.store().declarationURL) == declaration)
-    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    #expect(FileManager.default.fileExists(atPath: destination.path))
   }
 }
