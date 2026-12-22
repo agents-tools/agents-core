@@ -238,8 +238,9 @@ extension UpdateOperations {
             ])
             let roots = store.ledgerRoots(recordedIn: ledger).merging(
               store.ledgerRoots(recordedIn: applied), uniquingKeysWith: { first, _ in first })
-            let orphaned = try orphanedDeployments(
-              state, wanted: ledger, store: store, roots: roots)
+            let orphaned =
+              try baseline.bytes(for: store.resolvedURL) == nil
+              ? [] : orphanedDeployments(state, wanted: ledger, store: store, roots: roots)
             func source(_ id: String) throws -> String {
               try ledger.sourceIdentity(id, roots: roots)
             }

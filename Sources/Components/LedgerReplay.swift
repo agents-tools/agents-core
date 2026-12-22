@@ -148,7 +148,8 @@ package enum LedgerReplay {
   /// unless one of these outputs actually needs bytes from it.
   static func withPriorOutputs<T>(
     _ ledger: ResolvedLedger, store: StateStore, roots: [String: URL],
-    lowerings: Set<String>, offline: Bool, sourcePolicy: EffectiveSourcePolicy,
+    lowerings: Set<String>, retired: Set<String>, offline: Bool,
+    sourcePolicy: EffectiveSourcePolicy,
     _ body: ([ReplayedArtifact], Set<String>) throws -> T
   ) throws -> T {
     if lowerings.isEmpty { return try body([], []) }
@@ -157,7 +158,7 @@ package enum LedgerReplay {
     var available = lowerings
     var missing = Set<String>()
     for lowering in ledger.lowerings
-    where lowerings.contains(lowering.id)
+    where retired.contains(lowering.id)
       && lowering.resources.contains(where: {
         ledger.resources[$0]?.kind == .git || ledger.resources[$0]?.kind == .archive
       })
@@ -165,7 +166,7 @@ package enum LedgerReplay {
       do {
         try run(
           ledger, store: store, roots: roots, limits: .standard, renderers: nil,
-          recording: false, selectedLowerings: [lowering.id], offline: true,
+          recording: false, selectedLowerings: [lowering.id], offline: offline,
           sourcePolicy: sourcePolicy, completeSourceAdmission: false
         ) { _, _, _, _ in }
       } catch {

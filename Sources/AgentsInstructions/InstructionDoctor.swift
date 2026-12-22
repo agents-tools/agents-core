@@ -46,7 +46,8 @@ extension InstructionOperations {
         func report(_ kind: InstructionDiagnostic.Kind, _ message: String, _ path: URL? = nil) {
           diagnostics.append(InstructionDiagnostic(kind: kind, message: message, path: path))
         }
-        if !FileManager.default.fileExists(atPath: store.resolvedURL.path),
+        let hasLock = try store.ledgerBytes(limits: .standard) != nil
+        if !hasLock,
           declaration.components.contains(where: {
             if case .instructions(let s) = $0 {
               !s.sectionReferences.isEmpty || !s.prompts.isEmpty
@@ -59,7 +60,7 @@ extension InstructionOperations {
             .missingLock, "Instruction declaration has no lock; update can reconstruct it.",
             store.resolvedURL)
         }
-        if let checkout {
+        if hasLock, let checkout {
           let applied = checkout.appliedLedger
           let appliedRoots = store.ledgerRoots(recordedIn: applied)
           for prior in applied.deployments

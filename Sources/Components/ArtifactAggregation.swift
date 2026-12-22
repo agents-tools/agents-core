@@ -33,6 +33,7 @@ package final class ArtifactAggregation: PreparedEvidence {
   private var antigravityConflicts: [String] = []
   private var orphanIDs = Set<String>()
   private var priorArtifacts = [String: ReplayedArtifact]()
+  private var appliedArtifacts = [String: ReplayedArtifact]()
   package private(set) var orphans = [DriftedOrphanRecord]()
   package private(set) var legacyPruned = [String]()
   private var cursorConflicts: [String] = []
@@ -162,10 +163,17 @@ package final class ArtifactAggregation: PreparedEvidence {
         resourceEvidence.append(try TargetPrecondition(capsule))
       }
     }
-    let oldNative = Set(
-      previous.lowerings.filter {
-        $0.format.hasSuffix("-components@1") || $0.format.hasSuffix("-generated-plugin@1")
-      }.map(\.id))
+    func nativeOutput(_ lowering: LockedLowering) -> Bool {
+      lowering.format.hasSuffix("-components@1") || lowering.format.hasSuffix("-generated-plugin@1")
+    }
+    let oldNative = previous.lowerings.filter(nativeOutput)
+    let wantedKeys = try Set(
+      ledger.lowerings.filter(nativeOutput).map {
+        try CheckoutReconciler.key($0, in: ledger, roots: roots)
+      })
+    let retired = try oldNative.filter {
+      try !wantedKeys.contains(CheckoutReconciler.key($0, in: previous, roots: roots))
+    }
     if lockMissing && !previous.deployments.isEmpty {
       for deployment in previous.deployments
       where deployment.route != "agents/skill@1"
@@ -180,7 +188,8 @@ package final class ArtifactAggregation: PreparedEvidence {
     let candidate = ledger
     let deployedBaseline = previous
     try LedgerReplay.withPriorOutputs(
-      previous, store: store, roots: roots, lowerings: oldNative,
+      previous, store: store, roots: roots, lowerings: Set(oldNative.map(\.id)),
+      retired: Set(retired.map(\.id)),
       offline: offlineBaseline, sourcePolicy: sourcePolicy
     ) { oldArtifacts, missing in
       priorArtifacts = Dictionary(uniqueKeysWithValues: oldArtifacts.map { ($0.name, $0) })
@@ -220,6 +229,9 @@ package final class ArtifactAggregation: PreparedEvidence {
       var artifacts = Dictionary(
         uniqueKeysWithValues: artifacts.filter { rendered.contains($0.name) }.map { ($0.name, $0) })
       for artifact in retainedArtifacts { artifacts[artifact.name] = artifact }
+      if !missing.isEmpty {
+        appliedArtifacts = artifacts.filter { $0.value.values != nil }
+      }
       for link in legacy where link.isPrunable {
         let path = link.url.path
         guard let target = skillTargets[path], target.url == link.url, link.evidence.isSymbolicLink
@@ -661,9 +673,9 @@ package final class ArtifactAggregation: PreparedEvidence {
         lowerings: Set(
           previous.lowerings.filter {
             !orphanIDs.isDisjoint(with: $0.deployments)
-          }.map(\.id)))
+          }.map(\.id)), includeMarketplace: false)
       applied = try CheckoutReconciler.merge(
-        retained, into: applied, priorArtifacts: priorArtifacts
+        retained, into: applied, priorArtifacts: priorArtifacts, currentArtifacts: appliedArtifacts
       ).0
     }
     try applied.retainReachableContentObjects()
@@ -1609,12 +1621,18 @@ package final class ArtifactAggregation: PreparedEvidence {
       let selectedOldDeployments = Set(
         prior.filter { !staleKeys.contains($0.key) && $0.value.selected }.values.flatMap(
           \.deployments))
+      let appendedArrays = result.compactMap { edit -> NativeRegion? in
+        if case .append(let region, _, _) = edit { return region }
+        return nil
+      }
       for region in created
-      where authority?.createdContainers.contains(where: { record in
-        !Set(record.deployments).isDisjoint(with: selectedOldDeployments)
-          && (try? NativeAuthorityComposition.region(
-            record.path, document: document, arrays: receiptArrays)) == region
-      }) == true {
+      where !appendedArrays.contains(region)
+        && authority?.createdContainers.contains(where: { record in
+          !Set(record.deployments).isDisjoint(with: selectedOldDeployments)
+            && (try? NativeAuthorityComposition.region(
+              record.path, document: document, arrays: receiptArrays)) == region
+        }) == true
+      {
         result.append(.pruneCreatedContainer(region: region, observed: try document.read(region)!))
       }
       return result
@@ -1665,30 +1683,24 @@ package final class ArtifactAggregation: PreparedEvidence {
         previousArrays: capture.bytes == nil ? [] : receiptArrays,
         sensitive: sensitive, format: format)
       var containers = finalEvidence.containers
+      let surviving = LedgerNativeOwnedRegion.retaining(
+        staleRegions, alongside: finalEvidence.regions)
       for original in authority?.createdContainers ?? [] {
-        guard
-          staleRegions.contains(where: { region in
-            region.path.count > original.path.count
-              && Array(region.path.prefix(original.path.count)) == original.path
-          }), !containers.contains(where: { $0.path == original.path })
-        else { continue }
+        guard !containers.contains(where: { $0.path == original.path }) else { continue }
         let owners = Set(
-          staleRegions.filter {
-            $0.path.count > original.path.count
-              && Array($0.path.prefix(original.path.count)) == original.path
+          surviving.filter {
+            $0.path.count > original.path.count && $0.path.starts(with: original.path)
           }.flatMap(\.deployments))
+        guard !owners.isEmpty else { continue }
         containers.append(
           .init(deployments: owners.sorted(), path: original.path, kind: original.kind))
       }
-      if capture.bytes == nil {
-        return .init(
-          regions: finalEvidence.regions + staleRegions, containers: containers,
-          transitions: receiptArrays.map { .init(previous: $0, current: nil) }
-            + finalEvidence.transitions)
-      }
+      let removed =
+        capture.bytes == nil
+        ? receiptArrays.map { PrivateNativeArrayTransition(previous: $0, current: nil) } : []
       return .init(
-        regions: finalEvidence.regions + staleRegions, containers: containers,
-        transitions: finalEvidence.transitions)
+        regions: finalEvidence.regions + surviving, containers: containers,
+        transitions: removed + finalEvidence.transitions)
     }
     let previewAuthority = try finish(preview)
     recordNativeAuthority(

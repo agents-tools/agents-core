@@ -89,7 +89,12 @@ package enum SkillLinkAudit {
     let state = store.directory.deletingLastPathComponent().resolvingSymlinksInPath()
       .appendingPathComponent(store.directory.lastPathComponent)
     let cache = suffix(state.appendingPathComponent("cache"))
-    if cache.count >= 3, ["materialized", "artifact-content"].contains(cache[0]) { return true }
+    if cache.count >= 3, cache[0] == "materialized" { return true }
+    if cache.count >= 2, cache[0] == "artifact-content", cache[1].utf8.count == 64,
+      (try? StateValidation.digest("sha256:" + cache[1])) != nil
+    {
+      return true
+    }
     let recoveryRoot = store.archiveRecoveryDirectory
     let recovery = suffix(
       recoveryRoot.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(

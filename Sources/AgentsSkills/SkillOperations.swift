@@ -159,7 +159,7 @@ public enum SkillOperations {
           return seen.insert(SkillLifecycle.physicalTarget(URL(fileURLWithPath: path)).path)
             .inserted
         }
-        if let state {
+        if let state, try store.ledgerBytes(limits: .standard) != nil {
           let applied = state.appliedLedger
           let roots = store.ledgerRoots(recordedIn: applied)
           for deployment in applied.deployments

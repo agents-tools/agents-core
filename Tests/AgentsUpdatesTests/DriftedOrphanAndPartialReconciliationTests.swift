@@ -1,9 +1,10 @@
 import AgentsCore
 import AgentsInstructions
 import AgentsSkills
-import AgentsUpdates
 import Foundation
 import Testing
+
+@testable import AgentsUpdates
 
 @Suite("Drifted checkout retirements")
 struct DriftedOrphanAndPartialReconciliationTests {
@@ -220,11 +221,19 @@ struct DriftedOrphanAndPartialReconciliationTests {
     for directory in [cache, local, user, recovery, recoveryTree] {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
-    let brokenCache = f.store.cacheDirectory.appendingPathComponent("artifact-content/key/tree")
+    let digest = String(repeating: "a", count: 64)
+    let liveArtifact = f.store.cacheDirectory.appendingPathComponent("artifact-content/" + digest)
+    let invalidArtifact = f.store.cacheDirectory.appendingPathComponent("artifact-content/other")
+    let brokenCache = f.store.cacheDirectory.appendingPathComponent(
+      "artifact-content/" + String(repeating: "b", count: 64))
+    for directory in [liveArtifact, invalidArtifact] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
     let brokenUser = f.root.appendingPathComponent("missing-user")
     for (name, destination) in [
       ("cache", cache), ("local", local), ("user", user), ("recovery", recovery),
       ("recovery-tree", recoveryTree),
+      ("live-artifact", liveArtifact), ("invalid-artifact", invalidArtifact),
       ("broken-cache", brokenCache), ("broken-user", brokenUser),
     ] {
       try FileManager.default.createSymbolicLink(
@@ -237,6 +246,9 @@ struct DriftedOrphanAndPartialReconciliationTests {
     #expect(byName["cache"]?.isPrunable == true)
     #expect(byName["local"]?.id == "stale-link")
     #expect(byName["local"]?.isPrunable == true)
+    #expect(byName["live-artifact"]?.id == "stale-link")
+    #expect(byName["live-artifact"]?.isPrunable == true)
+    #expect(byName["invalid-artifact"]?.isPrunable == false)
     #expect(byName["broken-cache"]?.id == "stale-broken-link")
     #expect(byName["broken-cache"]?.isPrunable == true)
     #expect(byName["user"]?.id == "ambiguous-link")
@@ -453,6 +465,162 @@ struct DriftedOrphanAndPartialReconciliationTests {
     let newSecond = try #require(after.components.first { $0.name == "second" })
     #expect(newSecond.configuration == oldSecond.configuration)
     #expect(after.deployments.allSatisfy { $0.status == .current })
+  }
+
+  @Test(arguments: [false, true])
+  func editedRetiredHookSurvivesNewSibling(_ newSensitive: Bool) throws {
+    struct Bindings: RuntimeBindingProvider {
+      func value(for binding: String, environment: RuntimeEnvironment) throws -> Data {
+        Data("secret-value".utf8)
+      }
+    }
+    let f = try UpdateFixture(source: .empty)
+    func declaration(_ name: String, sensitive: Bool) -> Declaration {
+      Declaration(components: [
+        .hook(
+          name: name, event: .native("SessionStart"),
+          run: .init(
+            executable: name + "-command",
+            environment: sensitive ? ["TOKEN": .secret("token")] : [:]),
+          agents: [.claudeCode])
+      ])
+    }
+    try f.store.save(declaration: declaration("old", sensitive: false), ledger: ResolvedLedger())
+    _ = try UpdateOperations.withPreparedUpdate(
+      environment: f.environment, bindingProvider: Bindings()
+    ) {
+      try $0.apply()
+    }
+    let file = f.root.appendingPathComponent(".claude/settings.json")
+    let prior = try String(contentsOf: file, encoding: .utf8)
+    try #require(prior.contains("old-command"))
+    let edited = prior.replacingOccurrences(of: "old-command", with: "user-edited-command")
+    try f.write(edited, to: file)
+    try f.store.save(
+      declaration: declaration("new", sensitive: newSensitive), ledger: try f.store.readLedger())
+    let result = try UpdateOperations.withPreparedUpdate(
+      environment: f.environment, bindingProvider: Bindings()
+    ) {
+      try $0.apply()
+    }
+    let after = try String(contentsOf: file, encoding: .utf8)
+    #expect(after.contains("user-edited-command"))
+    #expect(after.contains("new-command"))
+    #expect(result.report.driftedOrphans.contains { $0.path == file.path && $0.name == "old" })
+    try #require(try f.store.readCheckoutState()).appliedLedger.validate()
+  }
+
+  @Test func modifiedSecretBearingHookIsRejectedWithoutChangingSettings() throws {
+    struct Bindings: RuntimeBindingProvider {
+      func value(for binding: String, environment: RuntimeEnvironment) throws -> Data {
+        Data("secret-value".utf8)
+      }
+    }
+    let f = try UpdateFixture(source: .empty)
+    func declaration(_ name: String, sensitive: Bool) -> Declaration {
+      Declaration(components: [
+        .hook(
+          name: name, event: .native("SessionStart"),
+          run: .init(
+            executable: name + "-command",
+            environment: sensitive ? ["TOKEN": .secret("token")] : [:]),
+          agents: [.claudeCode])
+      ])
+    }
+    try f.store.save(declaration: declaration("old", sensitive: true), ledger: ResolvedLedger())
+    _ = try UpdateOperations.withPreparedUpdate(
+      environment: f.environment, bindingProvider: Bindings()
+    ) { try $0.apply() }
+    let file = f.root.appendingPathComponent(".claude/settings.json")
+    let initial = try String(contentsOf: file, encoding: .utf8)
+    try #require(initial.contains("old-command"))
+    try f.write(
+      initial.replacingOccurrences(of: "old-command", with: "user-edited-command"), to: file)
+    let edited = try Data(contentsOf: file)
+    try f.store.save(
+      declaration: declaration("new", sensitive: false), ledger: try f.store.readLedger())
+    #expect(throws: CoreError.invalidState("materialized preimage differs from its receipt")) {
+      try UpdateOperations.withPreparedUpdate(
+        environment: f.environment, bindingProvider: Bindings()
+      ) { try $0.apply() }
+    }
+    #expect(try Data(contentsOf: file) == edited)
+  }
+
+  @Test func editedRetiredOrderedPermissionSurvivesNewSibling() throws {
+    let f = try UpdateFixture(source: .empty)
+    func declaration(_ name: String, _ pattern: String) -> Declaration {
+      Declaration(components: [
+        .permissions(name: name, rules: [.deny(.tool("read"), pattern)], agents: [.opencode])
+      ])
+    }
+    try f.store.save(declaration: declaration("old", "private/**"), ledger: ResolvedLedger())
+    _ = try f.apply()
+    let file = f.root.appendingPathComponent("opencode.json")
+    let prior = try String(contentsOf: file, encoding: .utf8)
+    try #require(prior.contains("private/**"))
+    try f.write(prior.replacingOccurrences(of: "private/**", with: "user-edit/**"), to: file)
+    try f.store.save(declaration: declaration("new", "new/**"), ledger: try f.store.readLedger())
+    let result = try f.apply()
+    let after = try String(contentsOf: file, encoding: .utf8)
+    #expect(after.contains("user-edit/**"))
+    #expect(after.contains("new/**"))
+    #expect(result.report.driftedOrphans.contains { $0.path == file.path && $0.name == "old" })
+    try #require(try f.store.readCheckoutState()).appliedLedger.validate()
+  }
+
+  @Test func editedRetiredMarketplaceSkillSurvivesMajorUpgrade() throws {
+    let market = try GraphCatalog()
+    try market.publish("tools", "1.0.0")
+    let consumer = try UpdateFixture(source: .empty)
+    let selected = try MarketplaceMemberSelection(
+      package: "tools", member: .init(kind: .skills, name: "demo"), targets: [.codex])
+    let root = try MarketplaceRoot(
+      name: "tools", catalog: market.origin, package: "tools", requirement: .exact("1.0.0"),
+      selections: [selected])
+    let initial = try MarketplaceOperations.previewResolution(
+      .install(root), environment: consumer.environment)
+    _ = try MarketplaceOperations.withPreparedResolution(initial) { try $0.apply() }
+    let target = consumer.target()
+    let original = try Data(contentsOf: target.appendingPathComponent("SKILL.md"))
+    let snapshot = consumer.root.appendingPathComponent("saved-skill")
+    try FileManager.default.copyItem(at: target.resolvingSymlinksInPath(), to: snapshot)
+    try FileManager.default.removeItem(at: target)
+    try FileManager.default.moveItem(at: snapshot, to: target)
+    let edited = original + Data("\nUser changes\n".utf8)
+    try edited.write(to: target.appendingPathComponent("SKILL.md"))
+    let bytes = Data("---\nname: replacement\ndescription: Replacement\n---\nNew skill\n".utf8)
+    let digest = BundleArchive.digest(bytes)
+    let item = BundleItem(
+      kind: .skills, name: "replacement",
+      sources: [.init(kind: .local, identity: nil, revision: "live", version: nil)],
+      entries: [
+        .init(path: ".", kind: .directory, executable: false),
+        .init(path: "payload", kind: .directory, executable: false),
+        .init(
+          path: "payload/SKILL.md", kind: .file, object: digest, executable: false,
+          byteCount: bytes.count),
+      ], discovery: "payload", configuration: nil, mcpRegistry: nil)
+    let archive = try ResolvedLedgerCodec.bytes(
+      BundleArchive(
+        package: .init(name: "tools", version: "2.0.0"), components: [item],
+        objects: [digest: bytes]))
+    try MarketplaceOperations.publishBundle(archive, to: market.catalog)
+    let replacement = try MarketplaceMemberSelection(
+      package: "tools", member: .init(kind: .skills, name: "replacement"), targets: [.codex])
+    let upgrade = try MarketplaceOperations.previewResolution(
+      .upgrade("tools", requirement: .exact("2.0.0"), selections: [replacement]),
+      environment: consumer.environment)
+    let result = try MarketplaceOperations.withPreparedResolution(upgrade) { try $0.apply() }
+    #expect(try Data(contentsOf: target.appendingPathComponent("SKILL.md")) == edited)
+    #expect(result.report.driftedOrphans.contains { $0.path == target.path })
+    #expect(
+      try Data(
+        contentsOf: target.deletingLastPathComponent().appendingPathComponent(
+          "replacement/SKILL.md")) == bytes)
+    #expect(
+      try consumer.store.readLedger().marketplaceGraph?.nodes.first?.coordinate.version == "2.0.0")
+    try #require(try consumer.store.readCheckoutState()).appliedLedger.validate()
   }
 
 }

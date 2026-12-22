@@ -6,6 +6,8 @@ import Foundation
 import StateTestSupport
 import Testing
 
+@testable import Components
+
 @Suite("Checkout reconciliation")
 struct WorktreeReconciliationTests {
   @Test(arguments: [false, true])
@@ -397,6 +399,142 @@ struct WorktreeReconciliationTests {
       try [".mcp.json", ".claude/settings.json", "CLAUDE.md", ".cursorignore"].map {
         try Data(contentsOf: b.appendingPathComponent($0))
       } == Array(after.prefix(4)))
+  }
+
+  @Test func missingLockDoesNotMarkCheckoutDeploymentsStale() throws {
+    let f = try UpdateFixture(source: .local)
+    try f.install(agents: [.codex, .claudeCode])
+    #expect(try f.store.readCheckoutState() != nil)
+    try FileManager.default.removeItem(at: f.store.resolvedURL)
+    let skillDoctor = try SkillOperations.doctor(environment: f.environment)
+    #expect(!skillDoctor.checks.contains { $0.id.hasPrefix("stale-") })
+    let instructionDoctor = try InstructionOperations.doctor(environment: f.environment)
+    #expect(!instructionDoctor.diagnostics.contains { $0.message.hasPrefix("stale-") })
+    #expect(try UpdateOperations.inspect(environment: f.environment).orphanedDeployments.isEmpty)
+    #expect(FileManager.default.fileExists(atPath: f.target().path))
+  }
+
+  @Test func malformedCheckoutStateIsRejectedBeforeScopeLockCreation() throws {
+    let f = try UpdateFixture(source: .empty)
+    try FileManager.default.createDirectory(
+      at: f.store.cacheDirectory, withIntermediateDirectories: true)
+    let malformed = Data("{malformed".utf8)
+    try malformed.write(to: f.store.installedStateURL)
+    let lock = f.store.directory.appendingPathComponent(".agents.lock")
+    #expect(!FileManager.default.fileExists(atPath: lock.path))
+    #expect(throws: (any Error).self) {
+      try UpdateOperations.withPreparedUpdate(environment: f.environment) { try $0.apply() }
+    }
+    #expect(!FileManager.default.fileExists(atPath: lock.path))
+    #expect(try Data(contentsOf: f.store.installedStateURL) == malformed)
+  }
+
+  private func gitNativeFixture() throws -> (UpdateFixture, RuntimeEnvironment) {
+    let f = try UpdateFixture(source: .empty)
+    _ = try ProcessRunner.run(
+      "/usr/bin/env",
+      arguments: [
+        "git", "-c", "gc.auto=0", "-c", "maintenance.auto=false", "init", "-b", "master",
+        f.repo.path,
+      ])
+    _ = try FixtureGit.run(f.repo, ["config", "gc.auto", "0"])
+    _ = try FixtureGit.run(f.repo, ["config", "maintenance.auto", "false"])
+    _ = try FixtureGit.run(f.repo, ["config", "user.name", "Fixture"])
+    _ = try FixtureGit.run(f.repo, ["config", "user.email", "fixture@example.invalid"])
+    try f.write("Old Git prompt\n", to: f.repo.appendingPathComponent("prompt.md"))
+    _ = try FixtureGit.run(f.repo, ["add", "."])
+    _ = try FixtureGit.run(f.repo, ["commit", "-m", "old"])
+    var environment = f.environment
+    environment.gitSourceOverride = nil
+    let declaration = Declaration(
+      sources: ["producer": .init(kind: .local, location: f.repo.path)],
+      components: [
+        .command(
+          name: "old", description: "Review",
+          prompt: .file(.init(path: "prompt.md", source: "producer")), agents: [.claudeCode])
+      ])
+    try f.store.save(declaration: declaration, ledger: ResolvedLedger())
+    _ = try UpdateOperations.withPreparedUpdate(environment: environment) { try $0.apply() }
+    let ledger = try f.store.readLedger()
+    try #require(ledger.resources.values.contains { $0.kind == .git })
+    return (f, environment)
+  }
+
+  private func clearGitFixtureCaches(_ f: UpdateFixture) throws {
+    let cache = AcquisitionCache(environment: f.environment)
+    #expect(try cache.apply(cache.preview(.clean)).isComplete)
+    for name in ["materialized", "mirrors"] {
+      let directory = f.store.cacheDirectory.appendingPathComponent(name)
+      if FileManager.default.fileExists(atPath: directory.path) {
+        try FileManager.default.removeItem(at: directory)
+      }
+      #expect(!FileManager.default.fileExists(atPath: directory.path))
+    }
+  }
+
+  @Test func onlineUpdateReacquiresPriorGitNativeResource() throws {
+    let (f, environment) = try gitNativeFixture()
+    let old = try UpdateOperations.inspect(environment: environment)
+    let target = try #require(old.deployments.first?.location)
+    #expect(try String(contentsOf: target, encoding: .utf8).contains("Old Git prompt"))
+    try clearGitFixtureCaches(f)
+    try f.write("New Git prompt\n", to: f.repo.appendingPathComponent("prompt.md"))
+    _ = try FixtureGit.run(f.repo, ["add", "."])
+    _ = try FixtureGit.run(f.repo, ["commit", "-m", "new"])
+    let result = try UpdateOperations.withPreparedUpdate(environment: environment) {
+      try $0.apply()
+    }
+    #expect(result.report.driftedOrphans.isEmpty)
+    let after = try String(contentsOf: target, encoding: .utf8)
+    #expect(after.contains("New Git prompt"))
+    #expect(!after.contains("Old Git prompt"))
+    try #require(try f.store.readCheckoutState()).appliedLedger.validate()
+  }
+
+  @Test func offlineRetirementDoesNotAliasNewLoweringWhenGitSourceIsMissing() throws {
+    let (f, environment) = try gitNativeFixture()
+    let oldLedger = try #require(try f.store.readCheckoutState()).appliedLedger
+    let oldLowering = try #require(
+      oldLedger.lowerings.first { $0.format == "agents/claude-components@1" })
+    let desired = try UpdateFixture(source: .empty)
+    let declaration = Declaration(components: [
+      .command(
+        name: "new", description: "Review", prompt: .literal("New native content"),
+        agents: [.claudeCode])
+    ])
+    try desired.store.save(declaration: declaration, ledger: ResolvedLedger())
+    _ = try desired.apply()
+    let desiredLedger = try desired.store.readLedger()
+    let newLowering = try #require(
+      desiredLedger.lowerings.first { $0.format == "agents/claude-components@1" })
+    try #require(oldLowering.id == newLowering.id)
+    try f.store.save(declaration: declaration, ledger: desiredLedger)
+    try FileManager.default.removeItem(at: f.repo)
+    try clearGitFixtureCaches(f)
+    _ = try UpdateOperations.restore(environment: environment, offline: true)
+    let state = try #require(try f.store.readCheckoutState())
+    try state.appliedLedger.validate()
+    let inspection = try UpdateOperations.inspect(environment: environment)
+    let newComponent = try #require(inspection.components.first { $0.name == "new" })
+    let deployment = try #require(
+      inspection.deployments.first { $0.ownerRecords.contains(newComponent.record) })
+    #expect(deployment.status == .current)
+    #expect(
+      try String(contentsOf: deployment.location, encoding: .utf8).contains("New native content"))
+    let applied = state.appliedLedger
+    let actualLowering = try #require(
+      applied.lowerings.first { lowering in
+        lowering.inputs.contains { applied.components[$0]?.name == "new" }
+      })
+    #expect(!actualLowering.artifacts.isEmpty)
+    try LedgerReplay.withPriorOutputs(
+      applied, store: f.store, roots: f.store.ledgerRoots(recordedIn: applied),
+      lowerings: [actualLowering.id], retired: [], offline: true, sourcePolicy: .init()
+    ) { artifacts, missing in
+      #expect(missing.isEmpty)
+      let replayedDigests = try artifacts.map { try $0.digest(limits: .standard) }
+      #expect(replayedDigests == actualLowering.artifacts)
+    }
   }
 
 }

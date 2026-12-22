@@ -18,7 +18,9 @@ package enum CheckoutReconciler {
 
   /// Keep the smallest self-contained input graph for the retained outputs. Package
   /// provenance and plugin expansions are linked units, including their producer records.
-  static func slice(_ ledger: ResolvedLedger, lowerings: Set<String>) throws -> ResolvedLedger {
+  static func slice(
+    _ ledger: ResolvedLedger, lowerings: Set<String>, includeMarketplace: Bool = true
+  ) throws -> ResolvedLedger {
     var result = ledger
     result.pendingDeployment = nil
     result.lowerings.removeAll { !lowerings.contains($0.id) }
@@ -27,11 +29,11 @@ package enum CheckoutReconciler {
     var owners = Set(result.lowerings.flatMap(\.inputs))
     var resources = Set(result.lowerings.flatMap(\.resources))
     let packages = (ledger.marketplacePackages ?? []).filter {
-      !owners.isDisjoint(with: $0.componentRecords)
+      includeMarketplace && !owners.isDisjoint(with: $0.componentRecords)
     }
     result.marketplacePackages = packages.isEmpty ? nil : packages
     owners.formUnion(packages.flatMap(\.componentRecords))
-    if let graph = ledger.marketplaceGraph,
+    if includeMarketplace, let graph = ledger.marketplaceGraph,
       !owners.isDisjoint(with: graph.nodes.flatMap(\.componentRecords))
     {
       owners.formUnion(graph.nodes.flatMap(\.componentRecords))
@@ -102,14 +104,26 @@ package enum CheckoutReconciler {
     return result
   }
 
-  /// Rebase retained references into a disjoint namespace, preserving occurrence order.
   static func merge(
     _ retained: ResolvedLedger, into candidate: ResolvedLedger,
-    priorArtifacts: [String: ReplayedArtifact]
+    priorArtifacts: [String: ReplayedArtifact], currentArtifacts: [String: ReplayedArtifact] = [:]
   ) throws -> (ResolvedLedger, [ReplayedArtifact]) {
     guard !retained.lowerings.isEmpty else { return (candidate, []) }
     var result = candidate
+    var retained = retained
     var artifacts = [ReplayedArtifact]()
+    // Sealed native values include occurrence IDs. When their inputs are unavailable,
+    // reserve the original namespace and rebase the replayable generation instead.
+    if retained.lowerings.contains(where: { lowering in
+      !lowering.format.hasSuffix("-mcp@1")
+        && lowering.artifacts.contains {
+          $0.kind == .ownedValues && priorArtifacts[$0.name] == nil
+        }
+    }) {
+      result = try rebased(candidate, avoiding: retained, outputs: currentArtifacts).0
+    } else {
+      (retained, artifacts) = try rebased(retained, avoiding: candidate, outputs: priorArtifacts)
+    }
     result.sources.merge(retained.sources, uniquingKeysWith: { first, _ in first })
     result.sourceUses += retained.sourceUses.filter { !result.sourceUses.contains($0) }
     result.components.merge(retained.components, uniquingKeysWith: { first, _ in first })
@@ -125,6 +139,48 @@ package enum CheckoutReconciler {
     where !(result.marketplacePackages ?? []).contains(pin) {
       result.marketplacePackages = (result.marketplacePackages ?? []) + [pin]
     }
+    result.groups += retained.groups
+    result.occurrences += retained.occurrences
+    result.lowerings += retained.lowerings
+    result.deployments += retained.deployments
+    var authorities = result.nativeAuthorities ?? []
+    for authority in retained.nativeAuthorities ?? [] {
+      if let index = authorities.firstIndex(where: { $0.target == authority.target }) {
+        var combined = authorities[index]
+        let surviving = LedgerNativeOwnedRegion.retaining(
+          authority.regions, alongside: combined.regions)
+        combined.regions += surviving
+        for var container in authority.createdContainers {
+          let descendants = Set(
+            surviving.filter {
+              $0.path.count > container.path.count && $0.path.starts(with: container.path)
+            }.flatMap(\.deployments))
+          container.deployments.removeAll { !descendants.contains($0) }
+          guard !container.deployments.isEmpty else { continue }
+          if let i = combined.createdContainers.firstIndex(where: { $0.path == container.path }) {
+            combined.createdContainers[i].deployments = Array(
+              Set(combined.createdContainers[i].deployments + container.deployments)
+            ).sorted()
+          } else {
+            combined.createdContainers.append(container)
+          }
+        }
+        authorities[index] = combined
+      } else {
+        authorities.append(authority)
+      }
+    }
+    result.nativeAuthorities = authorities.isEmpty ? nil : authorities
+    try result.validate()
+    return (result, artifacts)
+  }
+
+  private static func rebased(
+    _ retained: ResolvedLedger, avoiding candidate: ResolvedLedger,
+    outputs: [String: ReplayedArtifact]
+  ) throws -> (ResolvedLedger, [ReplayedArtifact]) {
+    var result = retained
+    var artifacts = [ReplayedArtifact]()
     let taken = Set(candidate.groups.map(\.id) + candidate.occurrences.map(\.id))
     let prior = Set(retained.groups.map(\.id) + retained.occurrences.map(\.id))
     var ids = [Int: Int]()
@@ -137,13 +193,15 @@ package enum CheckoutReconciler {
       }
     }
     func number(_ id: Int) -> Int { ids[id] ?? id }
-    for var group in retained.groups {
+    result.groups = retained.groups.map { original in
+      var group = original
       group.id = number(group.id)
       group.parent = group.parent.map(number)
       group.children = group.children.map(number)
-      result.groups.append(group)
+      return group
     }
-    for var occurrence in retained.occurrences {
+    result.occurrences = retained.occurrences.map { original in
+      var occurrence = original
       occurrence.id = number(occurrence.id)
       occurrence.reference = occurrence.reference.map(number)
       if let member = occurrence.pluginMember {
@@ -152,12 +210,13 @@ package enum CheckoutReconciler {
       if let expansion = occurrence.pluginExpansion {
         occurrence.pluginExpansion?.children = expansion.children.map(number)
       }
-      result.occurrences.append(occurrence)
+      return occurrence
     }
     var names = Set(candidate.lowerings.map(\.id) + candidate.deployments.map(\.id))
     var deployments = [String: String]()
     var hashes = [String: String]()
-    for var lowering in retained.lowerings {
+    result.lowerings = try retained.lowerings.map { input in
+      var lowering = input
       let original = lowering.id
       var id = original
       while names.contains(id)
@@ -203,7 +262,7 @@ package enum CheckoutReconciler {
         lowering.artifacts[index].name = name
         if lowering.format.hasSuffix("-mcp@1") {
           lowering.artifacts[index].hash = try ResolvedLedgerCodec.digest(lowering.layout)
-        } else if var artifact = priorArtifacts[digest.name] {
+        } else if var artifact = outputs[digest.name] {
           artifact.name = name
           if let value = artifact.values {
             let remapped = rebase(value)
@@ -214,17 +273,20 @@ package enum CheckoutReconciler {
             }
           }
           artifacts.append(artifact)
+        } else if digest.kind == .ownedValues && lowering.layout != input.layout {
+          throw CoreError.invalidState("cannot rebase sealed native values without their output")
         }
       }
-      result.lowerings.append(lowering)
+      return lowering
     }
-    for var deployment in retained.deployments {
+    result.deployments = retained.deployments.map { original in
+      var deployment = original
       deployment.id = deployments[deployment.id] ?? deployment.id
       if let hash = hashes[deployment.id] { deployment.expectedHash = hash }
-      result.deployments.append(deployment)
+      return deployment
     }
-    var authorities = candidate.nativeAuthorities ?? []
-    for var authority in retained.nativeAuthorities ?? [] {
+    result.nativeAuthorities = retained.nativeAuthorities?.map { original in
+      var authority = original
       for i in authority.regions.indices {
         authority.regions[i].deployments = authority.regions[i].deployments.compactMap {
           deployments[$0]
@@ -234,28 +296,8 @@ package enum CheckoutReconciler {
         authority.createdContainers[i].deployments = authority.createdContainers[i].deployments
           .compactMap { deployments[$0] }
       }
-      if let index = authorities.firstIndex(where: { $0.target == authority.target }) {
-        var combined = authorities[index]
-        for region in authority.regions
-        where !combined.regions.contains(where: { $0.path == region.path }) {
-          combined.regions.append(region)
-        }
-        for container in authority.createdContainers {
-          if let i = combined.createdContainers.firstIndex(where: { $0.path == container.path }) {
-            combined.createdContainers[i].deployments = Array(
-              Set(combined.createdContainers[i].deployments + container.deployments)
-            ).sorted()
-          } else {
-            combined.createdContainers.append(container)
-          }
-        }
-        authorities[index] = combined
-      } else {
-        authorities.append(authority)
-      }
+      return authority
     }
-    result.nativeAuthorities = authorities.isEmpty ? nil : authorities
-    try result.validate()
     return (result, artifacts)
   }
 }

@@ -141,6 +141,7 @@ public struct StateStore: Sendable {
     }) {
       _ = try declarationBytes()
       _ = try readLedger()
+      _ = try readCheckoutState()
       _ = try readWatch()
     }
     func locked(_ body: (Int32, DirectoryHandle) throws -> T) throws -> T {
