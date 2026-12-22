@@ -2344,7 +2344,14 @@ package final class ArtifactAggregation: PreparedEvidence {
         throw CoreError.invalidState("overlapping deployment targets")
       }
     }
-    for (path, evidence) in targets where !excluded.contains(path) { try evidence.validate() }
+    for (path, evidence) in targets where !excluded.contains(path) {
+      // Publishing a sibling can create the parent of an already absent retired target.
+      if !excluded.isEmpty && !evidence.exists {
+        try evidence.validateDuringPublication()
+      } else {
+        try evidence.validate()
+      }
+    }
     for evidence in resourceEvidence
     where !excluded.contains(where: {
       PathSafety.isContained(evidence.url, in: URL(fileURLWithPath: $0))

@@ -260,6 +260,47 @@ struct CheckoutStateTransactionAndRecoveryTests {
     #expect(!FileManager.default.fileExists(atPath: archive.path))
   }
 
+  @Test(arguments: ["directory", "symlink", "replaced-state", "concurrent-file"])
+  func coldCacheAdmissionPreservesCheckoutPreconditions(_ scenario: String) throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let store = StateStore(scope: .project, environment: RuntimeEnvironment(projectDirectory: root))
+    let manager = FileManager.default
+    try manager.createDirectory(at: store.directory, withIntermediateDirectories: false)
+    let baseline = try StatePrecondition(store: store)
+    let state = CheckoutState(appliedLedger: ResolvedLedger())
+    let transaction = FileTransaction(store: store)
+    transaction.requireUnchanged(since: baseline)
+    try transaction.stageCheckoutState(
+      state, expecting: baseline.evidence(for: store.installedStateURL))
+
+    if scenario == "replaced-state" {
+      try manager.moveItem(at: store.directory, to: root.appendingPathComponent("original"))
+      try manager.createDirectory(at: store.directory, withIntermediateDirectories: false)
+    }
+    if scenario == "symlink" {
+      let other = root.appendingPathComponent("other")
+      try manager.createDirectory(at: other, withIntermediateDirectories: false)
+      try manager.createSymbolicLink(at: store.cacheDirectory, withDestinationURL: other)
+    } else {
+      try manager.createDirectory(at: store.cacheDirectory, withIntermediateDirectories: false)
+    }
+    if scenario == "directory" {
+      try baseline.validate()
+      try transaction.commit()
+      #expect(try store.readCheckoutState() == state)
+    } else {
+      let concurrent = Data("concurrent".utf8)
+      if scenario == "concurrent-file" { try concurrent.write(to: store.installedStateURL) }
+      #expect(throws: (any Error).self) { try transaction.commit() }
+      if scenario == "concurrent-file" {
+        #expect(try Data(contentsOf: store.installedStateURL) == concurrent)
+      } else {
+        #expect(!manager.fileExists(atPath: store.installedStateURL.path))
+      }
+    }
+  }
+
   @Test func checkoutStateRejectsReplacementOfItsCacheParent() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }

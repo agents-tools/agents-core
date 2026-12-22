@@ -8,6 +8,63 @@ import Testing
 
 @Suite("Checkout reconciliation")
 struct WorktreeReconciliationTests {
+  @Test(arguments: [false, true])
+  func coldLinkedWorktreeCreatesCheckoutState(restore: Bool) async throws {
+    let f = try UpdateFixture(source: .realGit)
+    try f.write(
+      "---\nname: retired\ndescription: obsolete\n---\nOld\n",
+      to: f.repo.appendingPathComponent("skills/retired/SKILL.md"))
+    try f.commit()
+    let project = f.root.appendingPathComponent("project")
+    let linked = f.root.appendingPathComponent("linked")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+    try FixtureGit.initialize(project, branch: "master")
+    var environment = f.environment
+    environment.projectDirectory = project
+    let author = StateStore(scope: .project, environment: environment)
+    var declaration = Declaration(
+      sources: ["external": .init(kind: .local, location: f.repo.path)],
+      skills: ["external": .init(select: .all, agents: [.codex], mode: .link)])
+    try author.save(declaration: declaration, ledger: ResolvedLedger())
+    _ = try UpdateOperations.withPreparedUpdate(environment: environment) { try $0.apply() }
+    if !restore {
+      try declaration.setSkills([
+        "external": .init(select: .names(["demo"]), agents: [.codex], mode: .link)
+      ])
+      try author.save(declaration: declaration, ledger: author.readLedger())
+    }
+    try FixtureGit.run(project, ["add", ".agent/agents.yaml", ".agent/agents.resolved"])
+    try FixtureGit.run(project, ["commit", "-m", "locked external skill"])
+    try FixtureGit.run(project, ["worktree", "add", "-b", "consumer", linked.path])
+    environment.projectDirectory = linked
+    let store = StateStore(scope: .project, environment: environment)
+    let lock = try f.bytes(store.resolvedURL)
+    #expect(try f.bytes(store.declarationURL) == f.bytes(author.declarationURL))
+    try #require(!FileManager.default.fileExists(atPath: store.cacheDirectory.path))
+    if restore {
+      _ = try UpdateOperations.restore(environment: environment)
+    } else {
+      let review = try UpdateOperations.previewLifecycle(intent: .update, environment: environment)
+      #expect(!FileManager.default.fileExists(atPath: store.cacheDirectory.path))
+      guard case .completed(let result) = await UpdateOperations.perform(review) else {
+        Issue.record("Unexpected duplicate lifecycle confirmation")
+        return
+      }
+      _ = try result.package.result.get()
+    }
+    let state = try #require(try store.readCheckoutState())
+    #expect(state.appliedLedger == (try store.readLedger()))
+    if restore { #expect(try f.bytes(store.resolvedURL) == lock) }
+    let skills = AgentRegistry.installSkillsDirectory(
+      for: .codex, scope: .project, environment: environment)
+    #expect(
+      try f.bytes(skills.appendingPathComponent("demo/SKILL.md"))
+        == f.bytes(f.repo.appendingPathComponent("skills/demo/SKILL.md")))
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: skills.path).contains("retired")
+        == restore)
+  }
+
   @Test func missingLockDoesNotAuthorizeRetirement() throws {
     let f = try UpdateFixture(source: .local)
     try f.install(agents: [.codex])
