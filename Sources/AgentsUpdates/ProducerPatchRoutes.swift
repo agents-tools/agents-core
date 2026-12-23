@@ -197,8 +197,8 @@ struct ProducerPatchRoutes {
         guard let resource = plugin.resources[placement.resource],
           let records = owners[placement.resource]?.map({ $0.1 })
         else { return nil }
-        let primary = ArtifactAggregation.generatedResourcePath(placement, resource: resource)
-        let supporting = ArtifactAggregation.generatedResourceBase(placement, resource: resource)
+        let primary = DeploymentIR.generatedResourcePath(placement, resource: resource)
+        let supporting = DeploymentIR.generatedResourceBase(placement, resource: resource)
         return .init(
           resource: placement.resource, owners: records,
           target: deployment.path.appendingPathComponent(primary),

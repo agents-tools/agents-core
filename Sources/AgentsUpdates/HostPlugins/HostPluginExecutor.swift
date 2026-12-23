@@ -1,4 +1,5 @@
 import AgentsCore
+import Components
 import Foundation
 import NativeDocuments
 
@@ -284,7 +285,8 @@ public enum HostPluginExecutor {
           let document = try HostPluginDocuments.read(
             locations.cursorSettings, format: HostPluginLocations.cursorSettingsFormat)
           let (explicit, changes) = try cursorProjectChanges(
-            target, id: id, enabled: enabled, file: locations.cursorSettings, document: document)
+            target, id: id, enabled: enabled, file: locations.cursorSettings, document: document,
+            store: store)
           observed = .init(
             id: id, name: id, installed: nil, explicit: explicit, effective: explicit)
           return report(changes.isEmpty ? .current : .enablement, changes: changes)
@@ -893,7 +895,8 @@ public enum HostPluginExecutor {
   }
 
   private static func cursorProjectChanges(
-    _ target: HostPluginTarget, id: String, enabled: Bool, file: URL, document: NativeDocument?
+    _ target: HostPluginTarget, id: String, enabled: Bool, file: URL, document: NativeDocument?,
+    store: StateStore
   ) throws -> (explicit: Bool?, changes: [HostPluginConfigurationChange]) {
     guard let key = HostPluginLocations.cursorSettingsKey(for: id) else {
       throw CoreError.invalidState("invalid Cursor project plugin ID")
@@ -914,6 +917,11 @@ public enum HostPluginExecutor {
         let existing = fields[field]?.hostString
         guard fields[field] == nil || existing != nil else {
           throw CoreError.invalidState("Cursor project plugin has an invalid " + field)
+        }
+        if desired == nil, let existing,
+          try !DeploymentIR.ownsCursorGitPath(existing, plugin: key, store: store)
+        {
+          continue
         }
         if existing != desired {
           changes.append(

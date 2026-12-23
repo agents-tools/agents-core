@@ -3167,10 +3167,23 @@ extension HostPluginExecutorTests {
       components:
         - {kind: plugin, mode: host, name: review, source: remote, path: ".", agents: [cursor]}
       """)
+    let removal = try fixture.cursorPreview(.project).configurationChanges
+    #expect(removal.map(\.key) == [["plugins", "review", "gitPath"]])
+    #expect(removal.map(\.after) == [.remove])
+    #expect(try fields()["gitPath"] == "package/plugins/review")
     let changed = try await fixture.cursorSync(runner, scope: .project)
+    #expect(changed.preview.configurationChanges == removal)
     #expect(changed.outcome == .enabled && changed.status.drift == .current)
     #expect(try fields() == ["gitUrl": "https://github.com/team/plugins.git", "gitRef": sha])
     #expect(try await fixture.cursorSync(runner, scope: .project).outcome == .unchanged)
+    let unmanaged = try String(contentsOf: settings, encoding: .utf8)
+      .replacingOccurrences(of: #""gitRef""#, with: #""gitPath": "local", "gitRef""#)
+    try fixture.write(unmanaged, at: settings)
+    #expect(try fields()["gitPath"] == "local")
+    #expect(try fixture.cursorPreview(.project).configurationChanges.isEmpty)
+    let preserved = try await fixture.cursorSync(runner, scope: .project)
+    #expect(preserved.outcome == .unchanged && preserved.preview.configurationChanges.isEmpty)
+    #expect(try String(contentsOf: settings, encoding: .utf8) == unmanaged)
     #expect(await runner.calls.isEmpty)
   }
 

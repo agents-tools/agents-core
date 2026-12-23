@@ -12,7 +12,7 @@ struct RequiredRoutes: Error {
 
 /// The composition plan borrows both source/replay resources and the admitted writer scope.
 final class UpdatePlan {
-  func requireOwnership() throws { try aggregation.requireOwnership() }
+  func requireOwnership() throws { try reconciliation.requireOwnership() }
 
   let report: CombinedUpdateReport
   private let store: StateStore
@@ -46,7 +46,7 @@ final class UpdatePlan {
   private let next: ResolvedLedger
   private let watch: WatchState
   private let declarationChange: DeclarationChange?
-  private let aggregation: ArtifactAggregation
+  private let reconciliation: ReconcileCoordinator
   private let pins: MaterializedPinPlan
   private let ledgerReplacement: Data?
   private let deployedBaseline: ResolvedLedger
@@ -671,7 +671,7 @@ final class UpdatePlan {
       recipients = request.agents.map(Set.init)
     default: recipients = nil
     }
-    aggregation = try ArtifactAggregation(
+    reconciliation = try ReconcileCoordinator(
       ledger: next, previous: missingRestore ? ResolvedLedger() : deployed, artifacts: artifacts,
       resources: replayed, workspace: workspace, store: store, roots: roots,
       replace: request.replace,
@@ -684,7 +684,7 @@ final class UpdatePlan {
       prune: request.shouldPrune && !lockMissing,
       agents: recipients, lockMissing: lockMissing, legacy: legacy,
       priorOrphans: state?.driftedOrphans ?? [])
-    try request.catalogPreparation?.validateStandalone(replacing: aggregation.changes.map(\.url))
+    try request.catalogPreparation?.validateStandalone(replacing: reconciliation.changes.map(\.url))
     if let imported = request.importPreparation {
       for resource in imported.proposal.resources
       where resource.selected && resource.requiresStandaloneSource {
@@ -696,7 +696,7 @@ final class UpdatePlan {
         let sourceEnvironment = source.environment?.runtime ?? store.environment
         let identity = try source.identity(environment: sourceEnvironment)
         let root = URL(fileURLWithPath: String(identity.dropFirst(6)))
-        if aggregation.changes.contains(where: {
+        if reconciliation.changes.contains(where: {
           PathSafety.isContained(root, in: $0.url) || PathSafety.isContained($0.url, in: root)
         }) {
           throw CoreError.invalidState(
@@ -705,12 +705,12 @@ final class UpdatePlan {
         }
       }
     }
-    checkout = try aggregation.checkoutState(previous: deployed)
+    checkout = try reconciliation.checkoutState(previous: deployed)
     var portable =
       preserveLedger
       ? previous
       : try CheckoutReconciler.portable(
-        next, pin: previous, applied: aggregation.ledger, roots: roots)
+        next, pin: previous, applied: reconciliation.ledger, roots: roots)
     portable.nativeAuthorities = nil
     self.next = portable
     try self.next.validate()
@@ -725,7 +725,7 @@ final class UpdatePlan {
       || !lockMissing || previous.deployments != self.next.deployments
     stageCheckout =
       stagesLedger && !missingRestore
-      && (checkout != state || aggregation.hasDeferredLedgerEvidence)
+      && (checkout != state || reconciliation.hasDeferredLedgerEvidence)
     if stagesLedger && !missingRestore {
       ledgerReplacement = try ResolvedLedgerCodec.replacement(
         self.next, existing: lockBytes, limits: .standard)
@@ -740,7 +740,7 @@ final class UpdatePlan {
     let after = try self.next.domainProjection(roots: roots)
     let allResults = try UpdateReporting.skills(
       previous: lockMissing ? previous : deployed, next: self.next, resources: resources,
-      changes: aggregation.changes, store: store, roots: roots, lockMissing: lockMissing,
+      changes: reconciliation.changes, store: store, roots: roots, lockMissing: lockMissing,
       included: request.kinds == nil || request.kinds!.contains(.skills),
       selectedIdentities: request.selectedIdentities, names: Set(request.names))
     let results =
@@ -766,12 +766,12 @@ final class UpdatePlan {
     }
     let instructions = try UpdateReporting.instructions(
       before: before.instructions, after: after.instructions,
-      changes: aggregation.changes, ledger: self.next, artifacts: artifacts,
+      changes: reconciliation.changes, ledger: self.next, artifacts: artifacts,
       lockMissing: lockMissing,
       included: request.kinds == nil || request.kinds!.contains(.instructions), store: store,
       stateChanged: instructionArtifacts(previous) != instructionArtifacts(self.next)
         || (change != nil && request.kinds == [.instructions]),
-      conflicts: aggregation.instructionConflicts)
+      conflicts: reconciliation.instructionConflicts)
     let operation: String
     switch request.operation {
     case .update: operation = "update"
@@ -820,7 +820,7 @@ final class UpdatePlan {
         },
         marketplaceState: deployPendingMarketplace
           ? try MarketplaceGraphChange.stateDigest(in: baseline, store: store) : nil,
-        targets: (aggregation.fingerprints
+        targets: (reconciliation.fingerprints
           + (try decisionInputs.map { try $0.displayEvidence(includeContent: false) })).sorted(),
         pins: pins.decisions,
         instructionOutputs: Dictionary(
@@ -847,12 +847,12 @@ final class UpdatePlan {
         declarations: readDeclarations, ledgers: [previous, deployed, self.next], store: store,
         roots: roots)
       + decisionInputs.map(\.url) + installations.map(\.url) + pins.locations
-      + aggregation.instructionDecisionLocations + sourcePolicy.readDependencies.map(\.url)
+      + reconciliation.instructionDecisionLocations + sourcePolicy.readDependencies.map(\.url)
       + organization.policy.readDependencies.map(\.url)
       + (marketplaceGraphChange?.directoryInputs.flatMap(\.readLocations) ?? [])
     let finalNext = self.next
-    let effective = aggregation.ledger
-    let retirements = aggregation.changes.filter { $0.retired && $0.changed }
+    let effective = reconciliation.ledger
+    let retirements = reconciliation.changes.filter { $0.retired && $0.changed }
     var pruned = retirements.compactMap { change -> PrunedDeployment? in
       guard let owner = change.deployment.owners.first, let c = deployed.components[owner] else {
         return nil
@@ -862,17 +862,17 @@ final class UpdatePlan {
         region: change.deployment.ownership == .generated
           ? nil : change.deployment.importReference ?? c.name)
     }
-    pruned += aggregation.legacyPruned.map {
+    pruned += reconciliation.legacyPruned.map {
       .init(path: $0, kind: "skills", name: URL(fileURLWithPath: $0).lastPathComponent, region: nil)
     }
     report = CombinedUpdateReport(
       scope: store.scope, skills: publicResults, instructions: instructions,
       lockMissing: lockMissing,
-      hasChanges: ledgerReplacement != nil || stageCheckout || !aggregation.legacyPruned.isEmpty
+      hasChanges: ledgerReplacement != nil || stageCheckout || !reconciliation.legacyPruned.isEmpty
         || pins.hasChanges || change != nil
         || !bundlePublications.isEmpty || !bundleRemovals.isEmpty
-        || aggregation.needsRetainedArtifactPublication
-        || aggregation.changes.contains(where: \.changed),
+        || reconciliation.needsRetainedArtifactPublication
+        || reconciliation.changes.contains(where: \.changed),
       displayedFingerprint: fingerprint,
       marketplaceChanges: MarketplacePackageUpdate.between(previous, finalNext),
       marketplaceGraphChange: MarketplaceGraphUpdate.between(previous, finalNext),
@@ -881,7 +881,7 @@ final class UpdatePlan {
       readLocations: Set(readPaths.map(\.path)).sorted().map {
         URL(fileURLWithPath: $0, isDirectory: false)
       },
-      components: try aggregation.changes.filter { change in
+      components: try reconciliation.changes.filter { change in
         guard change.native else { return false }
         guard let identities = request.selectedIdentities else { return true }
         return try change.deployment.owners.contains { owner in
@@ -938,8 +938,8 @@ final class UpdatePlan {
     let roots = store.ledgerRoots(recordedIn: previous)
     try sourcePolicy.effective.require(next, store: store, roots: roots)
     try baseline.validate()
-    try aggregation.validate()
-    try aggregation.requireOwnership()
+    try reconciliation.validate()
+    try reconciliation.requireOwnership()
     try inputs.validate()
     if !report.hasChanges { try pins.validate() }
     if report.hasChanges {
@@ -961,7 +961,7 @@ final class UpdatePlan {
         // A watch subscription is independent from install policy and already owns its own pins.
         if !deployPendingMarketplace,
           ledgerReplacement != nil || pins.createsPins
-            || aggregation.changes.contains(where: \.changed)
+            || reconciliation.changes.contains(where: \.changed)
         {
           try cache.retain(
             references: required,
@@ -969,17 +969,17 @@ final class UpdatePlan {
         }
         try checkpoint("apply.retained")
         try admission.validate()
-        try aggregation.validate()
+        try reconciliation.validate()
         try inputs.validate()
         try marketplaceGraphChange?.validateCatalogs(in: store)
         let transaction = FileTransaction(store: store, outcome: outcome, checkpoint: checkpoint)
         transaction.requireUnchanged(
-          since: baseline, aggregation, inputs, pins, sourcePolicy, organization.policy,
+          since: baseline, reconciliation, inputs, pins, sourcePolicy, organization.policy,
           workspacePolicy)
         try pins.stage(in: transaction)
         for publication in bundlePublications { try publication.stage(in: transaction) }
         for removal in bundleRemovals { try transaction.delete(removal.url, expecting: removal) }
-        try aggregation.stage(
+        try reconciliation.stage(
           transaction: transaction, provider: provider,
           roots: store.ledgerRoots(recordedIn: previous)
         )
@@ -991,10 +991,10 @@ final class UpdatePlan {
         }
         if stageCheckout {
           let evidence = try baseline.evidence(for: store.installedStateURL)
-          if aggregation.hasDeferredLedgerEvidence {
+          if reconciliation.hasDeferredLedgerEvidence {
             let original = try baseline.bytes(for: store.installedStateURL)
             try transaction.stageCheckoutState(expecting: evidence) {
-              let bytes = try self.aggregation.checkoutState(previous: self.deployedBaseline)
+              let bytes = try self.reconciliation.checkoutState(previous: self.deployedBaseline)
                 .encoded()
               return bytes == original ? nil : bytes
             }
@@ -1015,8 +1015,8 @@ final class UpdatePlan {
   /// renderer-generated bytes and runtime bindings do not carry this provenance.
   private func rememberDeployedBytes(roots: [String: URL]) {
     let cache = AcquisitionCache(environment: store.environment)
-    let ledger = aggregation.ledger
-    for change in aggregation.changes
+    let ledger = reconciliation.ledger
+    for change in reconciliation.changes
     where change.changed
       && change.deployment.route == "agents/skill@1"
     {

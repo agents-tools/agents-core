@@ -26,32 +26,32 @@ enum InstructionOutputPreview {
       requireRecordedTransport: organization.evaluator.requiresRecordedGitOrigin,
       acquisitions: acquisitions
     ) { next, artifacts, resources, workspace in
-      let aggregation = try ArtifactAggregation(
+      let reconciliation = try ReconcileCoordinator(
         ledger: next, previous: prior, artifacts: artifacts, resources: resources,
         workspace: workspace, store: store, roots: roots,
         replace: false, changingAccess: false, kinds: [.instructions],
         sourcePolicy: sourcePolicy.effective)
       let workspacePolicy = try OrganizationWorkspaceInspection(
-        evaluator: organization.evaluator, store: store, ledger: aggregation.ledger,
+        evaluator: organization.evaluator, store: store, ledger: reconciliation.ledger,
         previous: previous, roots: roots, inspectDrift: false)
       let policyReport = try organization.policy.report(
         initialFindings
           + organization.instructionPreviewClosure(
-            aggregation.ledger, previous: previous, roots: roots)
+            reconciliation.ledger, previous: previous, roots: roots)
           + workspacePolicy.findings)
       try policyReport.requireAdmission()
       let lockMissing = try baseline.bytes(for: store.resolvedURL) == nil
       let report = try UpdateReporting.instructions(
         before: prior.domainProjection(roots: roots).instructions,
-        after: aggregation.ledger.domainProjection(roots: roots).instructions,
-        changes: aggregation.changes, ledger: aggregation.ledger, artifacts: artifacts,
+        after: reconciliation.ledger.domainProjection(roots: roots).instructions,
+        changes: reconciliation.changes, ledger: reconciliation.ledger, artifacts: artifacts,
         lockMissing: lockMissing, included: true, store: store,
         stateChanged: prior.lowerings.flatMap(\.artifacts) != next.lowerings.flatMap(\.artifacts),
-        conflicts: aggregation.instructionConflicts, includeUnmanagedForwardingContent: true)
+        conflicts: reconciliation.instructionConflicts, includeUnmanagedForwardingContent: true)
       let locations =
         try UpdateOperations.readLocations(
-          declarations: [], ledgers: [aggregation.ledger], store: store, roots: roots)
-        + complete.inputs.map(\.url) + aggregation.instructionDecisionLocations
+          declarations: [], ledgers: [reconciliation.ledger], store: store, roots: roots)
+        + complete.inputs.map(\.url) + reconciliation.instructionDecisionLocations
         + sourcePolicy.readDependencies.map(\.url)
         + organization.policy.readDependencies.map(\.url)
       try baseline.validate()

@@ -272,9 +272,9 @@ extension UpdateOperations {
             }
             let deployments = try ledger.deployments.map { d in
               let url = try d.target.resolve(roots: roots)
-              let observed = try ArtifactAggregation.inspectDeployment(
+              let observed = try ReconcileCoordinator.inspectDeployment(
                 d, ledger: ledger, store: store, roots: roots)
-              let exposure = try ArtifactAggregation.nativeExposure(
+              let exposure = try DeploymentIR.nativeExposure(
                 d, ledger: ledger, store: store, roots: roots)
               return DeploymentInspection(
                 identity: d.id, location: url, format: d.route,
@@ -369,7 +369,7 @@ extension UpdateOperations {
         if record != nil || ![S_IFREG, S_IFDIR].contains(info.st_mode & S_IFMT) {
           code = "drifted-orphan"
         } else {
-          let observed = try ArtifactAggregation.inspectDeployment(
+          let observed = try ReconcileCoordinator.inspectDeployment(
             deployment, ledger: applied, store: store, roots: roots, offline: true)
           if observed.status == "current" {
             code =

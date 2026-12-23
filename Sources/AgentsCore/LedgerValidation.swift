@@ -473,13 +473,8 @@ extension ResolvedLedger {
       func address(_ path: [LedgerNativePathStep]) throws -> [NativeAddressStep] {
         var prefix: [NativeAddressStep] = []
         for step in path {
-          let kind: String
-          switch step {
-          case .key:
-            kind = "object"
-          case .stableID:
-            kind = "array"
-          case .position(let index, let evidence):
+          let kind = step.containerKind
+          if case .position(let index, let evidence) = step {
             guard index >= 0 else { throw CoreError.invalidState("negative native ordinal") }
             switch evidence {
             case .semantic(let format, let digest):
@@ -493,7 +488,6 @@ extension ResolvedLedger {
               throw CoreError.invalidState("conflicting native array evidence")
             }
             arrays[prefix] = evidence
-            kind = "array"
           }
           guard kinds[prefix] == nil || kinds[prefix] == kind else {
             throw CoreError.invalidState("conflicting native container kind")
@@ -561,6 +555,15 @@ private enum NativeAddressStep: Hashable {
   }
 }
 
+extension LedgerNativePathStep {
+  fileprivate var containerKind: String {
+    switch self {
+    case .key: "object"
+    case .stableID, .position: "array"
+    }
+  }
+}
+
 extension LedgerNativeOwnedRegion {
   /// An ordinal is meaningful only in the array generation that established it.
   package static func retaining(
@@ -568,10 +571,12 @@ extension LedgerNativeOwnedRegion {
   ) -> [Self] {
     guard !prior.isEmpty, !current.isEmpty else { return prior }
     var arrays: [[NativeAddressStep]: LedgerNativeArrayEvidence] = [:]
+    var kinds: [[NativeAddressStep]: String] = [:]
     var occupied = Set<[NativeAddressStep]>()
     for region in current {
       var path: [NativeAddressStep] = []
       for step in region.path {
+        kinds[path] = step.containerKind
         if case .position(_, let evidence) = step { arrays[path] = evidence }
         path.append(NativeAddressStep(step))
       }
@@ -580,6 +585,7 @@ extension LedgerNativeOwnedRegion {
     return prior.filter { region in
       var path: [NativeAddressStep] = []
       for step in region.path {
+        if let kind = kinds[path], kind != step.containerKind { return false }
         if case .position(_, let evidence) = step, let fresh = arrays[path], fresh != evidence {
           return false
         }

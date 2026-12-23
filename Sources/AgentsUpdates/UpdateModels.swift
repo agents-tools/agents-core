@@ -201,6 +201,6 @@ public struct ComponentMemberPermissionChange: Codable, Sendable, Equatable {
 // Public preview text uses the inspection projection, never the ledger wire representation.
 extension UpdateOperations {
   static func symbolicConfigurationText(_ value: LedgerValue) throws -> String {
-    try ArtifactAggregation.configurationPreview(symbolicValue(value))
+    try DeploymentIR.configurationPreview(symbolicValue(value))
   }
 }
