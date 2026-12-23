@@ -225,6 +225,12 @@ final class Expansion {
       }
       guard includes(component) else { continue }
       for resource in component.resources {
+        if linking.inspectingHostPlugins,
+          resource.source == "."
+            || resource.source.flatMap({ context.declaration.sources[$0] })?.kind == .local
+        {
+          continue
+        }
         try constrainResource(
           resource, in: context, chain: chain + (position.map { [$0.span] + $0.origins } ?? []))
       }
@@ -237,7 +243,10 @@ final class Expansion {
   }
 
   private func includes(_ component: ComponentDeclaration) -> Bool {
-    guard component.kind != .hostPlugin else { return false }
+    if linking.inspectingHostPlugins {
+      if case .plugin(.host) = component { return true }
+      return false
+    }
     guard linking.instructionsOnly else { return true }
     // Supported native container profiles do not convert rules or context files to instructions.
     return component.kind == .instructions
@@ -855,7 +864,10 @@ final class Expansion {
             prior.payload.sameContent(as: component.payload)
             && prior.resources == component.resources
             && prior.snapshot == component.snapshot && prior.pin == component.pin
-          if same, [.hook, .permissions].contains(component.key.kind) {
+          if same,
+            [.hook, .permissions].contains(component.key.kind)
+              || (linking.inspectingHostPlugins && component.key.group != nil)
+          {
             identical = index
           }
           if !same,

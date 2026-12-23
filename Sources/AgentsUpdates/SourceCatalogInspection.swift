@@ -15,7 +15,7 @@ public struct SourceCatalogInputID: Hashable, Sendable {
 }
 
 public enum SourceCatalogUnit: Sendable {
-  case skill, instruction, group, nativePlugin, componentsPlugin
+  case skill, instruction, group, hostPlugin, componentsPlugin
   case pluginMember(ComponentReferenceDeclaration)
   case importer
 }
@@ -156,7 +156,7 @@ public struct SourceCatalogInspection: Sendable, CustomReflectable {
       case .skill: unit = .skill
       case .instruction: unit = .instruction
       case .group: unit = .group
-      case .nativePlugin: unit = .nativePlugin
+      case .hostPlugin: unit = .hostPlugin
       case .componentsPlugin: unit = .componentsPlugin
       case .pluginMember(_, let selector): unit = .pluginMember(selector)
       case .importer: unit = .importer

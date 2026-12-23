@@ -6,7 +6,7 @@ extension HostPluginConfigurationRoute {
   private struct CursorReceipt: Codable {
     let route: NativeTargetRoute
     let sourcePath: String
-    let source: FileObjectIdentity
+    let source: FileObjectIdentity?
     let installed: FileObjectIdentity
     // FileSnapshot.digest covers names, entry types, file bytes, link text and execute bits.
     let digest: String
@@ -39,9 +39,65 @@ extension HostPluginConfigurationRoute {
     return (try StateStore.decode(bytes, as: [String: CursorReceipt].self), observed.evidence)
   }
 
-  /// Component preparation already holds the scope and native route lock.
-  /// Returns the plugin ID when a stale host-sync receipt exists for an absent or replaced target.
-  @discardableResult
+  /// A receipt binds the physical destination generation independently of the portable tree hash.
+  package struct CursorPublication {
+    let target: MaterializationTarget
+    let route: NativeTargetRoute
+    let sourcePath: String
+    let source: FileObjectIdentity?
+  }
+
+  package static func cursorPublication(
+    for target: MaterializationTarget, source: URL?, capture: TargetPrecondition,
+    retiring: Bool, store: StateStore
+  ) throws -> (publication: CursorPublication?, owned: Bool) {
+    guard NativeTargetRoute.targetRoute(target.path)?.isCursorLocalPlugin == true else {
+      return (nil, false)
+    }
+    let id = target.url.lastPathComponent
+    let route = try cursorBundleRoute(id: id)
+    let receipt = try cursorReceipts(in: store).records[id]
+    let conflict = CoreError.unsupported("Cursor plugin directory '\(id)' has different ownership.")
+    if let receipt, capture.exists {
+      guard receipt.route == route, capture.snapshot?.identity == receipt.installed,
+        !retiring || capture.snapshot?.digest == receipt.digest
+      else { throw conflict }
+      let parent = try DirectoryHandle(at: target.url.deletingLastPathComponent())
+      guard try parent.names().contains(where: { $0.utf8.elementsEqual(id.utf8) }) else {
+        throw conflict
+      }
+    }
+    let owned = receipt != nil && capture.exists
+    guard !retiring else { return (nil, owned) }
+    let path = source.flatMap { PathSafety.realPath($0.path) }
+    let identity: FileObjectIdentity?
+    if let path {
+      guard !PathSafety.isContained(path, in: target.url.path),
+        !PathSafety.isContained(target.url.path, in: path),
+        !PathSafety.isContained(store.physicalDirectory.path, in: path)
+      else { throw conflict }
+      identity = try DirectoryHandle(at: URL(fileURLWithPath: path)).objectIdentity
+      if let receipt, owned {
+        guard receipt.source == identity, receipt.sourcePath.utf8.elementsEqual(path.utf8) else {
+          throw conflict
+        }
+      }
+    } else if let source {
+      // Cold replay may outlive the local producer. Retain its last verified identity.
+      guard let missing = try missingCursorSourcePath(source),
+        receipt == nil || receipt?.sourcePath == missing
+      else { throw conflict }
+      return (
+        .init(target: target, route: route, sourcePath: missing, source: receipt?.source), owned
+      )
+    } else {
+      // Git materializations can be reconstructed at a new inode from the locked commit.
+      guard source == nil, !owned || receipt?.source == nil else { throw conflict }
+      identity = nil
+    }
+    return (.init(target: target, route: route, sourcePath: path ?? "", source: identity), owned)
+  }
+
   package static func requireCursorComponentAuthority(
     for target: MaterializationTarget, store: StateStore
   ) throws -> String? {
@@ -50,42 +106,37 @@ extension HostPluginConfigurationRoute {
     }
     let id = target.url.lastPathComponent
     guard let receipt = try cursorReceipts(in: store).records[id] else { return nil }
-    let parent = try DirectoryAccessEvidence.captureOpening(
-      at: target.url.deletingLastPathComponent()
-    )
-    .handle
-    if let info = try parent?.info(id), receipt.installed == FileObjectIdentity(info) {
-      throw CoreError.unsupported("A hostPlugin declaration owns Cursor plugin directory '\(id)'.")
+    if try TargetPrecondition(target.url).snapshot?.identity == receipt.installed {
+      throw CoreError.unsupported("A host plugin owns Cursor plugin directory '\(id)'.")
     }
     return id
   }
 
-  /// Clears stale host-sync receipts in the same transaction that publishes a component target.
-  package static func stageStaleCursorReceiptCleanup(
-    _ ids: Set<String>, in transaction: FileTransaction, store: StateStore
+  package static func stageCursorReceipts(
+    _ publications: [CursorPublication], removing ids: Set<String>,
+    in transaction: FileTransaction, store: StateStore
   ) throws {
-    guard !ids.isEmpty else { return }
-    let (receipts, receiptEvidence) = try cursorReceipts(in: store)
-    var next = receipts
-    for id in ids.sorted() {
-      guard let receipt = next[id] else { continue }
-      let target = try store.nativeTarget(for: cursorBundleRoute(id: id))
-      let parent = try DirectoryAccessEvidence.captureOpening(
-        at: target.url.deletingLastPathComponent()
-      )
-      .handle
-      if let info = try parent?.info(id), receipt.installed == FileObjectIdentity(info) {
-        throw CoreError.unsupported(
-          "A hostPlugin declaration owns Cursor plugin directory '\(id)'.")
+    guard !publications.isEmpty || !ids.isEmpty else { return }
+    let (receipts, evidence) = try cursorReceipts(in: store)
+    var next = receipts.filter { !ids.contains($0.key) }
+    if publications.isEmpty {
+      guard next.count != receipts.count else { return }
+      if next.isEmpty {
+        try transaction.delete(evidence.url, expecting: evidence)
+      } else {
+        try transaction.replace(
+          evidence.url, with: .data(try StateStore.encode(next)), expecting: evidence)
       }
-      next.removeValue(forKey: id)
+      return
     }
-    guard next.count != receipts.count else { return }
-    if next.isEmpty {
-      try transaction.delete(receiptEvidence.url, expecting: receiptEvidence)
-    } else {
-      try transaction.replace(
-        receiptEvidence.url, with: .data(try StateStore.encode(next)), expecting: receiptEvidence)
+    try transaction.stageCursorPluginReceipts(at: evidence, for: publications.map(\.target)) {
+      installed in
+      for (item, snapshot) in zip(publications, installed) {
+        next[item.route.basename] = .init(
+          route: item.route, sourcePath: item.sourcePath, source: item.source,
+          installed: snapshot.identity, digest: snapshot.digest)
+      }
+      return try StateStore.encode(next)
     }
   }
 
@@ -182,12 +233,6 @@ extension HostPluginConfigurationRoute {
     )
     .handle
     let installed = try parent?.info(id).map(FileObjectIdentity.init)
-    let ledger = try store.readLedger()
-    guard
-      !ledger.deployments.contains(where: {
-        $0.target.kind == .registered && $0.target.root == route.root && $0.target.path == id
-      })
-    else { throw conflict }
     let (receipts, receiptEvidence) = try cursorReceipts(in: store)
     let receipt = receipts[id]
     func stageReceiptRemoval(in transaction: FileTransaction) throws {
@@ -240,10 +285,18 @@ extension HostPluginConfigurationRoute {
     let destination = try TargetPrecondition(target.url)
     guard destination.snapshot?.identity == installed else { throw conflict }
 
+    func matchesSource(_ identity: FileObjectIdentity) -> Bool {
+      guard let receipt else { return false }
+      if receipt.source == nil {
+        let cache = store.cacheDirectory.appendingPathComponent("materialized")
+          .resolvingSymlinksInPath()
+        return receipt.sourcePath.isEmpty && PathSafety.isContained(sourcePath, in: cache.path)
+      }
+      return receipt.source == identity && receipt.sourcePath.utf8.elementsEqual(sourcePath.utf8)
+    }
     if !enabled {
       let sourceDirectory = try DirectoryHandle(at: origin)
-      guard let receipt, try sourceDirectory.objectIdentity == receipt.source,
-        receipt.sourcePath.utf8.elementsEqual(sourcePath.utf8),
+      guard let receipt, try matchesSource(sourceDirectory.objectIdentity),
         destination.snapshot?.digest == receipt.digest
       else {
         let drift = CursorBundleReceiptDrift.changedCopy
@@ -265,8 +318,7 @@ extension HostPluginConfigurationRoute {
     }
     guard
       installed == nil
-        || (receipt?.source == snapshot.identity
-          && receipt?.sourcePath.utf8.elementsEqual(sourcePath.utf8) == true)
+        || matchesSource(snapshot.identity)
     else { throw conflict }
     try PathSafety.validateCopyLinks(origin)
     if installed != nil, destination.snapshot?.digest == snapshot.digest,
@@ -277,12 +329,11 @@ extension HostPluginConfigurationRoute {
     if let transaction {
       try transaction.replace(target.url, with: .copy(origin), expecting: destination)
       transaction.requireUnchanged(since: sourceEvidence)
-      try transaction.stageCursorPluginReceipt(at: receiptEvidence, for: target) {
-        identity, digest in
+      try transaction.stageCursorPluginReceipts(at: receiptEvidence, for: [target]) { snapshots in
         var next = receipts
         next[id] = .init(
           route: route, sourcePath: sourcePath, source: snapshot.identity,
-          installed: identity, digest: digest)
+          installed: snapshots[0].identity, digest: snapshots[0].digest)
         return try StateStore.encode(next)
       }
       try transaction.commit()

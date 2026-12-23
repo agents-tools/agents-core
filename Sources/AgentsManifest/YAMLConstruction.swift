@@ -387,7 +387,7 @@ enum YAMLConstruction {
       fields = [
         "name": .string(name), "patterns": strings(patterns), "purpose": .string(purpose.rawValue),
       ]
-    case .hostPlugin(let value):
+    case .plugin(.host(let value)):
       fields = [
         "name": .string(value.name), "agents": agents(value.agents),
         "enabled": .boolean(value.enabled), "claudeScope": text(value.claudeScope?.rawValue),
@@ -400,18 +400,19 @@ enum YAMLConstruction {
         fields["source"] = .string(source)
         fields["path"] = .string(path)
       }
-      return record("hostPlugin", fields)
-    case .plugin(
-      let name, let path, let source, let mode, let select, let exclude, let a, let c, let n):
+      fields["mode"] = .string("host")
+      fields["condition"] = condition(value.condition)
+      return record("plugin", fields)
+    case .plugin(.components(let value)):
       kind = "plugin"
-      recipients = a
-      when = c
-      config = n
+      recipients = value.agents
+      when = value.condition
+      config = value.native
       fields = [
-        "name": .string(name), "path": .string(path), "source": .string(source),
-        "mode": .string(mode.rawValue),
-        "select": select.map { strings($0.map(\.rawValue)) } ?? .null,
-        "exclude": .array(exclude.map(reference)),
+        "name": .string(value.name), "path": .string(value.path), "source": .string(value.source),
+        "mode": .string("components"),
+        "select": value.select.map { strings($0.map(\.rawValue)) } ?? .null,
+        "exclude": .array(value.exclude.map(reference)),
       ]
     }
     fields["agents"] = agents(recipients)

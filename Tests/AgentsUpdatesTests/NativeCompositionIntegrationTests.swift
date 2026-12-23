@@ -118,12 +118,12 @@ struct NativeCompositionIntegrationTests {
 
 extension NativeCompositionIntegrationTests {
   @Test func opaqueNativePluginRetainsItsWholeFrozenTreeAndExecutionBits() throws {
-    let f = try UpdateFixture(source: .empty)
+    let f = try UpdateFixture(scope: .user, source: .empty)
     let source = f.root.appendingPathComponent("plugin-source")
     let tree = source.appendingPathComponent("plugins/demo-plugin")
     try f.write(
       "{\"name\":\"demo-plugin\",\"version\":\"1.0.0\"}",
-      to: tree.appendingPathComponent(".claude-plugin/plugin.json"))
+      to: tree.appendingPathComponent(".cursor-plugin/plugin.json"))
     try f.write("#!/bin/sh\n# Never executed.\n", to: tree.appendingPathComponent("scripts/check"))
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o755], ofItemAtPath: tree.appendingPathComponent("scripts/check").path)
@@ -132,11 +132,14 @@ extension NativeCompositionIntegrationTests {
         sources: ["producer": .init(kind: .local, location: source.path)],
         components: [
           .plugin(
-            name: "demo-plugin", path: "plugins/demo-plugin", source: "producer", mode: .native,
-            agents: [.claudeCode])
+            .host(
+              .init(
+                name: "demo-plugin",
+                selector: .bundle(source: "producer", path: "plugins/demo-plugin"),
+                agents: [.cursor])))
         ]), ledger: ResolvedLedger())
     _ = try f.apply()
-    let snapshot = try UpdateOperations.inspect(environment: f.environment)
+    let snapshot = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     let deployment = try #require(snapshot.deployments.first)
     #expect(deployment.status == .current)
     let hash = try FileHash.folderHash(deployment.location)
@@ -144,13 +147,13 @@ extension NativeCompositionIntegrationTests {
     try FileManager.default.removeItem(at: source)
     try FileManager.default.removeItem(at: f.store.cacheDirectory)
     try FileManager.default.removeItem(at: deployment.location)
-    _ = try UpdateOperations.restore(environment: f.environment)
+    _ = try UpdateOperations.restore(scope: .user, environment: f.environment)
     #expect(try FileHash.folderHash(deployment.location) == hash)
     #expect(try FileHash.executableFlags(deployment.location) == flags)
     try f.write("Unmanaged child", to: deployment.location.appendingPathComponent("user-child"))
     let removed = try UpdateOperations.withPreparedUpdate(
       .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
-      environment: f.environment
+      scope: .user, environment: f.environment
     ) { try $0.apply() }
     #expect(removed.report.driftedOrphans.map(\.path) == [deployment.location.path])
     #expect(

@@ -163,6 +163,8 @@ package struct LinkedComponent: Equatable, Sendable {
   package var resources: [LinkedResource]
   package var origins: [ContributionOrigin]
   /// Consumer-owned export input. It is not read or retained for installation replay.
+  var hostBundleIDs: [AgentID: String] = [:]
+  package var hostContext: HostPluginContext?
   package var localAppend: LedgerLocation? = nil
   package var copyRecipients: Set<InstructionRecipient> = []
 }

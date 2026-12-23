@@ -88,18 +88,18 @@ struct SourceCatalogTests {
     #expect(catalog.choices.count == 6)
     for choice in catalog.choices {
       switch choice.unit {
-      case .nativePlugin(let declaration):
+      case .hostPlugin(let declaration):
         let metadata = try SourceImport.preview(
           .init(
             profile: .claudePluginV1, root: fixture.project,
             document: "bundle/.claude-plugin/plugin.json")
         ).packageMetadata
         if let metadata {
-          guard case .plugin(let name, _, _, _, _, _, _, _, _) = declaration else {
+          guard case .plugin(.host(let spec)) = declaration else {
             Issue.record("wrong native unit")
             continue
           }
-          #expect(name.utf8.elementsEqual(metadata.name.utf8))
+          #expect(spec.name.utf8.elementsEqual(metadata.name.utf8))
           #expect(choice.origin == metadata.nameLocation)
           #expect(choice.unavailableReason == nil)
           #expect(try catalog.selected([choice.id])?.count == 1)
@@ -108,31 +108,31 @@ struct SourceCatalogTests {
           #expect(throws: (any Error).self) { try catalog.selected([choice.id]) }
         }
         guard
-          case .plugin(_, _, _, let mode, let select, let exclude, let agents, _, _) = declaration
+          case .plugin(.host(let spec)) = declaration
         else {
           Issue.record("wrong native unit")
           continue
         }
-        #expect(mode == .native && select == nil && exclude.isEmpty && agents == [.claudeCode])
+        #expect(spec.agents == [.claudeCode])
         #expect(choice.graph?.components.count == 1)
       case .componentsPlugin(let declaration):
-        guard case .plugin(_, _, _, let mode, let select, let exclude, _, _, _) = declaration
+        guard case .plugin(.components(let spec)) = declaration
         else {
           Issue.record("wrong components container")
           continue
         }
-        #expect(mode == .components && select == nil && exclude.isEmpty)
+        #expect(spec.select == nil && spec.exclude.isEmpty)
         #expect(
           choice.graph?.components.filter { $0.key.kind == .command }.count == 2
             && choice.graph?.components.filter { $0.key.kind == .subagent }.count == 2)
       case .pluginMember(let declaration, _):
-        guard case .plugin(_, _, _, let mode, let select, let exclude, _, _, _) = declaration
+        guard case .plugin(.components(let spec)) = declaration
         else {
           Issue.record("wrong components unit")
           continue
         }
         #expect(
-          mode == .components && [.command, .subagent].contains(select?.first) && exclude.count == 1
+          [.command, .subagent].contains(spec.select?.first) && spec.exclude.count == 1
         )
         #expect(choice.graph?.components.filter { $0.key.kind != .plugin }.count == 1)
       default: Issue.record("unexpected source choice")
@@ -235,19 +235,20 @@ struct SourceCatalogTests {
     let catalog = try inspect(fixture)
     let choice = try #require(
       catalog.choices.first {
-        if case .nativePlugin = $0.unit { return true }
+        if case .hostPlugin = $0.unit { return true }
         return false
       })
     guard
-      case .nativePlugin(
-        .plugin(let name, _, let source, let mode, let select, let exclude, let agents, _, _)) =
+      case .hostPlugin(
+        .plugin(.host(let spec))) =
         choice.unit
     else {
       Issue.record("missing native declaration")
       return
     }
-    #expect(name == "actual-producer" && source == "producer")
-    #expect(mode == .native && select == nil && exclude.isEmpty && agents == [.geminiCLI])
+    #expect(
+      spec.name == "actual-producer" && spec.selector == .bundle(source: "producer", path: "."))
+    #expect(spec.agents == [.geminiCLI])
     #expect(choice.unavailableReason == nil)
   }
 
@@ -316,7 +317,7 @@ extension SourceCatalogTests {
       _ = try fixture.link(
         """
         version: 1
-        components: [{kind: plugin, name: test, path: bundle, source: ".", agents: [claude-code]}]
+        components: [{kind: plugin, mode: components, name: test, path: bundle, source: ".", agents: [claude-code]}]
         """)
       Issue.record(
         "An oversized manifest must fail admission even when a valid Claude manifest exists.")
@@ -353,7 +354,7 @@ extension SourceCatalogTests {
       try fixture.link(
         """
         version: 1
-        components: [{kind: plugin, name: test, path: bundle, source: "."}]
+        components: [{kind: plugin, mode: components, name: test, path: bundle, source: "."}]
         """)
     }
   }
@@ -369,7 +370,7 @@ extension SourceCatalogTests {
       to: "bundle/plugin.json", base: fixture.project)
     let expression = """
       version: 1
-      components: [{kind: plugin, name: test, path: bundle, source: ".", agents: [claude-code]}]
+      components: [{kind: plugin, mode: components, name: test, path: bundle, source: ".", agents: [claude-code]}]
       """
     if portableName == "different" {
       #expect(throws: (any Error).self) { try inspect(fixture, path: "bundle") }

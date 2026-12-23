@@ -74,6 +74,7 @@ package final class ArtifactAggregation: PreparedEvidence {
   private var privateTrees: [(PreparedPrivateMaterialization, [PrivateTreeEntry])] = []
   private var resourceEvidence: [TargetPrecondition] = []
   private var physicalPaths: [NativeTargetIdentity: String] = [:]
+  private var cursorPublications: [HostPluginConfigurationRoute.CursorPublication] = []
   private var staleCursorHostReceipts: Set<String> = []
 
   package init(
@@ -1014,12 +1015,26 @@ package final class ArtifactAggregation: PreparedEvidence {
     changingAccess: Bool
   ) throws {
     guard let target = (next.first ?? old.first)?.target else { return }
-    if let stale = try HostPluginConfigurationRoute.requireCursorComponentAuthority(
-      for: target, store: store), !next.isEmpty
-    {
-      staleCursorHostReceipts.insert(stale)
-    }
     let capture = try TargetPrecondition(target.url).capturingPublicationAccess()
+    var cursor: HostPluginConfigurationRoute.CursorPublication?
+    var ownsCursor = false
+    if (next.first ?? old.first)?.output.route == .cursorLocalPlugin {
+      var source: URL?
+      if let entry = next.first, case .nativePlugin(_, let id, _) = entry.output.content,
+        let resource = ledger.resources[id], resource.kind == .embedded,
+        let origin = ledger.sources[resource.source]?.location
+      {
+        source = try origin.appendingAuthoredPath(resource.path).resolve(roots: roots)
+      }
+      (cursor, ownsCursor) = try HostPluginConfigurationRoute.cursorPublication(
+        for: target, source: source, capture: capture, retiring: next.isEmpty, store: store)
+      if capture.exists, !ownsCursor, let entry = old.first,
+        previous.components[entry.contribution.component]?.payload.object?["mode"]?.text == "host"
+      {
+        throw CoreError.unsupported(
+          "Missing Cursor ownership receipt for '\(target.url.lastPathComponent)'.")
+      }
+    }
     targets[path] = capture
     fingerprints.append(try capture.displayEvidence(includeContent: false))
     var physicalReaders = Set((next + old).flatMap { $0.contribution.knownReaders })
@@ -1095,7 +1110,7 @@ package final class ArtifactAggregation: PreparedEvidence {
       }
     }
     let exists = capture.exists
-    if exists {
+    if exists && !ownsCursor {
       guard !capture.isSymbolicLink else {
         throw CoreError.invalidState("native target replaced by link")
       }
@@ -1142,7 +1157,12 @@ package final class ArtifactAggregation: PreparedEvidence {
       switch desired {
       case .data(let bytes): changed = try !exists || Data(contentsOf: target.url) != bytes
       case .copy(let tree):
-        changed = try !exists || FileHash.folderHash(target.url) != FileHash.folderHash(tree)
+        changed =
+          try !exists || FileHash.folderHash(target.url) != FileHash.folderHash(tree)
+          || FileHash.executableFlags(target.url) != FileHash.executableFlags(tree)
+          || (entry.output.route == .antigravityLocalPlugin
+            && !HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: target.url))
+          || (cursor != nil && !ownsCursor)
       default: throw CoreError.invalidState("invalid native whole-object source")
       }
       if let privatePlan {
@@ -1188,6 +1208,7 @@ package final class ArtifactAggregation: PreparedEvidence {
         default: throw CoreError.invalidState("invalid private whole-object output")
         }
       } else if changed {
+        if let cursor { cursorPublications.append(cursor) }
         writes[path] = desired
       }
       try record(
@@ -1197,6 +1218,9 @@ package final class ArtifactAggregation: PreparedEvidence {
     } else if let entry = old.first,
       let deployment = previous.deployments.first(where: { $0.id == entry.id })
     {
+      if entry.output.route == .cursorLocalPlugin {
+        staleCursorHostReceipts.insert(target.url.lastPathComponent)
+      }
       if exists { deletes.insert(path) }
       changes.append(
         .init(
@@ -1275,6 +1299,14 @@ package final class ArtifactAggregation: PreparedEvidence {
             symbolicBefore: previous.components[deployment.owners[0]]?.payload))
       }
     }
+  }
+
+  private static func registrationValues(_ path: String, _ excluded: String?) -> [(
+    String, NativeValue
+  )] {
+    var values: [(String, NativeValue)] = [("entries", .object(["path": .string(path)]))]
+    if let excluded { values.append(("exclude", .string(excluded))) }
+    return values
   }
 
   private struct NativeRegionOwner {
@@ -1409,6 +1441,16 @@ package final class ArtifactAggregation: PreparedEvidence {
       }
       switch entry.output.content {
       case .member(let member, let value):
+        if case .cursorPlugin = member,
+          case .object(let fields) = try value.referenceValue(budget: nativeBudget())
+        {
+          return try fields.keys.sorted().map { key in
+            try region(
+              member.keys + [key],
+              symbolic: selected.components[entry.contribution.component]!.payload,
+              render: { _ in fields[key]! })
+          }
+        }
         if !active {
           guard let observed = try document.read(.init(keys: member.keys))?.value else { return [] }
           return [
@@ -1436,6 +1478,16 @@ package final class ArtifactAggregation: PreparedEvidence {
         return try values.map { key, value in
           try region(
             ["permissions", key],
+            symbolic: selected.components[entry.contribution.component]!.payload,
+            render: { _ in value })
+        }
+      case .registration(let path, let excluded):
+        let identity = try LedgerImpact.identity(
+          selected.components[entry.contribution.component]!, ledger: selected, roots: roots)
+        return Self.registrationValues(path, excluded).map { key, value in
+          .init(
+            key: key + ":" + identity, region: .init(keys: [key]),
+            deployments: [entry.id], append: true, selected: active, bindings: [],
             symbolic: selected.components[entry.contribution.component]!.payload,
             render: { _ in value })
         }
@@ -1561,6 +1613,10 @@ package final class ArtifactAggregation: PreparedEvidence {
         continue
       }
       if let observation = try document.read(region) {
+        if prior[key] == nil, components.first?.output.route == .cursorSettings {
+          expected[key] = .owned(observation)
+          continue
+        }
         guard let old = prior[key] else { throw NativeDocumentError.ownershipMismatch(region) }
         if cold && preserveRetired(key) { continue }
         if old.selected && old.bindings.isEmpty, try observation.value != old.render(nil) {
@@ -2402,8 +2458,8 @@ package final class ArtifactAggregation: PreparedEvidence {
         try transaction.delete(URL(fileURLWithPath: path), expecting: targets[path])
       }
     }
-    try HostPluginConfigurationRoute.stageStaleCursorReceiptCleanup(
-      staleCursorHostReceipts, in: transaction, store: store)
+    try HostPluginConfigurationRoute.stageCursorReceipts(
+      cursorPublications, removing: staleCursorHostReceipts, in: transaction, store: store)
     for (prepared, entries) in privateTrees {
       try transaction.replacePrivateTree(prepared, entries: entries, provider: provider)
     }
@@ -2700,10 +2756,15 @@ extension ArtifactAggregation {
           case .member(let member, let value):
             let document = try NativeDocument(
               bytes: Data(contentsOf: url), format: output.route.documentFormat!, budget: budget)
-            matches =
-              try document.read(.init(keys: member.keys))?.value
-              == componentValue(
-                value, values: nil, selected: ledger, store: store, roots: roots)
+            let expected = try componentValue(
+              value, values: nil, selected: ledger, store: store, roots: roots)
+            if case .cursorPlugin = member, case .object(let fields) = expected {
+              matches = try fields.allSatisfy { key, value in
+                try document.read(.init(keys: member.keys + [key]))?.value == value
+              }
+            } else {
+              matches = try document.read(.init(keys: member.keys))?.value == expected
+            }
           case .claudePermissions(let policy):
             let document = try NativeDocument(
               bytes: Data(contentsOf: url), format: .json, budget: budget)
@@ -2766,7 +2827,7 @@ extension ArtifactAggregation {
               && generatedManifestMatches(
                 manifest, observed: document.read(.init(keys: []))?.value, selected: ledger,
                 privateGeneration: privateGeneration, store: store, roots: roots)
-          case .hook, .orderedPermissions:
+          case .hook, .orderedPermissions, .registration:
             let document = try NativeDocument(
               bytes: Data(contentsOf: url), format: output.route.documentFormat!, budget: budget)
             let state = try store.readCheckoutState()
@@ -2790,6 +2851,8 @@ extension ArtifactAggregation {
                 try componentValue(
                   hook.value, values: nil, selected: ledger, store: store, roots: roots)
               ]
+            case .registration(let path, let excluded):
+              expected = Self.registrationValues(path, excluded).map(\.1)
             case .orderedPermissions(let rules):
               expected = rules.map {
                 .object([

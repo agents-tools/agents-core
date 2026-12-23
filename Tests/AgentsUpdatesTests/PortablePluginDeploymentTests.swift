@@ -10,7 +10,7 @@ struct PortablePluginDeploymentTests {
     try fixture.declare(
       """
       components:
-        - {kind: plugin, name: portable, source: ".", path: bundle, agents: [codex]}
+        - {kind: plugin, mode: components, name: portable, source: ".", path: bundle, agents: [codex]}
       """)
     let bundle = fixture.project.appendingPathComponent("bundle")
     try fixture.write(

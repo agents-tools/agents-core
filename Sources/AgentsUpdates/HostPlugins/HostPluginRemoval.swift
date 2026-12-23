@@ -117,6 +117,16 @@ struct HostPluginRemoval: Sendable {
       case (.claudeCode, _): return try planClaude(id)
       case (.antigravity, .user): return try planAntigravityUser(id)
       case (.antigravity, .project): return try planAntigravityProject(id)
+      case (.geminiCLI, .user):
+        let route = try NativeTargetRoute.named(.geminiExtension, scope: .user, name: id)
+        let url = try store.nativeTarget(for: route).url
+        let present = try TargetPrecondition(url).isDirectory
+        return report(
+          present ? .enablement : .current,
+          observed: .init(
+            id: id, name: id, installed: present, effective: present,
+            locations: present ? [url] : []),
+          files: present ? [.init(action: .remove, destination: url)] : [])
       case (.cursor, .user): return try planCursorUser(id)
       case (.cursor, .project): return try planCursorProject(id)
       default: return report(.unsupported, "This host does not support plugin cleanup.")

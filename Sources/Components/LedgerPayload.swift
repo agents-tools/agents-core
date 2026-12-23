@@ -57,18 +57,27 @@ package enum LedgerPayload {
         "name": .init(name), "patterns": strings(patterns), "purpose": .init(purpose.rawValue),
       ]
       (agents, condition, native) = (a, c, n)
-    case .hostPlugin:
-      throw CoreError.invalidState(
-        "host plugin declarations are outside the resolved deployment graph")
-    case .plugin(
-      let name, let path, let source, let mode, let select, let exclude, let a, let c, let n):
+    case .plugin(.host(let spec)):
       fields = [
-        "name": .init(name), "path": .init(path), "source": .init(source),
-        "mode": .init(mode.rawValue),
-        "exclude": .init(array: exclude.map(reference)),
+        "name": .init(spec.name), "mode": .init("host"), "enabled": .init(boolean: spec.enabled),
       ]
-      fields["select"] = select.map { strings($0.map(\.rawValue)) }
-      (agents, condition, native) = (a, c, n)
+      fields["claudeScope"] = spec.claudeScope.map { .init($0.rawValue) }
+      switch spec.selector {
+      case .marketplace(let id, let marketplace):
+        fields["pluginId"] = .init(id)
+        fields["marketplace"] = marketplace.map { .init($0) }
+      case .bundle(let source, let path):
+        fields["source"] = .init(source)
+        fields["path"] = .init(path)
+      }
+      (agents, condition, native) = (spec.agents, spec.condition, [:])
+    case .plugin(.components(let spec)):
+      fields = [
+        "name": .init(spec.name), "path": .init(spec.path), "source": .init(spec.source),
+        "mode": .init("components"), "exclude": .init(array: spec.exclude.map(reference)),
+      ]
+      fields["select"] = spec.select.map { strings($0.map(\.rawValue)) }
+      (agents, condition, native) = (spec.agents, spec.condition, spec.native)
     case .skills, .instructions:
       throw CoreError.invalidState("selected content requires its frozen payload")
     }

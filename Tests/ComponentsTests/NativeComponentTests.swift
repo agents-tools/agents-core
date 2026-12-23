@@ -324,7 +324,7 @@ struct NativeComponentTests {
       ofItemAtPath: fixture.project.appendingPathComponent("bundle/scripts/check").path)
     try fixture.write("Review source.", to: "bundle/commands/review.md", base: fixture.project)
     let item: [String: Any] = [
-      "kind": "plugin", "name": "fixture-plugin", "path": "bundle", "source": ".", "mode": "native",
+      "kind": "plugin", "name": "fixture-plugin", "path": "bundle", "source": ".", "mode": "host",
       "agents": ["claude-code"],
     ]
     let (linked, frozen) = try freeze([item], fixture)
@@ -548,7 +548,7 @@ struct NativeComponentTests {
       base: StateStore(scope: .user, environment: fixture.environment).directory)
     let plugin: [String: Any] = [
       "kind": "plugin", "name": "extension-fixture", "path": "extension", "source": ".",
-      "mode": "native", "agents": ["gemini-cli"],
+      "mode": "host", "agents": ["gemini-cli"],
     ]
     let (plugins, pluginFrozen) = try freeze([plugin], fixture, scope: .user)
     var pluginLedger = pluginFrozen.ledger
@@ -1112,7 +1112,7 @@ struct NativeComponentTests {
     try fixture.write("# Fixture", to: "bundle/skills/fixture/SKILL.md", base: fixture.project)
     try fixture.write("Default command.", to: "bundle/commands/default.md", base: fixture.project)
     let item: [String: Any] = [
-      "kind": "plugin", "name": "native-fields", "path": "bundle", "source": ".", "mode": "native",
+      "kind": "plugin", "name": "native-fields", "path": "bundle", "source": ".", "mode": "host",
       "agents": ["claude-code"],
     ]
     let (linked, frozen) = try freeze([item], fixture)
@@ -1228,7 +1228,7 @@ struct NativeComponentTests {
       #"{"hooks":{"stop":[{"type":"prompt","command":"not-selected"}]}}"#,
       to: "bundle/hooks/hooks.json", base: base)
     let item: [String: Any] = [
-      "kind": "plugin", "name": "cursor-fields", "path": "bundle", "source": ".", "mode": "native",
+      "kind": "plugin", "name": "cursor-fields", "path": "bundle", "source": ".", "mode": "host",
       "agents": ["cursor"],
     ]
     let (linked, frozen) = try freeze([item], fixture, scope: .user)

@@ -393,25 +393,29 @@ private struct Projection {
         name: name, patterns: strings(r["patterns"]),
         purpose: IgnorePurposeDeclaration(rawValue: r["purpose"]!.string!)!, agents: agents,
         condition: condition, native: native)
-    case "hostPlugin":
+    case "plugin" where r["mode"]?.string == "host":
       let selector: HostPluginSelector
       if let id = r["pluginId"]?.string {
         selector = .marketplace(pluginId: id, marketplace: r["marketplace"]?.string)
       } else {
         selector = .bundle(source: r["source"]!.string!, path: r["path"]!.string!)
       }
-      return .hostPlugin(
-        .init(
-          name: name, selector: selector, agents: agents!, enabled: r["enabled"] == .boolean(true),
-          claudeScope: r["claudeScope"]?.string.flatMap(ClaudePluginScope.init(rawValue:))))
+      return .plugin(
+        .host(
+          .init(
+            name: name, selector: selector, agents: agents!,
+            enabled: r["enabled"] == .boolean(true),
+            claudeScope: r["claudeScope"]?.string.flatMap(ClaudePluginScope.init(rawValue:)),
+            condition: condition)))
     case "plugin":
       return .plugin(
-        name: name, path: r["path"]!.string!, source: r["source"]!.string!,
-        mode: PluginModeDeclaration(rawValue: r["mode"]!.string!)!,
-        select: r["select"]?.elements.map {
-          $0.map { DeclaredComponentKind(rawValue: $0.string!)! }
-        }, exclude: records(r["exclude"]).map(reference), agents: agents, condition: condition,
-        native: native)
+        .components(
+          .init(
+            name: name, path: r["path"]!.string!, source: r["source"]!.string!,
+            select: r["select"]?.elements.map {
+              $0.map { DeclaredComponentKind(rawValue: $0.string!)! }
+            }, exclude: records(r["exclude"]).map(reference), agents: agents, condition: condition,
+            native: native)))
     default:
       throw ManifestFailure(
         ManifestDiagnostic(

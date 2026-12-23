@@ -15,7 +15,7 @@ extension HostPluginExecutor {
     let evidence = try baseline.evidence(for: store.declarationURL)
     var next = previous
     let index: Int
-    let declaration: HostPluginDeclaration
+    let declaration: HostPluginSpec
     let action: HostPluginDeclarationAction
     let sameName = declaredPlugins(previous).filter { $0.plugin.name == candidate.name }
     if let existing = sameName.first {
@@ -36,7 +36,7 @@ extension HostPluginExecutor {
       action = .unchanged
     } else {
       index = next.components.count
-      next.components.append(.hostPlugin(candidate))
+      next.components.append(.plugin(.host(candidate)))
       declaration = candidate
       action = .added
     }
@@ -87,14 +87,11 @@ extension HostPluginExecutor {
     }
     guard request.sync else { return result([]) }
 
-    var results: [HostPluginSyncResult] = []
     let committedTargets = try mutationTargets(next, store: store)
-    for target in committedTargets where target.originComponentIndex == index {
-      if Task.isCancelled { break }
-      results.append(
-        await applyTarget(
-          target, locations: locations, runner: runner, enforceClaudeAuthority: true))
-    }
+    let results = try await synchronize(
+      committedTargets.filter { $0.originComponentIndex == index },
+      scope: scope, agents: declaration.agents, environment: environment, runner: runner,
+      adding: true)
     return result(
       results, diagnostic: Task.isCancelled ? "Host plugin synchronization was cancelled." : nil)
   }
@@ -121,7 +118,7 @@ extension HostPluginExecutor {
     let action: HostPluginDeclarationAction = remainingDeclaration == nil ? .removed : .updated
     var next = previous
     if let remainingDeclaration {
-      next.components[index] = .hostPlugin(remainingDeclaration)
+      next.components[index] = .plugin(.host(remainingDeclaration))
     } else {
       next.components.remove(at: index)
     }
@@ -153,6 +150,25 @@ extension HostPluginExecutor {
       if !request.apply { return result(plans.map { previewResult($0.preview) }, action: action) }
 
       for (removal, plan) in zip(removals, plans) {
+        if removal.target.agent == .geminiCLI && plan.preview.status.drift != .unsupported {
+          let preview = plan.preview
+          let status = preview.status
+          guard status.installed != nil else {
+            return result([previewResult(preview)], action: .unchanged)
+          }
+          let outcome: HostPluginOutcome =
+            status.installed == false
+            ? .unchanged : (request.cleanup == .disable ? .disabled : .uninstalled)
+          results.append(
+            .init(
+              preview: preview,
+              status: .init(
+                agent: status.agent, scope: scope, claudeScope: nil, name: status.name,
+                pluginId: status.pluginId, desiredEnabled: status.desiredEnabled, installed: false,
+                explicitEnabled: nil, effectiveEnabled: false, locations: [], drift: .current,
+                diagnostic: nil), outcome: outcome, commandsRun: [], diagnostic: nil))
+          continue
+        }
         if Task.isCancelled { break }
         let attempt = await removal.apply(plan: plan, evidence: evidence, runner: runner)
         results.append(attempt.result)
@@ -170,6 +186,17 @@ extension HostPluginExecutor {
     }
     guard results.count == count, results.allSatisfy({ $0.outcome?.isSuccess == true }) else {
       return result(results, action: .unchanged)
+    }
+    if request.cleanup != .unmanage, removed.contains(.geminiCLI) {
+      let digest = try store.declarationDocument(prepared: baseline)?.digest
+      let update = UpdateRequest(
+        operation: .declaration(next), kinds: [.plugin],
+        names: [declaration.name], agents: [.geminiCLI], pruneObsolete: true,
+        expectedDeclarationDigest: digest)
+      _ = try UpdateOperations.withPreparedUpdate(update, scope: scope, environment: environment) {
+        try $0.apply()
+      }
+      return result(results, action: action)
     }
     return try store.withLock {
       do {
@@ -205,8 +232,7 @@ extension HostPluginExecutor {
     -> [HostPluginTarget]
   {
     try HostPluginTarget.load(
-      declaration: declaration, scope: store.scope, agents: nil, environment: store.environment,
-      allowTemporaryStoredReads: false, propagateRecoveryPending: true)
+      declaration: declaration, scope: store.scope, agents: nil, environment: store.environment)
   }
 
   private struct MutationDeclarationChanged: Error {}
@@ -237,7 +263,7 @@ extension HostPluginExecutor {
   }
 
   private static func requestedPlugin(_ request: HostPluginAddRequest, scope: InstallScope) throws
-    -> HostPluginDeclaration
+    -> HostPluginSpec
   {
     let agents = Set(request.agents)
     guard !agents.isEmpty, agents.count == request.agents.count else {
@@ -285,7 +311,7 @@ extension HostPluginExecutor {
       claudeScope: request.claudeScope)
   }
 
-  private static func effectiveClaudeScope(_ plugin: HostPluginDeclaration, _ scope: InstallScope)
+  private static func effectiveClaudeScope(_ plugin: HostPluginSpec, _ scope: InstallScope)
     -> ClaudePluginScope?
   {
     plugin.agents.contains(.claudeCode)
@@ -293,17 +319,17 @@ extension HostPluginExecutor {
   }
 
   private static func declaredPlugins(_ declaration: Declaration)
-    -> [(index: Int, plugin: HostPluginDeclaration)]
+    -> [(index: Int, plugin: HostPluginSpec)]
   {
     declaration.components.enumerated().compactMap { index, component in
-      if case .hostPlugin(let plugin) = component { return (index, plugin) }
+      if case .plugin(.host(let plugin)) = component { return (index, plugin) }
       return nil
     }
   }
 
   private static func matchPlugin(
     _ request: HostPluginRemoveRequest, in declaration: Declaration, scope: InstallScope
-  ) throws -> (Int, HostPluginDeclaration) {
+  ) throws -> (Int, HostPluginSpec) {
     let entries = declaredPlugins(declaration)
     var matches = entries.filter { $0.plugin.name == request.target }
     if matches.isEmpty {

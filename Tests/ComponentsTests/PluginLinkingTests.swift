@@ -14,7 +14,7 @@ struct PluginLinkingTests {
       version: 1
       groups:
         nested:
-          components: [{kind: plugin, name: review, path: one, source: ".", select: []}]
+          components: [{kind: plugin, mode: components, name: review, path: one, source: ".", select: []}]
       uses: [{group: nested}]
       """
     let graph = try fixture.link(expression, limits: .init(activeReferences: 2))
@@ -81,10 +81,10 @@ struct PluginLinkingTests {
       version: 1
       defaultAgents: ["claude-code", "codex"]
       components:
-        - {kind: plugin, name: first, path: one, source: ".", agents: ["claude-code"]}
-        - {kind: plugin, name: repeated, path: one, source: ".", condition: {agents: []}}
-        - {kind: plugin, name: second, path: two, source: ".", select: [command], exclude: [{kind: command, name: review}]}
-        - {kind: plugin, name: empty, path: one, source: ".", select: []}
+        - {kind: plugin, mode: components, name: first, path: one, source: ".", agents: ["claude-code"]}
+        - {kind: plugin, mode: components, name: repeated, path: one, source: ".", condition: {agents: []}}
+        - {kind: plugin, mode: components, name: second, path: two, source: ".", select: [command], exclude: [{kind: command, name: review}]}
+        - {kind: plugin, mode: components, name: empty, path: one, source: ".", select: []}
       """
     let graph = try fixture.link(expression)
     let parents = graph.components.filter { $0.key.kind == .plugin }
@@ -112,7 +112,7 @@ struct PluginLinkingTests {
     let both = try fixture.link(
       """
       version: 1
-      components: [{kind: plugin, name: a, path: one, source: "."}, {kind: plugin, name: b, path: two, source: "."}]
+      components: [{kind: plugin, mode: components, name: a, path: one, source: "."}, {kind: plugin, mode: components, name: b, path: two, source: "."}]
       """)
     #expect(Set(both.components.filter { $0.key.kind == .command }.map(\.key)).count == 2)
   }
@@ -127,7 +127,7 @@ struct PluginLinkingTests {
       "sources: {p: {url: \"file://localhost\(repository.path)\", requirement: {exact: \"1.0.0\"}}}"
     let expression =
       "version: 1\n" + source
-      + "\ncomponents: [{kind: plugin, name: p, path: plugins/review, source: p}]"
+      + "\ncomponents: [{kind: plugin, mode: components, name: p, path: plugins/review, source: p}]"
     let ledger = try freeze(fixture, expression)
     let expansion = try #require(ledger.occurrences.first?.pluginExpansion)
     #expect(ledger.sources[expansion.source]?.revision == first)
@@ -148,7 +148,8 @@ struct PluginLinkingTests {
     let empty = try freeze(
       fixture,
       "version: 1\n" + source
-        + "\ncomponents: [{kind: plugin, name: p, path: plugins/review, source: p, select: []}]")
+        + "\ncomponents: [{kind: plugin, mode: components, name: p, path: plugins/review, source: p, select: []}]"
+    )
     let emptyExpansion = try #require(empty.occurrences.first?.pluginExpansion)
     #expect(emptyExpansion.children.isEmpty)
     #expect(empty.sources[emptyExpansion.source]?.revision == first)
@@ -182,7 +183,7 @@ struct PluginLinkingTests {
       """
       version: 1
       sources: {p: {path: "\(repository.path)", requirement: {revision: "\(revision)"}}}
-      components: [{kind: plugin, name: review, path: review, source: p, select: []}]
+      components: [{kind: plugin, mode: components, name: review, path: review, source: p, select: []}]
       """)
     try SourceResolutionSession.withTemporaryRead(store: fixture.store) { session in
       let pin = SourceRevision(revision: revision)
@@ -212,8 +213,8 @@ struct PluginLinkingTests {
       """
       version: 1
       groups:
-        left: {components: [{kind: plugin, name: left, path: one, source: ".", select: [command]}]}
-        right: {components: [{kind: plugin, name: right, path: one, source: ".", select: [command]}]}
+        left: {components: [{kind: plugin, mode: components, name: left, path: one, source: ".", select: [command]}]}
+        right: {components: [{kind: plugin, mode: components, name: right, path: one, source: ".", select: [command]}]}
       uses: [{group: left}, {group: right}]
       """)
     let children = graph.components.filter { $0.key.kind == .command }
@@ -232,7 +233,7 @@ struct PluginLinkingTests {
     let expression = """
       version: 1
       sources: {p: {url: "file://localhost\(repository.path)", requirement: {from: "1.0.0"}}}
-      components: [{kind: skills, source: p, select: [review]}, {kind: plugin, name: p, path: one, source: p, select: [mcpServer]}]
+      components: [{kind: skills, source: p, select: [review]}, {kind: plugin, mode: components, name: p, path: one, source: p, select: [mcpServer]}]
       """
     let before = try fixture.link(expression)
     let direct = try #require(before.components.first { $0.key.kind == .skills })
@@ -252,13 +253,16 @@ struct PluginLinkingTests {
     try fixture.write(
       "{\"name\":\"empty\"}", to: "empty/.claude-plugin/plugin.json", base: fixture.project)
     let empty = try freeze(
-      fixture, "version: 1\ncomponents: [{kind: plugin, name: empty, path: empty, source: \".\"}]")
+      fixture,
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: empty, path: empty, source: \".\"}]"
+    )
     #expect(empty.occurrences[0].pluginExpansion?.children == [])
     #expect(empty.resources.isEmpty)
     try fixture.write(
       "{\"name\":\"unicode\"}", to: "unicode/.claude-plugin/plugin.json", base: fixture.project)
     try fixture.write("Body", to: "unicode/commands/é.md", base: fixture.project)
-    let base = "version: 1\ncomponents: [{kind: plugin, name: u, path: unicode, source: \".\""
+    let base =
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: u, path: unicode, source: \".\""
     let graph = try fixture.link(base + "}]")
     let command = try #require(graph.components.first { $0.key.kind == .command })
     let name = command.key.name
@@ -268,7 +272,7 @@ struct PluginLinkingTests {
     let excluded = try fixture.link(base + ", exclude: [{kind: command, name: \"\(name)\"}]}]")
     #expect(excluded.components.count == 1)
     let renumbered = try fixture.link(
-      "version: 1\ncomponents: [{kind: ignore, name: unrelated, patterns: [temp]}, {kind: plugin, name: u, path: unicode, source: \".\"}]"
+      "version: 1\ncomponents: [{kind: ignore, name: unrelated, patterns: [temp]}, {kind: plugin, mode: components, name: u, path: unicode, source: \".\"}]"
     )
     #expect(renumbered.protectedChanges(from: graph, allowing: [.ignore]).isEmpty)
   }
@@ -283,7 +287,8 @@ struct PluginLinkingTests {
         to: "unicode/agents/" + path + ".md", base: fixture.project)
     }
     let graph = try fixture.link(
-      "version: 1\ncomponents: [{kind: plugin, name: u, path: unicode, source: \".\"}]")
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: u, path: unicode, source: \".\"}]"
+    )
     let members = graph.components.filter { $0.key.kind == .subagent }
     #expect(members.count == 2)
     #expect(Set(members.map(\.key)).count == 2)
@@ -296,7 +301,9 @@ struct PluginLinkingTests {
       "{\"mcpServers\":{\"server\":{\"command\":\"server\",\"env\":{\"TOKEN\":\"CANARY-plugin-secret\"}}}}",
       to: "one/.mcp.json", base: fixture.project)
     let ledger = try freeze(
-      fixture, "version: 1\ncomponents: [{kind: plugin, name: p, path: one, source: \".\"}]")
+      fixture,
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: p, path: one, source: \".\"}]"
+    )
     #expect(
       !String(decoding: try ResolvedLedgerCodec.encode(ledger, limits: .standard), as: UTF8.self)
         .contains("CANARY-plugin-secret"))
@@ -305,14 +312,14 @@ struct PluginLinkingTests {
         !String(decoding: $0, as: UTF8.self).contains("CANARY-plugin-secret")
       })
     let opaque = try fixture.link(
-      "version: 1\ncomponents: [{kind: plugin, name: p, path: one, source: \".\", mode: native, agents: [\"claude-code\"]}]"
+      "version: 1\ncomponents: [{kind: plugin, name: p, path: one, source: \".\", mode: host, agents: [\"claude-code\"]}]"
     )
     #expect(opaque.components.count == 1)
     #expect(opaque.components[0].origins[0].pluginExpansion == nil)
     #expect(opaque.components[0].resources.count == 1)
     #expect(throws: (any Error).self) {
       _ = try fixture.link(
-        "version: 1\ncomponents: [{kind: plugin, name: p, path: one, source: \".\", mode: native, agents: [\"claude-code\"], select: []}]"
+        "version: 1\ncomponents: [{kind: plugin, name: p, path: one, source: \".\", mode: host, agents: [\"claude-code\"], select: []}]"
       )
     }
   }
@@ -327,7 +334,7 @@ struct PluginLinkingTests {
       version: 1
       sources: {b: {path: "\(selected.path)"}}
       exports: [bundle]
-      groups: {bundle: {components: [{kind: plugin, name: empty, path: one, source: b, select: []}]}}
+      groups: {bundle: {components: [{kind: plugin, mode: components, name: empty, path: one, source: b, select: []}]}}
       """, at: declaring)
     let ledger = try freeze(
       fixture,
@@ -364,8 +371,8 @@ struct PluginLinkingTests {
       version: 1
       components:
         - {kind: ignore, name: direct, patterns: [temp]}
-        - {kind: plugin, name: first, path: one, source: ".", select: [command]}
-        - {kind: plugin, name: repeated, path: one, source: ".", select: [command]}
+        - {kind: plugin, mode: components, name: first, path: one, source: ".", select: [command]}
+        - {kind: plugin, mode: components, name: repeated, path: one, source: ".", select: [command]}
       """)
     let members = ledger.occurrences.filter { $0.pluginMember != nil }
     #expect(members.count == 2)
@@ -398,7 +405,8 @@ struct PluginLinkingTests {
     try container(fixture, "one", at: fixture.project)
     let ledger = try freeze(
       fixture,
-      "version: 1\ncomponents: [{kind: plugin, name: p, path: one, source: \".\"}]")
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: p, path: one, source: \".\"}]"
+    )
     func refused(_ change: (inout ResolvedLedger) -> Void) {
       var value = ledger
       change(&value)

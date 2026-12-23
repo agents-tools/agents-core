@@ -1356,13 +1356,14 @@ final class UpdatePlan {
 extension ComponentDeclaration {
   fileprivate var selectedAgents: [AgentID]? {
     switch self {
-    case .hostPlugin(let value): value.agents
+    case .plugin(.host(let value)): value.agents
+    case .plugin(.components(let value)): value.agents
     case .skills(_, let s): s.agents
     case .instructions(let s): s.agents
     case .mcpServer(_, _, let a, _, _, _), .hook(_, _, _, _, _, let a, _, _),
       .subagent(_, _, _, _, _, let a, _, _), .command(_, _, _, _, let a, _, _),
       .lspServer(_, _, _, _, let a, _, _), .permissions(_, _, let a, _, _),
-      .ignore(_, _, _, let a, _, _), .plugin(_, _, _, _, _, _, let a, _, _):
+      .ignore(_, _, _, let a, _, _):
       a
     }
   }
@@ -1398,13 +1399,12 @@ extension ComponentDeclaration {
       return .permissions(name: n, rules: r, agents: agents, condition: c, native: v)
     case .ignore(let n, let p, let u, _, let c, let v):
       return .ignore(name: n, patterns: p, purpose: u, agents: agents, condition: c, native: v)
-    case .hostPlugin(var value):
+    case .plugin(.host(var value)):
       value.agents = agents
-      return .hostPlugin(value)
-    case .plugin(let n, let p, let s, let m, let select, let exclude, _, let c, let v):
-      return .plugin(
-        name: n, path: p, source: s, mode: m, select: select, exclude: exclude, agents: agents,
-        condition: c, native: v)
+      return .plugin(.host(value))
+    case .plugin(.components(var value)):
+      value.agents = agents
+      return .plugin(.components(value))
     }
   }
 }

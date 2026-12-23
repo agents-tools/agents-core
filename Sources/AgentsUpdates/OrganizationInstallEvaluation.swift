@@ -199,7 +199,15 @@ struct OrganizationInstallEvaluation {
     let graph = ledger.marketplaceGraph
     var results = try checkOverrides(ledger, roots: roots)
     guard evaluator.active else { return (results, []) }
-    let deployed = Set(ledger.deployments.flatMap(\.owners))
+    // Vendor-managed bundles have executable intent without a native file deployment.
+    let deployed = Set(ledger.deployments.flatMap(\.owners)).union(
+      ledger.components.compactMap { id, component in
+        guard component.kind == DeclaredComponentKind.plugin.rawValue,
+          component.payload.object?["mode"]?.text == "host",
+          component.payload.object?["enabled"]?.boolean == true, !component.recipients.isEmpty
+        else { return nil }
+        return id
+      })
     let copyInputs = Set(
       ledger.lowerings.filter { $0.instructionCopyRecipient != nil }.flatMap(\.inputs))
     let selectedComponents = deployed.union(
@@ -395,7 +403,7 @@ struct OrganizationInstallEvaluation {
       let entries = component.resources.compactMap { ledger.resources[$0] }.flatMap(\.entries)
       let plugin =
         component.kind == DeclaredComponentKind.plugin.rawValue
-        && component.payload.object?["mode"]?.text == PluginModeDeclaration.native.rawValue
+        && ["host", "native"].contains(component.payload.object?["mode"]?.text ?? "")
       let executable =
         component.kind == DeclaredComponentKind.hook.rawValue
         || component.kind == DeclaredComponentKind.lspServer.rawValue

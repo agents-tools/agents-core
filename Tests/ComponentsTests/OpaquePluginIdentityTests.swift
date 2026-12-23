@@ -35,7 +35,7 @@ struct OpaquePluginIdentityTests {
       "components": [
         [
           "kind": "plugin", "name": "demo-plugin", "path": "demo-plugin",
-          "source": "producer", "mode": "native", "agents": ["claude-code"],
+          "source": "producer", "mode": "host", "agents": ["claude-code"],
         ]
       ],
     ]

@@ -225,16 +225,16 @@ struct SourceCatalogInspectionTests {
     }
     #expect(declaration.components.count == 1)
     guard
-      case .plugin(_, _, _, let strategy, let kinds, let exclusions, _, _, _) =
+      case .plugin(.components(let spec)) =
         declaration.components[0]
     else {
       Issue.record("missing container")
       return
     }
-    #expect(strategy == .components && kinds == [.command] && exclusions.isEmpty)
+    #expect(spec.select == [.command] && spec.exclude.isEmpty)
     let native = try #require(
       catalog.availableChoices.first {
-        if case .nativePlugin = $0.unit { return true }
+        if case .hostPlugin = $0.unit { return true }
         return false
       })
     let metadata = try #require(
@@ -311,9 +311,9 @@ extension SourceCatalogInspectionTests {
 }
 
 extension SourceCatalogInspectionTests {
-  @Test(arguments: [AgentID.claudeCode, .cursor], [PluginModeDeclaration.native, .components])
+  @Test(arguments: [AgentID.claudeCode, .cursor], [true, false])
   func nativeCatalogSelectionPublishesExactRegistrationAndSelectedGeneratedMembers(
-    _ agent: AgentID, _ strategy: PluginModeDeclaration
+    _ agent: AgentID, _ host: Bool
   ) throws {
     let f = try UpdateFixture(scope: .user)
     let producer = f.root.appendingPathComponent("catalog-package")
@@ -340,7 +340,7 @@ extension SourceCatalogInspectionTests {
       environment: f.environment)
     let native = try #require(
       catalog.availableChoices.first {
-        if case .nativePlugin = $0.unit { return true }
+        if case .hostPlugin = $0.unit { return true }
         return false
       })
     let metadata = try #require(
@@ -356,7 +356,7 @@ extension SourceCatalogInspectionTests {
     #expect(native.effects.first?.name.utf8.elementsEqual(metadata.name.utf8) == true)
     #expect(native.effects.first?.recipients == [agent])
     let choices: [SourceCatalogChoiceID]
-    if strategy == .native {
+    if host {
       choices = [native.id]
     } else {
       choices = catalog.availableChoices.compactMap {
@@ -375,15 +375,11 @@ extension SourceCatalogInspectionTests {
       return
     }
     #expect(declaration.components.count == 1)
-    guard
-      case .plugin(_, _, _, let mode, let select, let exclude, let recipients, _, _) =
-        declaration.components[0]
-    else {
-      Issue.record("missing plugin declaration")
-      return
+    switch declaration.components[0] {
+    case .plugin(.host(let spec)): #expect(host && spec.agents == [agent])
+    case .plugin(.components(let spec)): #expect(!host && spec.agents == [agent])
+    default: Issue.record("missing plugin declaration")
     }
-    #expect(mode == strategy && recipients == [agent])
-    if strategy == .native { #expect(select == nil && exclude.isEmpty) }
     #expect(try FileHash.folderHash(f.root) == before)
     let preview = try UpdateOperations.preview(request, scope: .user, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(request, scope: .user, environment: f.environment) {
@@ -391,6 +387,10 @@ extension SourceCatalogInspectionTests {
     }
     let installed = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     #expect(installed.deployments.allSatisfy { $0.status == .current })
+    if host && agent == .claudeCode {
+      #expect(installed.deployments.isEmpty)
+      return
+    }
     let tree = try #require(
       installed.deployments.first {
         FileManager.default.fileExists(atPath: $0.location.appendingPathComponent(manifest).path)
@@ -403,10 +403,10 @@ extension SourceCatalogInspectionTests {
         .contains("Selected captured skill"))
     #expect(
       FileManager.default.fileExists(atPath: tree.appendingPathComponent("commands/other.md").path)
-        == (strategy == .native))
+        == (host))
     let frozen = try FileHash.folderHash(tree)
     let flags = try FileHash.executableFlags(tree)
-    if strategy == .native { #expect(flags["scripts/never-run"] == true) }
+    if host { #expect(flags["scripts/never-run"] == true) }
     try FileManager.default.removeItem(at: producer)
     if FileManager.default.fileExists(atPath: f.store.cacheDirectory.path) {
       try FileManager.default.removeItem(at: f.store.cacheDirectory)

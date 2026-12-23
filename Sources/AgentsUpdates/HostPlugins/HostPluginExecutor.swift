@@ -58,10 +58,12 @@ public enum HostPluginExecutor {
   /// Cancellation reconciles any in-flight command and returns the targets already attempted.
   public static func sync(
     scope: InstallScope = .project, agents: [AgentID]? = nil, apply: Bool = false,
+    vendorOnly: Bool = false,
     environment: RuntimeEnvironment = .init(),
     runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
   ) async throws -> [HostPluginSyncResult] {
     let targets = try HostPluginTarget.load(scope: scope, agents: agents, environment: environment)
+      .filter { !vendorOnly || !$0.fileOnly }
     let locations = HostPluginLocations(environment: environment)
     if !apply {
       return targets.map {
@@ -71,10 +73,78 @@ public enum HostPluginExecutor {
       }
     }
 
+    return try await synchronize(
+      targets, scope: scope, agents: agents, environment: environment,
+      runner: runner, vendorOnly: vendorOnly)
+  }
+
+  static func synchronize(
+    _ targets: [HostPluginTarget], scope: InstallScope, agents: [AgentID]?,
+    environment: RuntimeEnvironment, runner: any HostPluginCommandRunner, vendorOnly: Bool = false,
+    adding: Bool = false
+  ) async throws -> [HostPluginSyncResult] {
+    let locations = HostPluginLocations(environment: environment)
+    let previews = targets.map { plan($0, locations: locations).preview }
+    let files = targets.indices.filter { targets[$0].fileOnly }
+    let store = StateStore(scope: scope, environment: environment)
+    let retired =
+      try !vendorOnly && !adding
+      && store.withReadLock {
+        try store.readCheckoutState()?.appliedLedger.components.values.contains { component in
+          component.kind == "plugin" && component.payload.object?["mode"]?.text == "host"
+            && component.recipients.contains {
+              (agents?.contains($0) ?? true)
+                && HostPluginSpec.usesFileTransaction(agent: $0, scope: scope)
+            }
+        } == true
+      }
+    var failure: String?
+    if !files.isEmpty || retired {
+      if let invalid = files.first(where: { previews[$0].status.drift == .unsupported }) {
+        failure = previews[invalid].status.diagnostic ?? "Unsupported plugin target."
+      } else {
+        do {
+          let request = UpdateRequest(
+            kinds: [.plugin], names: adding ? targets.map(\.name) : [],
+            agents: agents, pruneObsolete: !adding)
+          _ = try UpdateOperations.withPreparedUpdate(
+            request, scope: scope, environment: environment
+          ) {
+            try $0.apply()
+          }
+        } catch {
+          if files.isEmpty { throw error }
+          failure = String(describing: error)
+        }
+      }
+    }
     var result: [HostPluginSyncResult] = []
-    for target in targets {
+    for (target, preview) in zip(targets, previews) {
       if Task.isCancelled { break }
-      result.append(await applyTarget(target, locations: locations, runner: runner))
+      if let failure {
+        result.append(
+          .init(
+            preview: preview, status: preview.status,
+            outcome: preview.status.drift == .unsupported ? .unsupported : .failed, commandsRun: [],
+            diagnostic: preview.status.drift == .unsupported ? preview.status.diagnostic : failure))
+      } else if target.fileOnly {
+        let status = plan(target, locations: locations).preview.status
+        let outcome: HostPluginOutcome
+        switch preview.status.drift {
+        case .current: outcome = .unchanged
+        case .missing: outcome = .installed
+        case .enablement: outcome = target.enabled == true ? .enabled : .disabled
+        default: outcome = .updated
+        }
+        result.append(
+          .init(
+            preview: preview, status: status, outcome: status.drift == .current ? outcome : .failed,
+            commandsRun: [], diagnostic: status.diagnostic))
+      } else {
+        result.append(
+          await applyTarget(
+            target, locations: locations, runner: runner, enforceClaudeAuthority: adding))
+      }
     }
     return result
   }
@@ -92,9 +162,6 @@ public enum HostPluginExecutor {
     let preview: HostPluginPreview
     let commands: [Command]
     let edits: [HostPluginConfigurationChange]
-    let bundleCopy: HostPluginConfigurationRoute.AntigravityBundleCopy?
-    let ensuresLocalRegistration: Bool
-    let syncsCursorBundle: Bool
   }
 
   private static let bundleDrift = "The installed plugin does not match its declared bundle."
@@ -122,9 +189,7 @@ public enum HostPluginExecutor {
     func report(
       _ drift: HostPluginDrift, _ reason: String? = nil, commands: [Command] = [],
       changes: [HostPluginConfigurationChange] = [], edits: [HostPluginConfigurationChange] = [],
-      bundleCopy: HostPluginConfigurationRoute.AntigravityBundleCopy? = nil,
-      fileChanges: [HostPluginFileChange] = [],
-      ensuresLocalRegistration: Bool = false, syncsCursorBundle: Bool = false
+      fileChanges: [HostPluginFileChange] = []
     ) -> Plan {
       let status = HostPluginStatus(
         agent: target.agent, scope: target.scope, claudeScope: target.claudeScope,
@@ -136,8 +201,7 @@ public enum HostPluginExecutor {
         preview: .init(
           status: status, commands: commands.map(\.argv), configurationChanges: changes,
           fileChanges: fileChanges),
-        commands: commands, edits: edits, bundleCopy: bundleCopy,
-        ensuresLocalRegistration: ensuresLocalRegistration, syncsCursorBundle: syncsCursorBundle)
+        commands: commands, edits: edits)
     }
     if let issue = target.issue { return report(issue.0, issue.1) }
     guard let id = target.id, let enabled = target.enabled else {
@@ -146,6 +210,26 @@ public enum HostPluginExecutor {
 
     do {
       let store = StateStore(scope: target.scope, environment: locations.environment)
+      if target.agent == .geminiCLI, let source = target.bundle {
+        let route = try NativeTargetRoute.named(.geminiExtension, scope: target.scope, name: id)
+        let destination = try store.nativeTarget(for: route).url
+        let installed = try TargetPrecondition(destination).isDirectory
+        observed = .init(
+          id: id, name: id, installed: installed, effective: installed,
+          locations: installed ? [destination] : [])
+        if try enabled
+          && (!installed || FileHash.folderHash(source) != FileHash.folderHash(destination))
+        {
+          return report(
+            installed ? .content : .missing,
+            fileChanges: [.init(action: .copy, source: source, destination: destination)])
+        }
+        if !enabled && installed {
+          return report(
+            .enablement, fileChanges: [.init(action: .remove, destination: destination)])
+        }
+        return report(.current)
+      }
       if target.agent == .cursor {
         if target.scope == .project {
           try HostPluginConfigurationRoute.cursorProject.validateScope(store: store)
@@ -155,7 +239,7 @@ public enum HostPluginExecutor {
             target, id: id, enabled: enabled, file: locations.cursorSettings, document: document)
           observed = .init(
             id: id, name: id, installed: nil, explicit: explicit, effective: explicit)
-          return report(changes.isEmpty ? .current : .enablement, changes: changes, edits: changes)
+          return report(changes.isEmpty ? .current : .enablement, changes: changes)
         }
         guard let bundle = target.bundle else {
           observed = try? locations.cursorInventory(.user).plugins[id]
@@ -173,17 +257,15 @@ public enum HostPluginExecutor {
         let destination = URL(fileURLWithPath: state.destination.path, isDirectory: true)
         switch state.change {
         case nil: return report(.current)
-        case .clearReceipt: return report(.current, syncsCursorBundle: true)
+        case .clearReceipt: return report(.current)
         case .install, .refresh:
           let drift: HostPluginDrift = state.installed ? .content : .missing
           return report(
             drift, drift == .content ? bundleDrift : nil,
-            fileChanges: [.init(action: .copy, source: source, destination: destination)],
-            syncsCursorBundle: true)
+            fileChanges: [.init(action: .copy, source: source, destination: destination)])
         case .remove:
           return report(
-            .enablement, fileChanges: [.init(action: .remove, destination: destination)],
-            syncsCursorBundle: true)
+            .enablement, fileChanges: [.init(action: .remove, destination: destination)])
         }
       }
       if target.agent == .codex {
@@ -260,7 +342,7 @@ public enum HostPluginExecutor {
             return report(.unverified, "The Antigravity project or plugin bundle is unavailable.")
           }
           let source = URL(fileURLWithPath: physical, isDirectory: true)
-          external = !PathSafety.isContained(physical, in: root)
+          external = target.externalBundle || !PathSafety.isContained(physical, in: root)
           let destination =
             external
             ? try HostPluginConfigurationRoute.plannedAntigravityBundleURL(id: id, store: store)
@@ -298,9 +380,10 @@ public enum HostPluginExecutor {
               let directory = URL(fileURLWithPath: destination.path, isDirectory: true)
               fileChanges = [.init(action: .copy, source: source, destination: directory)]
             }
-            projectRegistration = try locations.antigravityRegistration(
-              for: id, registration: inventory.antigravityRegistration,
-              observed: observed?.projectBundle)
+            if observed?.projectBundle == nil {
+              projectRegistration =
+                HostPluginConfigurationRoute.antigravityLocalPluginsPath + "/" + id
+            }
           } else if observed?.installed != true {
             projectRegistration = locations.antigravityInProjectRegistration(
               bundle: bundle, source: source, id: id, projectRoot: root)
@@ -474,8 +557,7 @@ public enum HostPluginExecutor {
         }
         if let path = projectRegistration {
           change(
-            locations.antigravityProject, key: ["entries"], before: nil, after: .appendPath(path),
-            direct: true)
+            locations.antigravityProject, key: ["entries"], before: nil, after: .appendPath(path))
         }
         let prior = inventory.exclusions
         var next = prior.filter { $0 != id }
@@ -483,7 +565,7 @@ public enum HostPluginExecutor {
         if next != prior {
           change(
             locations.antigravityProject, key: ["exclude"], before: .strings(prior),
-            after: .strings(next), direct: true)
+            after: .strings(next))
         }
       default:
         return report(
@@ -500,9 +582,7 @@ public enum HostPluginExecutor {
       return report(
         drift,
         drift == .content ? refresh ?? bundleDrift : nil,
-        commands: commands, changes: changes, edits: edits, bundleCopy: bundleCopy,
-        fileChanges: fileChanges,
-        ensuresLocalRegistration: external && (projectRegistration != nil || bundleCopy != nil))
+        commands: commands, changes: changes, edits: edits, fileChanges: fileChanges)
     } catch let error as CoreError where propagateRecoveryPending && error.isRecoveryPending {
       throw error
     } catch CoreError.unsupported(let reason) {
@@ -720,52 +800,34 @@ public enum HostPluginExecutor {
         }
       }
 
-      let cursorBundleChange = current.syncsCursorBundle
-      if !current.edits.isEmpty || current.bundleCopy != nil || cursorBundleChange {
-        guard !edited else {
-          return finish(.failed, unexpectedState)
-        }
+      if !current.edits.isEmpty {
+        guard !edited, target.agent == .codex else { return finish(.failed, unexpectedState) }
         edited = true
         do {
-          if cursorBundleChange, let id = target.id, let bundle = target.bundle,
-            let enabled = target.enabled
-          {
-            let store = StateStore(scope: .user, environment: locations.environment)
-            switch try HostPluginConfigurationRoute.syncCursorBundle(
-              id: id, source: bundle, enabled: enabled, store: store)
-            {
-            case .install: firstInstalled = true
-            case .refresh: refreshed = true
-            case .remove: changedEnablement = true
-            case .clearReceipt, nil: break
+          let store = StateStore(scope: target.scope, environment: locations.environment)
+          try HostPluginConfigurationRoute.codex.edit(
+            store: store, maximumFileBytes: HostPluginDocuments.maximumBytes
+          ) { bytes in
+            let document = try HostPluginDocuments.parse(bytes ?? Data(), format: .toml)
+            let edits = try current.edits.map { change -> NativeRegionEdit in
+              guard case .boolean(let enabled) = change.after else {
+                throw CoreError.invalidState("invalid Codex plugin toggle")
+              }
+              let region = NativeRegion(keys: change.key)
+              let existing = try document.read(region)
+              _ = try HostPluginDocuments.boolean(existing?.value)
+              return .put(
+                region: region, expected: existing.map(NativeExpectedRegion.owned) ?? .absent,
+                value: .boolean(enabled))
             }
-            current = plan(target, locations: locations)
-            continue
+            return try document.prepare(edits).bytes
           }
-          let bundleCopy = current.bundleCopy
-          let changes = current.edits
-          let registersBundle = changes.contains { $0.key == ["entries"] }
-          try edit(
-            target: target, changes: changes, bundleCopy: bundleCopy,
-            ensuresLocalRegistration: current.ensuresLocalRegistration,
-            environment: locations.environment)
+          changedEnablement = true
           current = plan(target, locations: locations)
-          if initial.preview.status.installed != true, bundleCopy != nil || registersBundle {
-            firstInstalled = true
-          } else if bundleCopy != nil {
-            refreshed = true
-          }
-          if changes.contains(where: { $0.key != ["entries"] }) { changedEnablement = true }
           continue
         } catch CoreError.unsupported(let reason) {
           current = plan(target, locations: locations)
           return finish(.unsupported, reason)
-        } catch CoreError.unsafePath(let reason) where target.agent == .cursor {
-          current = plan(target, locations: locations)
-          return finish(.unsupported, reason)
-        } catch CoreError.unsafePath(let reason) where target.agent == .antigravity {
-          current = plan(target, locations: locations)
-          return finish(.failed, reason)
         } catch {
           current = plan(target, locations: locations)
           return finish(.failed, "Host plugin settings could not be edited.")
@@ -815,84 +877,5 @@ public enum HostPluginExecutor {
       }
     }
     return (explicit, changes)
-  }
-
-  private static func edit(
-    target: HostPluginTarget, changes: [HostPluginConfigurationChange],
-    bundleCopy: HostPluginConfigurationRoute.AntigravityBundleCopy?,
-    ensuresLocalRegistration: Bool,
-    environment: RuntimeEnvironment
-  ) throws {
-    let store = StateStore(scope: target.scope, environment: environment)
-    let codex = target.agent == .codex
-    let cursor = target.agent == .cursor
-    let route: HostPluginConfigurationRoute =
-      codex ? .codex : (cursor ? .cursorProject : .antigravityProject)
-    let format: NativeDocumentFormat =
-      codex ? .toml : (cursor ? HostPluginLocations.cursorSettingsFormat : .json)
-    try route.edit(
-      store: store, maximumFileBytes: HostPluginDocuments.maximumBytes, antigravityCopy: bundleCopy
-    ) { bytes in
-      let document = try HostPluginDocuments.parse(
-        bytes ?? Data((codex ? "" : "{}\n").utf8), format: format)
-      var edits: [NativeRegionEdit] = []
-      var current = changes
-      if cursor, let id = target.id, let enabled = target.enabled {
-        current = try cursorProjectChanges(
-          target, id: id, enabled: enabled,
-          file: HostPluginLocations(environment: environment).cursorSettings, document: document
-        ).changes
-      }
-      if ensuresLocalRegistration, let id = target.id {
-        let locations = HostPluginLocations(environment: environment)
-        current.removeAll { $0.key == ["entries"] }
-        if let path = try locations.antigravityRegistration(for: id, document: document) {
-          current.append(
-            .init(
-              file: locations.antigravityProject, key: ["entries"], before: nil,
-              after: .appendPath(path)))
-        }
-      }
-      for change in current {
-        let region = NativeRegion(keys: change.key)
-        let existing = try document.read(region)
-        let expected = existing.map(NativeExpectedRegion.owned) ?? .absent
-        switch change.after {
-        case .boolean(let desired):
-          _ = try HostPluginDocuments.boolean(existing?.value)
-          edits.append(.put(region: region, expected: expected, value: .boolean(desired)))
-        case .string(let desired):
-          edits.append(.put(region: region, expected: expected, value: .string(desired)))
-        case .remove:
-          edits.append(.remove(region: region, expected: expected))
-        case .appendPath(let path):
-          let entries = try HostPluginDocuments.list(existing?.value)
-          if !ensuresLocalRegistration,
-            try entries.contains(where: {
-              try HostPluginDocuments.fields($0)["path"]?.hostString == path
-            })
-          {
-            continue
-          }
-          let entry = NativeValue.object(["path": .string(path)])
-          if existing == nil {
-            edits.append(.put(region: region, expected: .absent, value: .array([entry])))
-          } else {
-            edits.append(.append(region: region, expected: expected, value: entry))
-          }
-        case .strings:
-          let id = target.id!
-          let before = try HostPluginDocuments.strings(existing?.value)
-          var after = before.filter { $0 != id }
-          if target.enabled == false { after.append(id) }
-          if before != after {
-            edits.append(
-              .put(
-                region: region, expected: expected, value: .array(after.map(NativeValue.string))))
-          }
-        }
-      }
-      return try edits.isEmpty ? nil : document.prepare(edits).bytes
-    }
   }
 }

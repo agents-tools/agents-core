@@ -181,11 +181,14 @@ final class YAMLProjection {
     case "command": defaults["parameters"] = .array([])
     case "lspServer": defaults["initializationOptions"] = .dictionary([:])
     case "ignore": defaults["purpose"] = .string("context")
-    case "hostPlugin":
-      defaults = ["enabled": .boolean(true), "claudeScope": .null]
+    case "plugin" where input["pluginId"] != nil || input["mode"]?.text == "host":
+      defaults = [
+        "mode": .string("host"), "condition": .null, "enabled": .boolean(true),
+        "claudeScope": .null,
+      ]
       if input["pluginId"] != nil { defaults["marketplace"] = .null }
     case "plugin":
-      defaults.merge(["mode": .string("components"), "select": .null, "exclude": .array([])]) {
+      defaults.merge(["select": .null, "exclude": .array([])]) {
         _, r in r
       }
     default: break

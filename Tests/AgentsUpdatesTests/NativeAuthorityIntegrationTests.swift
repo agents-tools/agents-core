@@ -330,7 +330,9 @@ struct NativeAuthorityIntegrationTests {
     try f.store.save(
       declaration: Declaration(components: [
         .plugin(
-          name: "selected", path: "bundle", source: ".", mode: .components, agents: [.claudeCode]),
+          .components(
+            .init(
+              name: "selected", path: "bundle", source: ".", agents: [.claudeCode]))),
         .command(
           name: "independent", description: "Independent", prompt: .literal("Body"),
           agents: [.claudeCode]),
@@ -388,8 +390,10 @@ struct NativeAuthorityIntegrationTests {
     try f.store.save(
       declaration: Declaration(components: [
         .plugin(
-          name: "selected", path: "bundle", source: ".", mode: .components,
-          agents: [.geminiCLI], native: ["gemini-cli": ["version": .string("9.8.7")]])
+          .components(
+            .init(
+              name: "selected", path: "bundle", source: ".",
+              agents: [.geminiCLI], native: ["gemini-cli": ["version": .string("9.8.7")]])))
       ]), ledger: ResolvedLedger())
     let preview = try f.preview()
     #expect(preview.components.first?.symbolicAfter?.contains("9.8.7") == true)
@@ -450,6 +454,7 @@ struct NativeAuthorityIntegrationTests {
       version: 1
       components:
         - kind: plugin
+          mode: components
           name: selected
           source: "."
           path: bundle

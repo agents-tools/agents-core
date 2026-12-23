@@ -40,7 +40,7 @@ enum SourceReferenceEdits {
       case "mcpServer": child("transport")
       case "hook", "lspServer": child("run")
       case "command", "subagent": child("prompt")
-      case "skills", "plugin", "hostPlugin", "section", "exported", "path", "file":
+      case "skills", "plugin", "section", "exported", "path", "file":
         reference("source")
       case "executable", "stdio":
         reference("executableSource")

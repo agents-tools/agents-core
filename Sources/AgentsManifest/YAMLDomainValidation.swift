@@ -312,7 +312,7 @@ struct YAMLDomainValidation {
           try resource(rule["pattern"]!.string!, pointer)
         }
       }
-    case "hostPlugin":
+    case "plugin" where record["mode"]?.string == "host":
       let recipients = strings(record["agents"])
       if let id = record["pluginId"]?.string {
         guard recipients.count == 1 else {
@@ -347,12 +347,6 @@ struct YAMLDomainValidation {
           == excluded.count
       else { throw fail(pointer, "duplicate plugin exclusion") }
       for value in excluded { try name(value.record!["name"]!.string!, pointer) }
-      if record["mode"]?.string == "native",
-        record["agents"]?.elements?.count != 1 || record["select"] != .null || !excluded.isEmpty
-      {
-        throw fail(
-          pointer, "native plugin requires one explicit recipient and no selection/exclusions")
-      }
     default: break
     }
   }

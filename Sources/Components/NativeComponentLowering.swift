@@ -29,7 +29,8 @@ package enum NativeComponentRoute: String {
   case geminiCommand, geminiAgent, geminiSettings, geminiIgnore
   case openCodeConfig, codexConfig, codexAgent, codexHooks
   case cursorCommand, cursorAgent, cursorIgnore
-  case claudeSkillPlugin, cursorLocalPlugin, geminiExtension
+  case claudeSkillPlugin, cursorLocalPlugin, geminiExtension, antigravityLocalPlugin
+  case cursorSettings, antigravityPlugins
   case claudeCommand, claudeAgent, claudeSettings, cursorHooks, antigravityHooks
 
   /// Structured shared documents only. Whole files, ignore blocks and plugin trees have their
@@ -37,6 +38,8 @@ package enum NativeComponentRoute: String {
   package var documentFormat: NativeDocumentFormat? {
     switch self {
     case .claudeSettings, .codexHooks, .cursorHooks, .antigravityHooks: .json
+    case .cursorSettings: .jsonc(trailingCommas: true)
+    case .antigravityPlugins: .json
     case .codexConfig: .toml
     case .geminiSettings: .jsonc(trailingCommas: false)
     case .openCodeConfig: .jsonc(trailingCommas: true)
@@ -78,7 +81,7 @@ package enum NativeComponentLowering {
       record: record, component: owner.id, request: request,
       occurrences: owner.occurrences, resources: [:], ledger: frozen.ledger, limits: .standard)
     try input.validateProfile()
-    return .init(
+    var lowering = LockedLowering(
       id: id, format: format, inputs: [owner.id], resources: record.resources, deployments: [],
       layout: .init(object: [
         "surface": .init(request.surface.rawValue),
@@ -86,6 +89,10 @@ package enum NativeComponentLowering {
         "occurrences": .init(array: owner.occurrences.map { .init(integer: $0) }),
       ]),
       platform: platform.rawValue, artifacts: [])
+    if let bundleID = linked.hostBundleIDs[request.surface.agent] {
+      lowering.layout.object?["bundleID"] = .init(bundleID)
+    }
+    return lowering
   }
 }
 
@@ -101,6 +108,7 @@ struct ComponentRenderInput {
   let limits: LedgerLimits
   let budget: NativeDocumentBudget
   let inPlugin: Bool
+  var bundleID: String?
   init(
     record: LedgerComponent, component: String, request: NativeComponentRequest,
     occurrences: [Int], resources: [String: URL], ledger: ResolvedLedger, limits: LedgerLimits,

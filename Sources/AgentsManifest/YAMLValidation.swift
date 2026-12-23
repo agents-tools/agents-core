@@ -24,6 +24,12 @@ final class YAMLValidation {
 
   func validate(_ node: YAMLNode) throws {
     try inspect(node, depth: 1)
+    if let legacy = node.pluginCandidates.first(where: { $0.pluginMigration != nil }) {
+      throw source.failure(
+        "manifest.plugin.migration",
+        "Use kind: plugin with mode: host or mode: components for source + path. Run agents manifest migrate to preserve the intended mode.",
+        legacy.range.lowerBound, end: legacy.range.upperBound)
+    }
     if let lifecycle = node.pairs?.first(where: { $0.key.text == "lifecycle" })?.value {
       try validateLifecycle(lifecycle)
     }

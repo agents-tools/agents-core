@@ -6,6 +6,62 @@ import Testing
 
 @Suite("Complete symbolic declarations")
 struct FullDeclarationTests {
+  @Test func standaloneClaudeMigrationRequiresAnExactMarketplaceMapping() throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let environment = RuntimeEnvironment(
+      projectDirectory: root, homeDirectory: root, environment: [:])
+    let store = StateStore(scope: .project, environment: environment)
+    try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+    defer { do { try FileManager.default.removeItem(at: root) } catch { Issue.record(error) } }
+    let manifest = """
+      version: 1
+      components:
+        - {kind: plugin, mode: native, name: tools, source: ".", path: tools, agents: [claude-code]}
+      """
+    try Data(manifest.utf8).write(to: store.declarationURL)
+    let bundle = root.appendingPathComponent("tools/.claude-plugin")
+    try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+    try Data(#"{"name":"tools"}"#.utf8).write(to: bundle.appendingPathComponent("plugin.json"))
+    let before = try FileHash.folderHash(root)
+    #expect(throws: ManifestFailure.self) {
+      try ManifestMigration.migrate(environment: environment, dryRun: false)
+    }
+    #expect(try FileHash.folderHash(root) == before)
+    let market = root.appendingPathComponent(".claude-plugin")
+    try FileManager.default.createDirectory(at: market, withIntermediateDirectories: true)
+    try Data(#"{"name":"team","plugins":[{"name":"tools","source":"./tools"}]}"#.utf8)
+      .write(to: market.appendingPathComponent("marketplace.json"))
+    let preview = try ManifestMigration.migrate(environment: environment)
+    #expect(try Data(contentsOf: store.declarationURL) == Data(manifest.utf8))
+    #expect(preview.changes == 1)
+    _ = try ManifestMigration.migrate(environment: environment, dryRun: false)
+    #expect(try Data(contentsOf: store.declarationURL) == Data(preview.bytes))
+  }
+
+  @Test func pluginMigrationPreservesGroupedAndInlineFormatting() throws {
+    let source = """
+      version: 1
+      components:
+        - kind: 'hostPlugin' # catalog
+          name: example
+          agents: [codex]
+          pluginId: example@catalog
+      groups:
+        tools:
+          components: [{kind: plugin, name: tools, source: ".", path: tools}] # imported
+      """.replacingOccurrences(of: "\n", with: "\r\n")
+    let expected = source.replacingOccurrences(
+      of: "kind: 'hostPlugin'", with: "mode: host\r\n    kind: 'plugin'"
+    ).replacingOccurrences(of: "{kind:", with: "{mode: components, kind:")
+    let migrated = try ManifestMigration.preview(
+      bytes: Array(source.utf8), identity: .init("agents.yaml"))
+    #expect(migrated.changes == 2)
+    #expect(migrated.bytes == Array(expected.utf8))
+    #expect(
+      try ManifestMigration.preview(bytes: migrated.bytes, identity: .init("agents.yaml")).changes
+        == 0)
+  }
+
   @Test(arguments: [0, 101])
   func renamingSourceAtSameIdentityRetargetsAllReferences(_ referenceCount: Int) throws {
     let references = (0..<referenceCount).map {
@@ -220,7 +276,7 @@ struct FullDeclarationTests {
       version: 1
       defaultAgents: []
       sources: {"s": {"path": "missing"}}
-      components: [{"kind": "subagent", "name": "inherited", "description": "d", "prompt": "p"}, {"kind": "subagent", "name": "empty", "description": "d", "prompt": "p", "tools": [], "agents": [], "condition": {"agents": [], "scopes": [], "platforms": []}}, {"kind": "plugin", "name": "all", "path": "plugins/p", "source": "s"}, {"kind": "plugin", "name": "none", "path": "plugins/p", "source": "s", "select": []}]
+      components: [{"kind": "subagent", "name": "inherited", "description": "d", "prompt": "p"}, {"kind": "subagent", "name": "empty", "description": "d", "prompt": "p", "tools": [], "agents": [], "condition": {"agents": [], "scopes": [], "platforms": []}}, {"kind": "plugin", "mode": "components", "name": "all", "path": "plugins/p", "source": "s"}, {"kind": "plugin", "mode": "components", "name": "none", "path": "plugins/p", "source": "s", "select": []}]
       """)
     #expect(declaration.agents == [])
     guard
@@ -229,8 +285,8 @@ struct FullDeclarationTests {
         declaration.components[0],
       case .subagent(_, _, _, _, let emptyTools, let emptyAgents, let emptyCondition, _) =
         declaration.components[1],
-      case .plugin(_, _, _, _, let all, _, _, _, _) = declaration.components[2],
-      case .plugin(_, _, _, _, let none, _, _, _, _) = declaration.components[3]
+      case .plugin(.components(let all)) = declaration.components[2],
+      case .plugin(.components(let none)) = declaration.components[3]
     else {
       Issue.record("unexpected component payload")
       return
@@ -238,7 +294,7 @@ struct FullDeclarationTests {
     #expect(inheritedTools == nil && inheritedAgents == nil && inheritedCondition == nil)
     #expect(emptyTools == [] && emptyAgents == [])
     #expect(emptyCondition == DeclarationCondition(agents: [], scopes: [], platforms: []))
-    #expect(all == nil && none == [])
+    #expect(all.select == nil && none.select == [])
   }
 
   @Test func everyComponentFamilyCanBeEditedAsTypedIntent() throws {
@@ -312,10 +368,12 @@ struct FullDeclarationTests {
         .ignore(name: "i", patterns: ["a"], purpose: .indexing)
       ),
       (
-        "{\"kind\": \"plugin\", \"name\": \"p\", \"path\": \"plugins/p\", \"source\": \"s\"}",
+        "{\"kind\": \"plugin\", \"mode\": \"components\", \"name\": \"p\", \"path\": \"plugins/p\", \"source\": \"s\"}",
         .plugin(
-          name: "p", path: "plugins/p", source: "s", select: [],
-          exclude: [.command(name: "obsolete")])
+          .components(
+            .init(
+              name: "p", path: "plugins/p", source: "s", select: [],
+              exclude: [.command(name: "obsolete")])))
       ),
     ]
     for (component, intended) in cases {
@@ -560,19 +618,22 @@ extension FullDeclarationTests {
       defaultAgents: [codex]
       sources: {pack: {path: ./plugins}}
       components:
-        - {kind: hostPlugin, name: github, pluginId: github@curated, agents: [codex]}
-        - {kind: hostPlugin, name: local, source: pack, path: local, agents: [claude-code, antigravity], enabled: false, claudeScope: local}
+        - {kind: plugin, name: github, pluginId: github@curated, agents: [codex]}
+        - {kind: plugin, mode: host, name: local, source: pack, path: local, agents: [claude-code, antigravity], enabled: false, claudeScope: local}
       """
     let declaration = try projected(input)
     #expect(
       declaration.components == [
-        .hostPlugin(
-          .init(
-            name: "github", selector: .marketplace(pluginId: "github@curated"), agents: [.codex])),
-        .hostPlugin(
-          .init(
-            name: "local", selector: .bundle(source: "pack", path: "local"),
-            agents: [.claudeCode, .antigravity], enabled: false, claudeScope: .local)),
+        .plugin(
+          .host(
+            .init(
+              name: "github", selector: .marketplace(pluginId: "github@curated"), agents: [.codex]))
+        ),
+        .plugin(
+          .host(
+            .init(
+              name: "local", selector: .bundle(source: "pack", path: "local"),
+              agents: [.claudeCode, .antigravity], enabled: false, claudeScope: .local))),
       ])
     let bytes = try #require(try planned(Declaration(), declaration, in: "version: 1\n"))
     #expect(try projected(String(decoding: bytes, as: UTF8.self)) == declaration)
@@ -590,7 +651,7 @@ extension FullDeclarationTests {
         version: 1
         defaultAgents: [codex]
         sources: {pack: {path: ./plugins}}
-        components: [{kind: hostPlugin, name: x, \(fields)}]
+        components: [{kind: plugin, mode: host, name: x, \(fields)}]
         """
       #expect(throws: ManifestFailure.self) { try projected(invalid) }
     }

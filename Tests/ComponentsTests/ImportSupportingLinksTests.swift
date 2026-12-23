@@ -82,7 +82,7 @@ struct ImportSupportingLinksTests {
     let declaration = try f.document(
       """
       version: 1
-      components: [{kind: plugin, name: bundle, source: ".", path: bundle, agents: [claude-code]}]
+      components: [{kind: plugin, mode: components, name: bundle, source: ".", path: bundle, agents: [claude-code]}]
       """)
     let ledger = try ComponentLinker.withLinkedComponents(
       document: declaration, store: f.store, platform: .macOS

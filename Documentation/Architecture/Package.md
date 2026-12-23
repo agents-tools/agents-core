@@ -563,7 +563,7 @@ receipt. Cursor project cleanup verifies Git coordinates and edits project
 settings. The `HostPluginOutcome.uninstalled` case applies to removal
 results, and exhaustive consumer switches need to handle it.
 
-The manifest's `hostPlugin` declaration takes explicit recipients and either
+The [host plugin](../Decisions/UnifiedPlugins.md) declaration takes explicit recipients and either
 a marketplace ID or one source-backed bundle. Local bundle inspection reads a
 checkout, including active exported groups from local producers. Stored bundle
 exports come from a verified snapshot. Existing registrations are
@@ -596,8 +596,7 @@ also changed enablement; first installations report `installed`.
 Cursor user sync publishes real bundle directories under
 `~/.cursor/plugins/local/<id>/`. The user scope journal publishes the copy
 and its separate `~/.agents/cursor-host-plugins.json` ownership receipt
-together. Native component deployment and host sync coordinate on the same
-destination. Host sync does not adopt an existing copy by content equality;
+together. Install and explicit sync share the checkout transaction. Host sync does not adopt an existing copy by content equality;
 it refreshes an owned directory and removes it only if its logical tree and
 executable bits match the last publication. Cursor’s marketplace cache is
 read-only inventory; a cached bundle does not establish enablement.
@@ -605,7 +604,7 @@ read-only inventory; a cached bundle does not establish enablement.
 Cursor project sync edits the selected entry in `.cursor/settings.json` as
 JSONC. Catalog IDs use a bare key or one `marketplace/plugin` key, and sync
 changes only `enabled`. Remote Git bundles use the declaration name as the
-key and record `gitUrl`, an explicitly selected `gitRef` and a non-root
+key and record `gitUrl`, the frozen commit as `gitRef` and a non-root
 `gitPath` when present. The project operation verifies settings, not whether
 Cursor fetched or loaded the bundle. Neither Cursor scope runs vendor commands.
 

@@ -87,7 +87,7 @@ struct ImplicitReadFootprintTests {
     let declaration = Declaration(
       agents: [.claudeCode],
       components: [
-        .plugin(name: "empty", path: "plugins/empty", source: ".", agents: [])
+        .plugin(.components(.init(name: "empty", path: "plugins/empty", source: ".", agents: [])))
       ])
     let report = try UpdateOperations.preview(
       .init(operation: .declaration(declaration)), scope: .user, environment: f.environment)

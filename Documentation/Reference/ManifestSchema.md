@@ -584,51 +584,6 @@ Declare a named collection of context or indexing ignore patterns.
 | `patterns` | yes | sequence of string (at most 10000 items) | Ignore patterns in declaration order, interpreted by the target client for the selected purpose. An empty sequence declares none. |
 | `purpose` |  | `context` / `indexing` | context excludes content from model context; indexing excludes it from indexing. Omission defaults to context; support is checked by the consuming adapter. |
 
-## component_plugin
-
-Declare a plugin resource for native installation or component expansion.
-
-| Field | Required | Shape | Description |
-| --- | --- | --- | --- |
-| `kind` | yes | `plugin` | Selects the plugin component shape. |
-| `agents` |  | sequence of agent (at most 10000 items) | Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients. |
-| `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
-| `native` |  | name → name → NativeValue (at most 10000 properties) (at most 10000 properties) | Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float "1.00" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key. |
-| `name` | yes | string | Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed. |
-| `source` | yes | string | Required source alias, or . for the declaring source, containing the plugin resource. |
-| `path` | yes | string | Required safe relative plugin resource path within the selected source. |
-| `mode` |  | `native` / `components` | components (the default) expands plugin members. native installs the vendor plugin for exactly one explicit recipient and forbids select and nonempty exclude. |
-| `select` |  | sequence of `skills` / `instructions` / `mcpServer` / `hook` / `subagent` / `command` / `lspServer` / `permissions` / `ignore` / `plugin` (at most 10000 items) | Component kinds to include during components-mode expansion. Omission leaves kinds unrestricted; an empty sequence selects none. Duplicate kinds are errors. |
-| `exclude` |  | sequence of componentReference (at most 10000 items) | Typed individual members removed from components-mode expansion. Omission or an empty sequence excludes none. Each kind/name pair must be unique. |
-
-## component_hostPluginID
-
-Declare a plugin for explicit host synchronization.
-
-| Field | Required | Shape | Description |
-| --- | --- | --- | --- |
-| `kind` | yes | `hostPlugin` | Selects a plugin managed by an explicit host synchronization. |
-| `name` | yes | string | Symbolic name of the declaration. |
-| `agents` | yes | sequence of agent (exactly 1 item) | One explicit recipient for the marketplace plugin. |
-| `enabled` |  | boolean | Desired host enablement. Omission defaults to true. |
-| `claudeScope` |  | `user` / `project` / `local` | Claude Code scope. Omission uses the selected agents scope. |
-| `pluginId` | yes | string | Host plugin ID. |
-| `marketplace` |  | string | Optional marketplace URL or path. |
-
-## component_hostPluginBundle
-
-Declare a plugin for explicit host synchronization.
-
-| Field | Required | Shape | Description |
-| --- | --- | --- | --- |
-| `kind` | yes | `hostPlugin` | Selects a plugin managed by an explicit host synchronization. |
-| `name` | yes | string | Symbolic name of the declaration. |
-| `agents` | yes | sequence of agent (1 to 10000 items) | One or more explicit recipients for the bundle. |
-| `enabled` |  | boolean | Desired host enablement. Omission defaults to true. |
-| `claudeScope` |  | `user` / `project` / `local` | Claude Code scope. Omission uses the selected agents scope. |
-| `source` | yes | string | Source alias containing the plugin bundle. |
-| `path` | yes | string | Relative path to one plugin directory. |
-
 ## component
 
 One component declaration, selected by its required kind. All fields are checked even when the component is inactive; target-client support is evaluated by the consuming operation.
@@ -675,11 +630,11 @@ component_plugin
 
 ### Alternative 11
 
-component_hostPluginID
+component_pluginID
 
 ### Alternative 12
 
-component_hostPluginBundle
+component_pluginBundle
 
 ## use
 
@@ -702,3 +657,46 @@ A reusable group of direct components and nested uses. Definition alone does not
 | `components` |  | sequence of component (at most 10000 items) | Direct components retained in declaration order. Omission or an empty sequence contributes none. |
 | `uses` |  | sequence of use (at most 10000 items) | Nested group uses expanded in declaration order. Omission or an empty sequence references none. |
 | `condition` |  | condition | Restrictions intersected with each importing use and nested component/section condition. Omission imposes no additional restriction. |
+
+## component_plugin
+
+| Field | Required | Shape | Description |
+| --- | --- | --- | --- |
+| `kind` | yes | `plugin` |  |
+| `name` | yes | string | Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed. |
+| `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
+| `source` | yes | string | Source alias or . for the declaring source. |
+| `path` | yes | string | Relative plugin directory under the selected source. |
+| `mode` | yes | `components` | Expand selected members. |
+| `agents` |  | sequence of agent (at most 10000 items) | Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients. |
+| `native` |  | name → name → NativeValue (at most 10000 properties) (at most 10000 properties) | Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float "1.00" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key. |
+| `select` |  | sequence of `skills` / `instructions` / `mcpServer` / `hook` / `subagent` / `command` / `lspServer` / `permissions` / `ignore` / `plugin` (at most 10000 items) | Omission includes all kinds. An empty list selects none. |
+| `exclude` |  | sequence of componentReference (at most 10000 items) |  |
+
+## component_pluginID
+
+| Field | Required | Shape | Description |
+| --- | --- | --- | --- |
+| `kind` | yes | `plugin` |  |
+| `name` | yes | string | Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed. |
+| `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
+| `mode` |  | `host` | Required for bundles. A pluginId implies host mode. |
+| `enabled` |  | boolean | Desired host enablement. Defaults to true. |
+| `claudeScope` |  | `user` / `project` / `local` |  |
+| `agents` | yes | sequence of `codex` / `claude-code` / `cursor` / `antigravity` / `gemini-cli` (exactly 1 item) |  |
+| `pluginId` | yes | string |  |
+| `marketplace` |  | string |  |
+
+## component_pluginBundle
+
+| Field | Required | Shape | Description |
+| --- | --- | --- | --- |
+| `kind` | yes | `plugin` |  |
+| `name` | yes | string | Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed. |
+| `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
+| `mode` | yes | `host` | Required for bundles. A pluginId implies host mode. |
+| `enabled` |  | boolean | Desired host enablement. Defaults to true. |
+| `claudeScope` |  | `user` / `project` / `local` |  |
+| `source` | yes | string | Source alias or . for the declaring source. |
+| `path` | yes | string | Relative plugin directory under the selected source. |
+| `agents` | yes | sequence of `codex` / `claude-code` / `cursor` / `antigravity` / `gemini-cli` (1 to 10000 items) |  |

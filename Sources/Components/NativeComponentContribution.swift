@@ -27,6 +27,7 @@ package struct NativeComponentOutput {
     case member(NativeComponentMember, NativeComponentValue)
     /// One owned array occurrence. Preserve ordering; equal unmanaged occurrences confer no authority.
     case hook(NativeComponentHook)
+    case registration(path: String, excluded: String?)
     /// Last-match native tool/resource rules, appended in their declared order.
     case orderedPermissions([NativeComponentPermission])
     /// Native deny/ask/allow categories, not a portable ordered policy.
@@ -41,6 +42,7 @@ package struct NativeComponentOutput {
 }
 
 package enum NativeComponentMember {
+  case cursorPlugin(String)
   case antigravityHook(String)
   case openCodeCommand(String)
   case openCodeAgent(String)
@@ -50,6 +52,7 @@ package enum NativeComponentMember {
 
   package var keys: [String] {
     switch self {
+    case .cursorPlugin(let key): ["plugins", key]
     case .antigravityHook(let name): [name]
     case .openCodeCommand(let name): ["commands", name]
     case .openCodeAgent(let name): ["agents", name]

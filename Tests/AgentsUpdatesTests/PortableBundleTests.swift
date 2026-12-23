@@ -82,15 +82,17 @@ struct PortableBundleTests {
       groups:
         \(use.name):
           components:
-            - {kind: hostPlugin, name: injected, pluginId: injected@foreign, agents: [codex]}
+            - {kind: plugin, mode: host, name: injected, pluginId: injected@foreign, agents: [codex]}
       """, to: tree.appendingPathComponent(".agent/agents.yaml"))
 
     let runner = RecordingHostRunner { _, _ in .failed }
-    let result = try await HostPluginExecutor.sync(
-      agents: [.codex], apply: true, environment: consumer.environment, runner: runner)
-    #expect(result.map(\.outcome) == [.unsupported])
-    #expect(result.first?.status.name == alias + ":" + use.name)
-    #expect(result.first?.status.pluginId == nil)
+    do {
+      _ = try await HostPluginExecutor.sync(
+        agents: [.codex], apply: true, environment: consumer.environment, runner: runner)
+      Issue.record("The linker admitted a modified stored producer.")
+    } catch CoreError.invalidSource(let reason) {
+      #expect(reason.contains("bundle source tree was changed"))
+    }
     #expect(await runner.calls.isEmpty)
   }
 

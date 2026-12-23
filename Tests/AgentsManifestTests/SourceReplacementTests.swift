@@ -21,7 +21,7 @@ struct SourceReplacementTests {
         - {kind: lspServer, name: language, run: {executable: ./original, executableSource: original}, languages: {".original": original}}
         - {kind: command, name: command, description: original, prompt: {file: {path: original, source: original}}}
         - {kind: subagent, name: agent, description: original, prompt: {file: {path: original, source: original}}}
-        - {kind: plugin, name: plugin, path: original, source: original}
+        - {kind: plugin, mode: components, name: plugin, path: original, source: original}
       groups:
         unused:
           components:

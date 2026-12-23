@@ -10,6 +10,7 @@ This directory holds durable decision records for `skill-cli`.
 - `SPMInspiredRegistry.md`: SPM-inspired first-party skill registry schema
 - `SwiftStyleFlagSurface.md`: Swift-style canonical flag spelling for
   install/list/remove/update
+- [Unified plugins](UnifiedPlugins.md) covers plugin modes and host ownership.
 - `YAMLManifest.md`: YAML authoring, bounded parsing and lossless source edits
 - `SwiftManifest.md`: superseded frontend decision, retained as history
 - `AgentComponents.md`: component model, capability registry, input adapters

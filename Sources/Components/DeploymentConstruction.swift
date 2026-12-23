@@ -35,8 +35,15 @@ package enum DeploymentConstruction {
     for lowering in ledger.lowerings where lowering.format.hasSuffix("-components@1") {
       let input = try NativeComponentLayoutsV1.input(lowering, ledger: ledger, limits: .standard)
       let scope = input.request.scope
-      let name = input.record.name
+      let name = input.bundleID ?? input.record.name
       switch (input.request.surface, input.record.kind) {
+      case (.antigravity, "plugin"):
+        result.insert(.antigravityPluginsProject)
+        if let id = try HostPluginLayout.copyID(input) {
+          result.insert(try .named(.antigravityLocalPlugin, scope: scope, name: id))
+        }
+      case (.cursorEditor, "plugin") where scope == .project:
+        result.insert(.cursorSettingsProject)
       case (.antigravity, "hook"):
         result.insert(scope == .project ? .antigravityHooksProject : .antigravityHooksUser)
       case (.claudeCode, "command"):
@@ -195,6 +202,10 @@ package enum DeploymentConstruction {
     case .cursorCommand: return try .file(.cursorCommand, scope: request.scope, relativePath: path)
     case .cursorAgent: return try .file(.cursorAgent, scope: request.scope, relativePath: path)
     case .claudeSkillPlugin: return try .named(.claudeSkillPlugin, scope: request.scope, name: path)
+    case .cursorSettings: return .cursorSettingsProject
+    case .antigravityPlugins: return .antigravityPluginsProject
+    case .antigravityLocalPlugin:
+      return try .named(.antigravityLocalPlugin, scope: request.scope, name: path)
     case .cursorLocalPlugin: return try .named(.cursorLocalPlugin, scope: request.scope, name: path)
     case .geminiExtension: return try .named(.geminiExtension, scope: request.scope, name: path)
     case .claudeSettings: return project ? .claudeSettingsProject : .claudeSettingsUser
@@ -271,6 +282,18 @@ package enum DeploymentConstruction {
         continue
       }
       for agent in original.recipients.sorted(by: { $0.rawValue < $1.rawValue }) {
+        if case .declaration(.plugin(.host(let spec))) = original.payload {
+          if agent == .geminiCLI && scope != .user {
+            throw CoreError.unsupported("Gemini CLI extensions require --scope user.")
+          }
+          if scope == .user, agent == .cursor || agent == .geminiCLI,
+            case .marketplace = spec.selector
+          {
+            throw CoreError.unsupported("Use source + path for a \(agent.rawValue) user bundle.")
+          }
+          guard HostPluginSpec.usesFileTransaction(agent: agent, scope: scope) else { continue }
+          if scope == .user && !spec.enabled { continue }
+        }
         let component = try direct(original, ledger: ledger, agent: agent)
         guard !component.origins.isEmpty else { continue }
         let surface = surface(agent)
