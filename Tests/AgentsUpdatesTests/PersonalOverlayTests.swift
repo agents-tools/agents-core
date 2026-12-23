@@ -212,3 +212,108 @@ extension PersonalOverlayTests {
     #expect(try store.readCheckoutState()?.deploymentOwners.isEmpty == true)
   }
 }
+
+extension PersonalOverlayTests {
+  @Test(arguments: [false, true])
+  func userRelativeProfileBundleInstallsAndRetires(profileSource: Bool) throws {
+    let f = try HostPluginFixture()
+    try FixtureGit.initialize(f.project)
+    let env = f.environment
+    let store = StateStore(scope: .project, environment: env)
+    try f.write("{}", at: f.root.appendingPathComponent("pack/review/plugin.json"))
+    let source = "sources: {pack: {path: ../../pack}}"
+    try f.declare(
+      """
+      \(profileSource ? "" : source)
+      profiles:
+        work:
+          when: {path: ["**"]}
+          \(profileSource ? source : "")
+          components: [{kind: plugin, mode: host, name: review, source: pack, path: review, agents: [antigravity]}]
+      """, scope: .user)
+    let destination = f.project.appendingPathComponent(".agents/local-plugins/review")
+    _ = try UpdateOperations.restore(environment: env)
+    #expect(
+      try String(contentsOf: destination.appendingPathComponent("plugin.json"), encoding: .utf8)
+        == "{}")
+    let previews = try HostPluginExecutor.preview(agents: [.antigravity], environment: env)
+    #expect(previews.first?.status.drift == .current)
+    try f.declare("profiles: {}", scope: .user)
+    _ = try UpdateOperations.restore(environment: env)
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    #expect(!FileManager.default.fileExists(atPath: store.resolvedURL.path))
+    #expect(!FileManager.default.fileExists(atPath: store.localDeclarationURL.path))
+  }
+
+  @Test func linkedOverlayPreservesPrimaryAndCheckoutRoots() async throws {
+    let f = try HostPluginFixture()
+    try FixtureGit.initialize(f.project)
+    try FixtureGit.run(f.project, ["commit", "--allow-empty", "-m", "fixture"])
+    let linked = f.root.appendingPathComponent("linked")
+    try FixtureGit.run(f.project, ["worktree", "add", "--detach", linked.path])
+    var env = f.environment
+    env.projectDirectory = linked
+    let primary = StateStore(scope: .project, environment: f.environment)
+    try f.write("{}", at: f.project.appendingPathComponent("pack/review/plugin.json"))
+    try f.write("{}", at: linked.appendingPathComponent("checkout/plugin.json"))
+    try f.write(
+      """
+      version: 1
+      sources: {pack: {path: ./pack}}
+      components: [{kind: plugin, mode: host, name: review, source: pack, path: review, agents: [antigravity]}]
+      """, at: primary.localDeclarationURL)
+    _ = try UpdateOperations.restore(environment: env)
+    #expect(
+      FileManager.default.fileExists(
+        atPath: linked.appendingPathComponent(".agents/local-plugins/review/plugin.json").path))
+    let added = try await HostPluginExecutor.add(
+      .init(
+        selector: .bundle(source: ".", path: "checkout"), agents: [.antigravity], name: "checkout"),
+      environment: env, localOverlay: true)
+    #expect(added.ok)
+    let status = try HostPluginExecutor.inspect(
+      agents: [.antigravity], environment: env, includeUnmanaged: false)
+    #expect(status.count == 2)
+    #expect(status.allSatisfy { $0.drift == .current })
+    let authored = try String(contentsOf: primary.localDeclarationURL, encoding: .utf8)
+    #expect(authored.contains("path: ./pack"))
+    #expect(!authored.contains(f.root.path))
+  }
+}
+
+extension PersonalOverlayTests {
+  @Test func localEditKeepsUserAndProjectAliasesWithIdenticalSpellingDistinct() throws {
+    let f = try HostPluginFixture()
+    try FixtureGit.initialize(f.project)
+    let env = f.environment
+    let store = StateStore(scope: .project, environment: env)
+    let user = StateStore(scope: .user, environment: env)
+    try f.declare("sources: {shared: {path: ./pack}}", scope: .user)
+    try f.declare("sources: {repo: {path: ./pack}}")
+    try f.skill(
+      path: user.directory.appendingPathComponent("pack/skills/demo"), name: "demo",
+      description: "User skill")
+    try f.write("{}", at: f.project.appendingPathComponent("pack/review/plugin.json"))
+    try f.write(
+      """
+      version: 1
+      components: [{kind: plugin, mode: host, name: review, source: repo, path: review, agents: [antigravity]}]
+      """, at: store.localDeclarationURL)
+    _ = try SkillOperations.add(
+      .init(
+        source: "shared", agents: [.codex], skillNames: ["demo"], mode: .copy, environment: env),
+      localOverlay: true)
+    _ = try UpdateOperations.restore(environment: env)
+    let skills = try SkillOperations.listManaged(environment: env)
+    #expect(skills.first?.isInstalled == true)
+    let statuses = try HostPluginExecutor.inspect(
+      agents: [.antigravity], environment: env, includeUnmanaged: false)
+    #expect(statuses.first?.drift == .current)
+    let authored = try String(contentsOf: store.localDeclarationURL, encoding: .utf8)
+    #expect(!authored.contains("sources:"))
+    #expect(!authored.contains(f.root.path))
+    try SkillOperations.remove(skillNames: ["demo"], environment: env, localOverlay: true)
+    #expect(try SkillOperations.listManaged(environment: env).isEmpty)
+    #expect(!FileManager.default.fileExists(atPath: store.resolvedURL.path))
+  }
+}

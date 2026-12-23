@@ -14,23 +14,18 @@ extension ReconcilePlanStage.Deployment {
     let roots = scope.roots
     let prior = scope.state?.appliedLedger ?? ResolvedLedger()
     let binding = DocumentIdentity(scope.overlay.report.localOverlayPath.path)
-    let bytes =
-      try DeclarationEditPlan.bytes(
-        replacing: Declaration(), with: candidate, in: nil, identity: binding,
-        environment: environment, role: .localOverlay) ?? Array("version: 1\n".utf8)
-    let document = try DeclarationDocument(bytes: bytes, identity: binding, role: .localOverlay)
     let impact = try LedgerImpact(
       ledger: prior, roots: roots, kinds: [], names: [], updating: false)
     let platform = EffectivePlan.platform
     let policy = scope.sourcePolicy.effective
     let organizationPolicy = scope.organizationPolicy
     return try ComponentLinker.withLinkedComponents(
-      document: document, store: store, platform: platform,
+      declaration: candidate, identity: binding, role: .localOverlay, store: store,
+      platform: platform,
       preserving: intent.restoring ? impact.pins : [:],
       directPins: intent.restoring ? impact.directPins : [:], retaining: prior,
       sourcePolicy: policy, organization: organization.evaluator,
-      admitOrganization: organizationPolicy.admit, acquisitions: acquisitions,
-      projected: candidate
+      admitOrganization: organizationPolicy.admit, acquisitions: acquisitions
     ) { linked, session in
       let locations = try GraphLinkStage.sourceLocations(
         linked, declaration: candidate, store: store)

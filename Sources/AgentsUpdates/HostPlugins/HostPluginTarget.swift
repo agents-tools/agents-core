@@ -87,22 +87,14 @@ struct HostPluginTarget: Sendable {
     var targets = try linkedTargets()
     func linkedTargets() throws -> [Self] {
       let identity = DocumentIdentity(store.declarationURL.path)
-      let bytes =
-        try DeclarationEditPlan.bytes(
-          replacing: Declaration(), with: declaration,
-          in: nil, identity: identity, environment: environment, role: store.manifestRole)
-        ?? Array("version: 1\n".utf8)
-      let document = try DeclarationDocument(
-        bytes: bytes, identity: identity, role: store.manifestRole)
       let policy = try SourcePolicySnapshot(store: store)
       let impact = try LedgerImpact(
         ledger: ledger, roots: store.ledgerRoots(recordedIn: ledger),
         kinds: [], names: [], updating: false)
       return try ComponentLinker.withLinkedComponents(
-        document: document, store: store,
+        declaration: declaration, identity: identity, role: store.manifestRole, store: store,
         platform: platform, preserving: impact.pins, directPins: impact.directPins,
-        retaining: ledger, sourcePolicy: policy.effective, inspectingHostPlugins: true,
-        projected: declaration
+        retaining: ledger, sourcePolicy: policy.effective, inspectingHostPlugins: true
       ) { graph, _ in
         var result: [Self] = []
         var indices = Array(declaration.components.indices)

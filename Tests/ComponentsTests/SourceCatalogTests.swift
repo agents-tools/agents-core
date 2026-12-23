@@ -16,6 +16,19 @@ struct SourceCatalogTests {
       store: fixture.store, platform: .macOS, importing: document)
   }
 
+  @Test func catalogLinksUsingTheSourceDeclaringDirectory() throws {
+    let fixture = try LinkFixture()
+    try fixture.skill("review", at: fixture.home.appendingPathComponent("pack"))
+    let source = SourceDeclaration(
+      kind: .local, location: "./pack",
+      environment: .init(projectDirectory: fixture.home, homeDirectory: fixture.home))
+    let catalog = try Components.SourceCatalog.inspect(
+      alias: "producer", source: source, store: fixture.store, platform: .macOS)
+    let choice = try #require(catalog.choices.first)
+    #expect(choice.unavailableReason == nil)
+    #expect(choice.graph?.components.first?.key.name == "review")
+  }
+
   @Test func directMembersAndSymbolicGroupsHaveCompleteCapturedEffects() throws {
     let fixture = try LinkFixture()
     try fixture.skill("demo", at: fixture.project, restrictions: "agents: [codex]\n")

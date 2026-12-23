@@ -5,6 +5,47 @@ import Foundation
 /// Links symbolic declarations to exact, ordered contributions. The caller owns the read lock
 /// and consumes borrowed resources inside `withLinkedComponents`; no state is published here.
 package enum ComponentLinker {
+  /// Build a source map for a typed graph spanning several authoring roots.
+  /// Only the synthetic document needs absolute coordinates. The linker consumes
+  /// the original declaration, including each alias's declaring environment.
+  static func linkingDocument(
+    for declaration: Declaration, identity: DocumentIdentity, store: StateStore, role: ManifestRole
+  ) throws -> DeclarationDocument {
+    let environment = store.environment
+    var syntax = declaration
+    for index in syntax.sourceDeclarations.indices {
+      let source = syntax.sourceDeclarations[index].source
+      guard source.kind == .local, source.environment != nil else { continue }
+      syntax.sourceDeclarations[index].source.location =
+        source.localURL(environment: environment).path
+    }
+    let bytes =
+      try DeclarationEditPlan.bytes(
+        replacing: Declaration(), with: syntax, in: nil, identity: identity,
+        environment: environment, role: role) ?? Array("version: 1\n".utf8)
+    return try DeclarationDocument(bytes: bytes, identity: identity, role: role)
+  }
+
+  package static func withLinkedComponents<T>(
+    declaration: Declaration, identity: DocumentIdentity, role: ManifestRole,
+    store: StateStore, platform: DeclarationPlatform,
+    preserving pins: [String: SourceRevision], directPins: [ComponentKey: SourceRevision],
+    retaining ledger: ResolvedLedger, sourcePolicy: EffectiveSourcePolicy,
+    organization: OrganizationPolicyEvaluator = .init(chains: []),
+    admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
+    acquisitions: GitAcquisitionCaptures? = nil, inspectingHostPlugins: Bool = false,
+    _ body: (LinkedComponents, SourceResolutionSession) throws -> T
+  ) throws -> T {
+    let document = try linkingDocument(
+      for: declaration, identity: identity, store: store, role: role)
+    return try withLinkedComponents(
+      document: document, store: store, platform: platform, preserving: pins,
+      directPins: directPins, retaining: ledger, sourcePolicy: sourcePolicy,
+      organization: organization, admitOrganization: admitOrganization,
+      acquisitions: acquisitions, inspectingHostPlugins: inspectingHostPlugins,
+      projected: declaration, budget: LinkBudget(), body)
+  }
+
   package static func withLinkedComponents<T>(
     document: DeclarationDocument, store: StateStore, platform: DeclarationPlatform,
     preserving pins: [String: SourceRevision] = [:],
@@ -14,7 +55,6 @@ package enum ComponentLinker {
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
     instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
-    projected: Declaration? = nil,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
     try withLinkedComponents(
@@ -23,7 +63,6 @@ package enum ComponentLinker {
       organization: organization, admitOrganization: admitOrganization,
       stagedLocalSources: stagedLocalSources, acquisitions: acquisitions,
       instructionsOnly: instructionsOnly, inspectingHostPlugins: inspectingHostPlugins,
-      projected: projected,
       budget: LinkBudget(), body)
   }
 
