@@ -180,9 +180,9 @@ extension BundleOperations {
 extension BundleInstallation {
   fileprivate func importRequest(
     replace: Bool, marketplace: (package: VerifiedMarketplacePackage, name: String)?
-  ) throws -> UpdateRequest {
-    var request = UpdateRequest(replace: replace)
-    request.bundleInstallation = self
+  ) throws -> ExecutionIntent {
+    let request = ExecutionIntent.edit(
+      .init(payload: .bundle(self), filter: .init()), options: .init(replace: replace))
     guard let marketplace else { return request }
     return try marketplace.package.bindingImport(
       request, as: marketplace.name, sourceAliases: members.map(\.alias))

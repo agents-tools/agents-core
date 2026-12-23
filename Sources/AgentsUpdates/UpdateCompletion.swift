@@ -18,7 +18,7 @@ extension UpdateOperations {
   /// Returns only after the synchronous closure, source lifetime and outer scope cleanup end.
   /// UI consumers reprepare and compare the displayed fingerprint inside this closure.
   public static func perform<Value>(
-    _ request: UpdateRequest = UpdateRequest(), scope: InstallScope = .project,
+    _ request: ExecutionIntent = .update(), scope: InstallScope = .project,
     environment: RuntimeEnvironment = RuntimeEnvironment(),
     bindingProvider: (any RuntimeBindingProvider)? = nil,
     _ body: (PreparedUpdate) throws -> Value
@@ -29,7 +29,7 @@ extension UpdateOperations {
   }
 
   package static func perform<Value>(
-    _ request: UpdateRequest = UpdateRequest(), scope: InstallScope = .project,
+    _ request: ExecutionIntent = .update(), scope: InstallScope = .project,
     environment: RuntimeEnvironment = RuntimeEnvironment(),
     bindingProvider: (any RuntimeBindingProvider)? = nil,
     checkpoint: @escaping (String) throws -> Void,

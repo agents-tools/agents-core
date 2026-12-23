@@ -33,7 +33,7 @@ struct NativeCompositionIntegrationTests {
     let current = try UpdateOperations.inspect(environment: f.environment)
     let selection = try #require(current.components.first?.selection)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [selection]), environment: f.environment
+      .remove(.init(selections: [selection])), environment: f.environment
     ) { try $0.apply() }
     #expect(try UpdateOperations.inspect(environment: f.environment).components.isEmpty)
   }
@@ -57,7 +57,7 @@ struct NativeCompositionIntegrationTests {
     let inspection = try UpdateOperations.inspect(environment: f.environment)
     #expect(inspection.deployments.filter { $0.location == config }.count == 2)
     let role = try #require(inspection.components.first { $0.kind == .subagent })
-    let request = UpdateRequest(operation: .remove, selections: [role.selection])
+    let request = ExecutionIntent.remove(.init(selections: [role.selection]))
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
       try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)
@@ -87,7 +87,7 @@ struct NativeCompositionIntegrationTests {
     #expect((value?["permissions"] as? [String: Any])?["deny"] as? [String] == ["Bash(rm *)"])
     let inspected = try UpdateOperations.inspect(environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(inspected.components.first?.selection)]),
+      .remove(.init(selections: [try #require(inspected.components.first?.selection)])),
       environment: f.environment
     ) { try $0.apply() }
     let after = try JSONSerialization.jsonObject(with: Data(contentsOf: settings)) as? [String: Any]
@@ -109,7 +109,7 @@ struct NativeCompositionIntegrationTests {
     #expect(try String(contentsOf: file, encoding: .utf8).hasPrefix(custom))
     let current = try UpdateOperations.inspect(environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(current.components.first?.selection)]),
+      .remove(.init(selections: [try #require(current.components.first?.selection)])),
       environment: f.environment
     ) { try $0.apply() }
     #expect(try String(contentsOf: file, encoding: .utf8) == custom)
@@ -152,7 +152,7 @@ extension NativeCompositionIntegrationTests {
     #expect(try FileHash.executableFlags(deployment.location) == flags)
     try f.write("Unmanaged child", to: deployment.location.appendingPathComponent("user-child"))
     let removed = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
+      .remove(.init(selections: [try #require(snapshot.components.first?.selection)])),
       scope: .user, environment: f.environment
     ) { try $0.apply() }
     #expect(removed.report.driftedOrphans.map(\.path) == [deployment.location.path])
@@ -192,7 +192,7 @@ extension NativeCompositionIntegrationTests {
     _ = try f.apply()
     let snapshot = try UpdateOperations.inspect(environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
+      .remove(.init(selections: [try #require(snapshot.components.first?.selection)])),
       environment: f.environment
     ) { try $0.apply() }
     let object = try JSONSerialization.jsonObject(with: Data(contentsOf: config)) as? [String: Any]
@@ -249,7 +249,7 @@ extension NativeCompositionIntegrationTests {
     #expect(try snapshot.deployments.map { try Data(contentsOf: $0.location) } == before)
     #expect(try Data(contentsOf: f.store.resolvedURL) == locked)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
+      .remove(.init(selections: [try #require(snapshot.components.first?.selection)])),
       scope: scope, environment: f.environment
     ) { try $0.apply() }
     #expect(
@@ -286,7 +286,8 @@ extension NativeCompositionIntegrationTests {
     _ = try UpdateOperations.withPreparedUpdate(
       environment: f.environment, bindingProvider: InitialBindings()
     ) { try $0.apply() }
-    let request = UpdateRequest(operation: .declaration(declaration("After.")), kinds: [.subagent])
+    let request = ExecutionIntent.edit(
+      .declaration(declaration("After."), filter: .init(kinds: [.subagent])))
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     #expect(
       !String(decoding: try JSONEncoder().encode(preview), as: UTF8.self).contains(

@@ -170,7 +170,7 @@ struct UpdateReportingTests {
     _ = try SkillOperations.updateInstalled(environment: fixture.environment, apply: true)
     let partial = try #require(
       UpdateOperations.preview(
-        UpdateRequest(operation: .remove, kinds: [.skills], names: ["demo"], agents: [.codex]),
+        ExecutionIntent.remove(.init(kinds: [.skills], names: ["demo"], agents: [.codex])),
         environment: fixture.environment
       ).skills.first)
     #expect(partial.changes.isEmpty)

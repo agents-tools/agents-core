@@ -189,10 +189,11 @@ extension HostPluginExecutor {
     }
     if request.cleanup != .unmanage, removed.contains(.geminiCLI) {
       let digest = try store.declarationDocument(prepared: baseline)?.digest
-      let update = UpdateRequest(
-        operation: .declaration(next), kinds: [.plugin],
-        names: [declaration.name], agents: [.geminiCLI], pruneObsolete: true,
-        expectedDeclarationDigest: digest)
+      let update = ExecutionIntent.edit(
+        .declaration(
+          next, expectedDeclarationDigest: digest,
+          filter: .init(kinds: [.plugin], names: [declaration.name], agents: [.geminiCLI])),
+        options: .init(pruneObsolete: true))
       _ = try UpdateOperations.withPreparedUpdate(update, scope: scope, environment: environment) {
         try $0.apply()
       }

@@ -2888,7 +2888,7 @@ extension HostPluginExecutorTests {
     let receiptBefore = try Data(contentsOf: fixture.cursorReceipt)
     try fixture.write("beta v2\n", at: betaSource.appendingPathComponent("commands/b.md"))
     _ = try UpdateOperations.withPreparedUpdate(
-      UpdateRequest(kinds: [.plugin], names: ["beta"]), scope: .user,
+      ExecutionIntent.update(.init(kinds: [.plugin], names: ["beta"])), scope: .user,
       environment: fixture.environment
     ) {
       try $0.apply()

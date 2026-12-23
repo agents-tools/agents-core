@@ -259,8 +259,7 @@ struct CursorInstructionTests {
     } else {
       try expectInterruptedMove(
         f, obsolete: markdown, destination: emitted,
-        request: .init(
-          kinds: [.instructions]))
+        request: .update(.init(kinds: [.instructions])))
       let applied = try update(f, apply: true)
       #expect(
         applied.targets.contains {
@@ -289,7 +288,8 @@ struct CursorInstructionTests {
     #expect(preview.conflicts.isEmpty)
     var declaration = try f.store().loadDeclaration()
     try declaration.updateInstructions { $0?.agents = agents }
-    let request = UpdateRequest(operation: .declaration(declaration), kinds: [.instructions])
+    let request = ExecutionIntent.edit(
+      .declaration(declaration, filter: .init(kinds: [.instructions])))
     if edited {
       try expectPreserved(f, obsolete: obsolete, destination: destination, request: request)
       return
@@ -303,7 +303,7 @@ struct CursorInstructionTests {
   }
 
   private func expectInterruptedMove(
-    _ f: InstructionFixture, obsolete: URL, destination: URL, request: UpdateRequest
+    _ f: InstructionFixture, obsolete: URL, destination: URL, request: ExecutionIntent
   ) throws {
     let bytes = try Data(contentsOf: obsolete)
     let lock = try Data(contentsOf: f.store().resolvedURL)
@@ -340,7 +340,7 @@ struct CursorInstructionTests {
 
   private func expectPreserved(
     _ f: InstructionFixture, obsolete: URL, destination: URL,
-    request: UpdateRequest = UpdateRequest(kinds: [.instructions])
+    request: ExecutionIntent = ExecutionIntent.update(.init(kinds: [.instructions]))
   ) throws {
     let edited = try Data(contentsOf: obsolete) + Data("Handwritten changes.\n".utf8)
     try edited.write(to: obsolete)

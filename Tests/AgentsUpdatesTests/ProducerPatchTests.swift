@@ -335,7 +335,7 @@ struct ProducerPatchTests {
           select: .names(["demo"]), path: "payload/skills/demo", agents: [.claudeCode], mode: .copy)
       ))
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .declaration(declaration)), environment: consumer.environment
+      .edit(.declaration(declaration)), environment: consumer.environment
     ) { try $0.apply() }
     let copy = consumer.target(.claudeCode)
     try consumer.write("edited\n", to: copy.appendingPathComponent("run.sh"))

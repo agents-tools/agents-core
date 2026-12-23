@@ -166,7 +166,8 @@ struct AntigravityInstructionTests {
 
     try FileManager.default.removeItem(at: legacy)
     try f.write("Handwritten collision", to: rule.url)
-    let replace = UpdateRequest(kinds: [.instructions], replace: true)
+    let replace = ExecutionIntent.update(
+      .init(kinds: [.instructions]), options: .init(replace: true))
     let collision = try UpdateOperations.preview(replace, scope: .user, environment: f.environment)
     #expect(collision.instructions.targets.first?.foreign == true)
     #expect(collision.instructions.conflicts.contains { $0.contains(rule.url.lastPathComponent) })
@@ -342,7 +343,7 @@ struct AntigravityInstructionTests {
   }
 
   private func apply(
-    _ f: UpdateFixture, request: UpdateRequest = UpdateRequest(), preview: CombinedUpdateReport
+    _ f: UpdateFixture, request: ExecutionIntent = .update(), preview: CombinedUpdateReport
   ) throws {
     _ = try UpdateOperations.withPreparedUpdate(request, scope: .user, environment: f.environment) {
       try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)
@@ -405,7 +406,7 @@ extension AntigravityInstructionTests {
       try FileManager.default.attributesOfItem(atPath: f.store.resolvedURL.path)[.systemFileNumber]
       as? NSNumber
     for kind in [DeclaredComponentKind.skills, .instructions] {
-      let request = UpdateRequest(kinds: [kind])
+      let request = ExecutionIntent.update(.init(kinds: [kind]))
       let preview = try UpdateOperations.preview(request, scope: .user, environment: f.environment)
       #expect(preview.hasChanges == (kind == .instructions))
       try apply(f, request: request, preview: preview)
@@ -454,7 +455,7 @@ extension AntigravityInstructionTests {
         run: .init(executable: "never-run", environment: ["TOKEN": .secret("token")]),
         agents: [.claudeCode]))
     try f.store.save(declaration: declaration, ledger: ResolvedLedger())
-    func update(_ request: UpdateRequest = UpdateRequest()) throws {
+    func update(_ request: ExecutionIntent = .update()) throws {
       _ = try UpdateOperations.withPreparedUpdate(
         request, scope: .user, environment: f.environment, bindingProvider: Bindings()
       ) { try $0.apply() }
@@ -472,7 +473,7 @@ extension AntigravityInstructionTests {
     }
     try FileManager.default.removeItem(at: settings)
 
-    let hookOnly = UpdateRequest(kinds: [.hook])
+    let hookOnly = ExecutionIntent.update(.init(kinds: [.hook]))
     try update(hookOnly)
     let current = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     let hook = try #require(current.components.first { $0.kind == .hook })
@@ -500,7 +501,7 @@ extension AntigravityInstructionTests {
     #expect(try lockInode() == inode)
 
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [hook.selection]), scope: .user,
+      .remove(.init(selections: [hook.selection])), scope: .user,
       environment: f.environment
     ) { try $0.apply() }
     let remaining = try UpdateOperations.inspect(scope: .user, environment: f.environment)
@@ -555,12 +556,12 @@ extension AntigravityInstructionTests {
     try f.store.save(declaration: declaration, ledger: legacy)
     try FileManager.default.removeItem(at: pin)
     try writeTeam("Edited team")
-    let request: UpdateRequest
+    let request: ExecutionIntent
     if alterRule {
       var edited = declaration
       edited.components[0] = .instructions(
         .init(agents: [.antigravity], sections: ["fixture:rules"]))
-      request = .init(operation: .declaration(edited), kinds: [.instructions], names: ["guide"])
+      request = .edit(.declaration(edited, filter: .init(kinds: [.instructions], names: ["guide"])))
       do {
         _ = try UpdateOperations.preview(request, scope: .user, environment: f.environment)
         Issue.record("Accepted a changed protected Antigravity contribution")
@@ -568,7 +569,7 @@ extension AntigravityInstructionTests {
         #expect(error.description.contains("requiresCombinedUpdate"))
       }
     } else {
-      request = .init(kinds: [.instructions], names: ["guide"])
+      request = .update(.init(kinds: [.instructions], names: ["guide"]))
       let preview = try UpdateOperations.preview(request, scope: .user, environment: f.environment)
       #expect(preview.hasChanges)
       try apply(f, request: request, preview: preview)
@@ -625,7 +626,7 @@ extension AntigravityInstructionTests {
     let copyIndex = try #require(
       legacy.lowerings.firstIndex { $0.format == LockedLowering.instructionCopyFormat })
 
-    func rejects(_ ledger: ResolvedLedger, _ request: UpdateRequest) throws {
+    func rejects(_ ledger: ResolvedLedger, _ request: ExecutionIntent) throws {
       try f.store.save(declaration: initial, ledger: ledger)
       let before = try f.bytes(f.store.resolvedURL)
       #expect {
@@ -638,17 +639,17 @@ extension AntigravityInstructionTests {
 
     var altered = legacy
     altered.lowerings[native].layout.object?["headingOffset"] = .init(integer: 1)
-    try rejects(altered, .init(kinds: [.skills]))
+    try rejects(altered, .update(.init(kinds: [.skills])))
     altered = legacy
     altered.deployments[deployment].expectedHash = "sha256:" + String(repeating: "0", count: 64)
-    try rejects(altered, .init(kinds: [.skills]))
+    try rejects(altered, .update(.init(kinds: [.skills])))
 
     sections.sectionReferences.append(
       .init(name: "extra", source: "extra", recipients: [.chatGPTApp]))
-    func request(_ sections: InstructionsDeclaration) throws -> UpdateRequest {
+    func request(_ sections: InstructionsDeclaration) throws -> ExecutionIntent {
       var changed = initial
       try changed.setInstructions(sections)
-      return .init(operation: .declaration(changed), kinds: [.instructions], names: ["extra"])
+      return .edit(.declaration(changed, filter: .init(kinds: [.instructions], names: ["extra"])))
     }
     let selected = try request(sections)
     altered = legacy

@@ -26,7 +26,7 @@ struct ReadFootprintIntegrationTests {
     }
     let before = try FileHash.folderHash(f.root)
     let report = try UpdateOperations.preview(
-      UpdateRequest(operation: .declaration(declaration)), environment: f.environment)
+      ExecutionIntent.edit(.declaration(declaration)), environment: f.environment)
     let discovery = try UpdateOperations.discover(declaration, environment: f.environment)
     for locations in [report.readLocations, discovery.readLocations] {
       let paths = Set(locations.map(\.path))
@@ -39,7 +39,7 @@ struct ReadFootprintIntegrationTests {
     }
     #expect(try FileHash.folderHash(f.root) == before)
     _ = try UpdateOperations.withPreparedUpdate(
-      UpdateRequest(operation: .declaration(declaration)), environment: f.environment
+      ExecutionIntent.edit(.declaration(declaration)), environment: f.environment
     ) {
       try $0.apply(ifUnchangedFrom: report.displayedFingerprint)
     }

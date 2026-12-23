@@ -36,7 +36,7 @@ struct NativeAuthorityIntegrationTests {
     #expect(snapshot.deployments.allSatisfy { $0.status == .current })
     let first = try #require(snapshot.components.first { $0.name == "first" })
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [first.selection]), environment: f.environment
+      .remove(.init(selections: [first.selection])), environment: f.environment
     ) { try $0.apply() }
     var object = try #require(
       JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
@@ -45,7 +45,7 @@ struct NativeAuthorityIntegrationTests {
     let remaining = try UpdateOperations.inspect(environment: f.environment)
     #expect(remaining.deployments.allSatisfy { $0.status == .current })
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(remaining.components.first?.selection)]),
+      .remove(.init(selections: [try #require(remaining.components.first?.selection)])),
       environment: f.environment
     ) { try $0.apply() }
     object = try #require(
@@ -83,7 +83,7 @@ struct NativeAuthorityIntegrationTests {
     let snapshot = try UpdateOperations.inspect(environment: f.environment)
     try FileManager.default.removeItem(at: file)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .restore), environment: f.environment,
+      .restore(), environment: f.environment,
       bindingProvider: Bindings(value: "restored-private-array-canary")
     ) { try $0.apply() }
     #expect(try String(contentsOf: file, encoding: .utf8).contains("restored-private-array-canary"))
@@ -91,7 +91,7 @@ struct NativeAuthorityIntegrationTests {
     #expect(restored.deployments.allSatisfy { $0.status == .current })
     _ = snapshot
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(restored.components.first?.selection)]),
+      .remove(.init(selections: [try #require(restored.components.first?.selection)])),
       environment: f.environment, bindingProvider: Refuse()
     ) { try $0.apply() }
     let object = try #require(
@@ -117,7 +117,7 @@ struct NativeAuthorityIntegrationTests {
     try JSONSerialization.data(withJSONObject: object).write(to: file)
     let snapshot = try UpdateOperations.inspect(environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(snapshot.components.first?.selection)]),
+      .remove(.init(selections: [try #require(snapshot.components.first?.selection)])),
       environment: f.environment
     ) { try $0.apply() }
     #expect(try f.store.readCheckoutState()?.appliedLedger.nativeAuthorities == nil)
@@ -175,7 +175,7 @@ struct NativeAuthorityIntegrationTests {
     let current = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     #expect(current.deployments.allSatisfy { $0.status == .current })
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(current.components.first?.selection)]),
+      .remove(.init(selections: [try #require(current.components.first?.selection)])),
       scope: .user, environment: f.environment, bindingProvider: Refuse()
     ) { try $0.apply() }
     let file = try f.store.withLock(footprint: [.claudeSettingsUser]) {
@@ -221,12 +221,14 @@ struct NativeAuthorityIntegrationTests {
     let ledger = try f.store.readLedger()
     try f.store.save(declaration: declaration("Write"), ledger: ledger)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(kinds: [.permissions], names: ["read"]), scope: .user, environment: f.environment,
+      .update(.init(kinds: [.permissions], names: ["read"])), scope: .user,
+      environment: f.environment,
       bindingProvider: Refuse()
     ) { try $0.apply() }
     #expect(throws: (any Error).self) {
       try UpdateOperations.withPreparedUpdate(
-        .init(kinds: [.hook], names: ["private"]), scope: .user, environment: f.environment,
+        .update(.init(kinds: [.hook], names: ["private"])), scope: .user,
+        environment: f.environment,
         bindingProvider: Refuse()
       ) { try $0.apply() }
     }
@@ -368,13 +370,13 @@ struct NativeAuthorityIntegrationTests {
       !String(decoding: try Data(contentsOf: f.store.resolvedURL), as: UTF8.self).contains(
         "source-private-canary"))
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(kinds: [.command], names: ["independent"]), environment: f.environment,
+      .update(.init(kinds: [.command], names: ["independent"])), environment: f.environment,
       bindingProvider: Refuse()
     ) { try $0.apply() }
     try FileManager.default.removeItem(at: source)
     try FileManager.default.removeItem(at: tree)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .restore), environment: f.environment,
+      .restore(), environment: f.environment,
       bindingProvider: Bindings(value: "cold-generated-private-canary")
     ) { try $0.apply() }
     #expect(
@@ -526,9 +528,10 @@ struct NativeAuthorityIntegrationTests {
           == "Frozen supporting resource")
     }
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(
-        operation: .remove,
-        selections: [try #require(restored.components.first { $0.kind == .plugin }?.selection)]),
+      .remove(
+        .init(selections: [
+          try #require(restored.components.first { $0.kind == .plugin }?.selection)
+        ])),
       scope: .user, environment: f.environment
     ) { try $0.apply() }
     #expect(!FileManager.default.fileExists(atPath: tree.path))

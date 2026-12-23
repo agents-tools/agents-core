@@ -83,7 +83,7 @@ struct PrivateNativeCompositionTests {
       name: "review", description: "Review", prompt: .literal("Interrupted"), agents: [.claudeCode])
     var interrupted = false
     let failed = UpdateOperations.perform(
-      .init(operation: .declaration(failedDeclaration)), environment: f.environment,
+      .edit(.declaration(failedDeclaration)), environment: f.environment,
       bindingProvider: provider,
       checkpoint: { _ in
         if !interrupted, (try? Data(contentsOf: manifest)) != bytes {
@@ -101,7 +101,7 @@ struct PrivateNativeCompositionTests {
     var declaration = try f.store.loadDeclaration()
     declaration.components[1] = .command(
       name: "review", description: "Review", prompt: .literal("After"), agents: [.claudeCode])
-    let request = UpdateRequest(operation: .declaration(declaration), kinds: [.command])
+    let request = ExecutionIntent.edit(.declaration(declaration, filter: .init(kinds: [.command])))
     let edit = try UpdateOperations.preview(request, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(
       request, environment: f.environment, bindingProvider: RefuseNativeBindings()
@@ -119,7 +119,7 @@ struct PrivateNativeCompositionTests {
     try Data("invalid: [".utf8).write(to: coldStore.declarationURL)
     try FileManager.default.removeItem(at: tree)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .restore), environment: coldEnvironment, bindingProvider: provider
+      .restore(), environment: coldEnvironment, bindingProvider: provider
     ) { try $0.apply() }
     #expect(try Data(contentsOf: coldStore.resolvedURL) == locked)
     try Data(contentsOf: f.store.declarationURL).write(to: coldStore.declarationURL)
@@ -132,7 +132,7 @@ struct PrivateNativeCompositionTests {
       try Data(contentsOf: restored.appendingPathComponent(".claude-plugin/plugin.json")) == bytes)
     #expect(try Data(contentsOf: coldStore.resolvedURL) == locked)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [restoredRecord.selection]),
+      .remove(.init(selections: [restoredRecord.selection])),
       environment: coldEnvironment,
       bindingProvider: RefuseNativeBindings()
     ) { try $0.apply() }
@@ -217,7 +217,7 @@ extension PrivateNativeCompositionTests {
         .status == .current
     )
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(current.components.first?.selection)]),
+      .remove(.init(selections: [try #require(current.components.first?.selection)])),
       scope: .user, environment: f.environment, bindingProvider: RefuseNativeBindings()
     ) { try $0.apply() }
     #expect(!FileManager.default.fileExists(atPath: location.path))
@@ -244,11 +244,11 @@ extension PrivateNativeCompositionTests {
       name: "language",
       run: .init(executable: "fixture-server", environment: ["TOKEN": .secret("token")]),
       languages: [".swift": "swift"], agents: [.claudeCode])
-    var request = UpdateRequest(operation: .declaration(declaration))
+    var request = ExecutionIntent.edit(.declaration(declaration))
     #expect(throws: (any Error).self) {
       try UpdateOperations.preview(request, environment: f.environment)
     }
-    request.changingAccess = true
+    request.options.changingAccess = true
     let before = try FileHash.folderHash(f.root)
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     let access = try #require(preview.components.first?.permissionChange)

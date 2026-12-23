@@ -40,7 +40,7 @@ struct ConsumerLifecycleRegressionTests {
     var delivered = false
     do {
       _ = try UpdateOperations.withPreparedUpdate(
-        UpdateRequest(operation: .restore), environment: f.environment
+        ExecutionIntent.restore(), environment: f.environment
       ) {
         delivered = true
         return try $0.apply()
@@ -68,7 +68,7 @@ struct ConsumerLifecycleRegressionTests {
     let before = try f.snapshot()
     #expect(throws: (any Error).self) {
       try UpdateOperations.withPreparedUpdate(
-        UpdateRequest(operation: .restore), environment: f.environment
+        ExecutionIntent.restore(), environment: f.environment
       ) {
         try FileManager.default.removeItem(at: guide)
         return try $0.apply()
@@ -97,7 +97,7 @@ struct ConsumerLifecycleRegressionTests {
     try f.commit()
     let before = try f.snapshot()
     let preview = try UpdateOperations.preview(
-      .init(operation: .remove, kinds: [.instructions], names: ["rules"]),
+      .remove(.init(kinds: [.instructions], names: ["rules"])),
       environment: f.environment)
     let target = try #require(preview.instructions.targets.first { $0.url == f.instruction() })
     let after = try #require(target.after)
@@ -139,7 +139,7 @@ struct ConsumerLifecycleRegressionTests {
     try f.write("Handwritten shared destination", to: f.instruction())
     let before = try f.snapshot()
     let preview = try UpdateOperations.preview(
-      .init(operation: .remove, kinds: [.instructions], names: ["rules"]),
+      .remove(.init(kinds: [.instructions], names: ["rules"])),
       environment: f.environment)
     let target = try #require(preview.instructions.targets.first { $0.url == f.instruction() })
     #expect(target.foreign)
@@ -271,7 +271,7 @@ struct ConsumerLifecycleRegressionTests {
     #expect(Set(managed.map(\.agent)) == [.codex, .claudeCode])
     #expect(managed.allSatisfy { $0.status == .installed })
 
-    let request = UpdateRequest(kinds: [.skills])
+    let request = ExecutionIntent.update(.init(kinds: [.skills]))
     let before = try f.snapshot()
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     #expect(!preview.hasChanges)
@@ -366,8 +366,8 @@ extension ConsumerLifecycleRegressionTests {
     let discovery = try #require(try UpdateOperations.captureAddition(finiteRules(f), in: scope))
     #expect(try FileHash.folderHash(f.root) == before)
     var request = discovery.updateRequest()
-    request.replace = true
-    request.changingAccess = true
+    request.options.replace = true
+    request.options.changingAccess = true
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     let target = try #require(preview.instructions.targets.first { $0.url == f.instruction() })
     let bytes = try #require(target.after)
@@ -388,7 +388,7 @@ extension ConsumerLifecycleRegressionTests {
     #expect(declaration.sources["fixture"] == original.sources["fixture"])
   }
 
-  @Test func capturedAdditionRejectsForeignDestinationAndMutatedRequest() throws {
+  @Test func capturedAdditionRejectsForeignDestinationAndSubstitutedIntent() throws {
     let f = try UpdateFixture(source: .empty)
     let other = try UpdateFixture(source: .empty)
     try writeFiniteRules(f)
@@ -414,10 +414,16 @@ extension ConsumerLifecycleRegressionTests {
     }
     #expect(!called)
     #expect(try FileHash.folderHash(other.root) == otherBefore)
-    var modified = discovery.updateRequest()
-    modified.operation = .update
-    #expect(throws: (any Error).self) {
-      try UpdateOperations.preview(modified, environment: f.environment)
+    let captured = discovery.updateRequest()
+    guard case .edit = captured else {
+      Issue.record("A captured addition must bind its declaration to the edit")
+      return
+    }
+    let review = try UpdateOperations.preview(captured, environment: f.environment)
+    #expect(throws: UpdateApplyError.self) {
+      try UpdateOperations.withPreparedUpdate(.update(), environment: f.environment) {
+        try $0.apply(ifUnchangedFrom: review.displayedFingerprint)
+      }
     }
     _ = try UpdateOperations.withPreparedUpdate(
       discovery.updateRequest(), environment: f.environment
@@ -536,7 +542,7 @@ extension ConsumerLifecycleRegressionTests {
     #expect(try f.store.loadDeclaration().uses == original.uses)
     #expect(throws: (any Error).self) {
       try UpdateOperations.preview(
-        .init(operation: .remove, selections: [retained.selection]),
+        .remove(.init(selections: [retained.selection])),
         environment: f.environment)
     }
   }

@@ -340,7 +340,7 @@ struct MarketplaceResolutionTests {
     let component = ComponentDeclaration.mcpServer(
       name: "marketplace", transport: .stdio(.init(executable: "never-run-marketplace")),
       agents: [.claudeCode])
-    let authorRequest = UpdateRequest(operation: .declaration(.init(components: [component])))
+    let authorRequest = ExecutionIntent.edit(.declaration(.init(components: [component])))
     try UpdateOperations.withPreparedUpdate(authorRequest, environment: market.author.environment) {
       _ = try $0.apply()
     }
@@ -365,7 +365,7 @@ struct MarketplaceResolutionTests {
     let adjacent = ComponentDeclaration.mcpServer(
       name: "adjacent", transport: .stdio(.init(executable: "never-run-adjacent")),
       agents: [.claudeCode])
-    let localRequest = UpdateRequest(operation: .declaration(.init(components: [adjacent])))
+    let localRequest = ExecutionIntent.edit(.declaration(.init(components: [adjacent])))
     try UpdateOperations.withPreparedUpdate(localRequest, environment: project.environment) {
       _ = try $0.apply()
     }

@@ -78,7 +78,7 @@ struct PublicInspectionTests {
     #expect(snapshot.deployments.first?.status == .current)
     #expect(throws: (any Error).self) {
       try UpdateOperations.preview(
-        .init(operation: .remove, selections: [component.selection]), environment: f.environment)
+        .remove(.init(selections: [component.selection])), environment: f.environment)
     }
   }
 
@@ -105,9 +105,9 @@ struct PublicInspectionTests {
     let selected = try #require(inspected.components.first { $0.source == "local:" + a.path })
     #expect(throws: (any Error).self) {
       try UpdateOperations.preview(
-        .init(operation: .remove, kinds: [.skills], names: ["same"]), environment: f.environment)
+        .remove(.init(kinds: [.skills], names: ["same"])), environment: f.environment)
     }
-    let request = UpdateRequest(operation: .remove, selections: [selected.occurrences[0].selection])
+    let request = ExecutionIntent.remove(.init(selections: [selected.occurrences[0].selection]))
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     #expect(preview.skills.count == 1)
     #expect(preview.skills[0].sourceIdentity == "local:" + a.path)
@@ -144,7 +144,7 @@ struct PublicInspectionTests {
     _ = try f.apply()
     let snapshot = try UpdateOperations.inspect(environment: f.environment)
     let selected = try #require(snapshot.components.first { $0.source == "local:" + a.path })
-    let request = UpdateRequest(operation: .remove, selections: [selected.selection])
+    let request = ExecutionIntent.remove(.init(selections: [selected.selection]))
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
       try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)

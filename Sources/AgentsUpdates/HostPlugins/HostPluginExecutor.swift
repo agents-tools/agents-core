@@ -132,9 +132,9 @@ public enum HostPluginExecutor {
         failure = previews[invalid].status.diagnostic ?? "Unsupported plugin target."
       } else {
         do {
-          let request = UpdateRequest(
-            kinds: [.plugin], names: adding ? targets.map(\.name) : [],
-            agents: agents, pruneObsolete: !adding)
+          let request = ExecutionIntent.update(
+            .init(kinds: [.plugin], names: adding ? targets.map(\.name) : [], agents: agents),
+            options: .init(pruneObsolete: !adding))
           // A disabled bundle can be absent from both ledgers but still needs a locked read.
           let routes = try files.compactMap { index -> NativeTargetRoute? in
             let target = targets[index]

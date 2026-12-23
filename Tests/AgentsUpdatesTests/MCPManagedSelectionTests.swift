@@ -67,7 +67,7 @@ private struct ManagedMCPFixture {
       try LedgerFreeze.freeze(
         linked, session: session,
         locations: .init(
-          sources: UpdatePlan.sourceLocations(
+          sources: GraphLinkStage.sourceLocations(
             linked, declaration: declaration, store: selectedStore)), limits: .standard)
     }
     if remote {

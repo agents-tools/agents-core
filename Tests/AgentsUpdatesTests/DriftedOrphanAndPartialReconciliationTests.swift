@@ -114,7 +114,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     try expectRetiredSkillDrift(f)
 
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(preview.driftedOrphans.contains { $0.path == target.path })
     #expect(!preview.pruned.contains { $0.path == target.path })
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
@@ -137,7 +137,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     try expectRetiredSkillDrift(f)
 
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(preview.driftedOrphans.contains { $0.path == target.path })
     #expect(!preview.pruned.contains { $0.path == target.path })
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
@@ -363,7 +363,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     for value in ["user-hook", "run-first", "run-second", "userSetting"] {
       #expect(text.contains(value))
     }
-    let request = UpdateRequest(kinds: [.hook], names: ["second"])
+    let request = ExecutionIntent.update(.init(kinds: [.hook], names: ["second"]))
     let rejection = CoreError.invalidState(
       "requiresCombinedUpdate: selected changes affect protected components: hook:claude-code")
     #expect(throws: rejection) {
@@ -419,7 +419,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     try f.store.save(declaration: declaration, ledger: wantedLedger)
     let before = try Data(contentsOf: file)
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(preview.pruned.contains { $0.name == "first" })
     #expect(try Data(contentsOf: file) == before)
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
@@ -451,7 +451,7 @@ struct DriftedOrphanAndPartialReconciliationTests {
     try f.store.save(
       declaration: Declaration(components: [second, server("first", "first-v2")]),
       ledger: try f.store.readLedger())
-    let request = UpdateRequest(kinds: [.mcpServer], names: ["first"])
+    let request = ExecutionIntent.update(.init(kinds: [.mcpServer], names: ["first"]))
     _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
       try $0.apply()
     }

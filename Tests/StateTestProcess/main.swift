@@ -190,7 +190,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
       let applied: Bool
       do {
         try UpdateOperations.withPreparedUpdate(
-          .init(operation: .declaration(intent)), environment: environment
+          .edit(.declaration(intent)), environment: environment
         ) { _ = try $0.apply() }
         applied = true
       } catch {
@@ -203,7 +203,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
     }
   } else if arguments[2] == "cache-git" {
     try UpdateOperations.withPreparedUpdate(
-      .init(operation: .restore), scope: scope, environment: store.environment,
+      .restore(), scope: scope, environment: store.environment,
       checkpoint: { try stop($0) }, { _ = try $0.apply() })
   } else if arguments[2] == "source-archive" {
     try sourceArchiveProbe(
@@ -430,7 +430,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
       projectDirectory: root, homeDirectory: home,
       environment: ["HOME": home.path, "PATH": "/usr/bin:/bin"])
     let killAt = arguments[3]
-    let request = UpdateRequest(operation: .edit([.setDefaultAgents([.codex])]))
+    let request = ExecutionIntent.edit(.edits([.setDefaultAgents([.codex])]))
     try runAsync(functionalSync: functionalSync) {
       try await LifecycleOperations.$administratorDirectoryForTesting.withValue(admin) {
         let review = try UpdateOperations.previewLifecycle(

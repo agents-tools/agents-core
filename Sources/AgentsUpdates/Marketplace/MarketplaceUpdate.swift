@@ -7,21 +7,34 @@ extension VerifiedMarketplacePackage {
   /// The importer must check the archive's own package coordinates before building the request.
   /// Pass its full-scope update request so the transaction can replace prior package targets.
   public func bindingImport(
-    _ request: UpdateRequest, as name: String, sourceAliases: [String]
-  ) throws -> UpdateRequest {
-    switch request.operation {
-    case .update, .declaration: break
+    _ request: ExecutionIntent, as name: String, sourceAliases: [String]
+  ) throws -> ExecutionIntent {
+    let filter = request.filter
+    guard filter.kinds == nil, filter.names.isEmpty, filter.agents == nil,
+      request.selections.isEmpty
+    else {
+      throw MarketplaceError.selectionMismatch("package changes require a full-scope update")
+    }
+    let input: MarketplaceChange.Input
+    switch request {
+    case .update: input = .existing
+    case .edit(let edit, _):
+      switch edit.payload {
+      case .declaration(let value, let digest): input = .declaration(value, digest: digest)
+      case .bundle(let installation): input = .bundle(installation)
+      case .discovery(let discovery) where discovery.addition == nil: input = .discovery(discovery)
+      default: throw MarketplaceError.selectionMismatch("package import requires an update")
+      }
     default: throw MarketplaceError.selectionMismatch("package import requires an update")
     }
     let dependency = try MarketplaceDependency(
       name: name, catalog: release.origin, coordinate: release.coordinate)
-    guard !sourceAliases.isEmpty, sourceAliases.count == Set(sourceAliases).count,
-      request.marketplaceChange == nil
+    guard !sourceAliases.isEmpty, sourceAliases.count == Set(sourceAliases).count
     else { throw MarketplaceError.contributionMismatch(name) }
     let origin = try release.policyOrigin()
-    var request = request
+    var verified = input
     var aliases = sourceAliases
-    if let installation = request.bundleInstallation {
+    if case .bundle(let installation) = input {
       guard installation.archiveDigest == release.archiveDigest,
         Set(aliases) == Set(installation.members.map(\.alias))
       else {
@@ -31,22 +44,20 @@ extension VerifiedMarketplacePackage {
         release.coordinate, origin: origin, root: release.origin.policyPath,
         digest: release.archiveDigest, catalogCommit: release.catalogCommit)
       let sealed = try installation.recordingCatalog(catalog, observedOrigin: origin)
-      request.bundleInstallation = sealed
+      verified = .bundle(sealed)
       aliases = sealed.members.map(\.alias)
     }
-    request.marketplaceChange = .install(
+    let change = MarketplaceChange.install(
       dependency, digest: release.archiveDigest, commit: release.catalogCommit,
-      aliases: aliases.sorted(), origin: origin)
-    return request
+      aliases: aliases.sorted(), origin: origin, input: verified)
+    return .marketplace(.init(action: .package(change)), options: request.options)
   }
 }
 
 extension MarketplaceOperations {
   /// Removes one dependency and its importer-owned source and group contributions.
-  public static func removalRequest(for name: String) -> UpdateRequest {
-    var request = UpdateRequest()
-    request.marketplaceChange = .remove(name)
-    return request
+  public static func removalRequest(for name: String) -> ExecutionIntent {
+    .marketplace(.init(action: .package(.remove(name))))
   }
 
   /// Reads package pins under the scope lock and diagnoses missing or changed intent.
@@ -66,9 +77,22 @@ extension MarketplaceOperations {
   }
 }
 
-package enum MarketplaceChange: Sendable {
+enum MarketplaceChange: Sendable {
+  enum Input: Sendable {
+    case existing
+    case declaration(Declaration, digest: String?)
+    case bundle(BundleInstallation)
+    case discovery(ComponentDiscovery)
+  }
+
+  var input: Input {
+    if case .install(_, _, _, _, _, let input) = self { return input }
+    return .existing
+  }
+
   case install(
-    MarketplaceDependency, digest: String, commit: String?, aliases: [String], origin: SourceOrigin)
+    MarketplaceDependency, digest: String, commit: String?, aliases: [String], origin: SourceOrigin,
+    input: Input)
   case remove(String)
 }
 
@@ -113,17 +137,17 @@ enum MarketplaceChanges {
 
   static func candidate(
     _ candidate: Declaration, original: Declaration, previous: ResolvedLedger,
-    request: UpdateRequest, store: StateStore
+    marketplace: MarketplaceIntent.Action?, store: StateStore
   ) throws -> Declaration {
     guard candidate.packages == original.packages,
       candidate.marketplaceRoots == original.marketplaceRoots
     else {
       throw MarketplaceError.selectionMismatch("use a verified package installation or removal")
     }
-    if let graph = request.marketplaceGraphChange {
+    if let graph = marketplace?.graphChange {
       return try graph.compose(candidate, previous: previous, store: store)
     }
-    guard let change = request.marketplaceChange else {
+    guard let change = marketplace?.packageChange else {
       for pin in previous.marketplacePackages ?? [] {
         if PackageClosure.intentDigest(candidate, aliases: Set(pin.sourceAliases))
           != PackageClosure.intentDigest(original, aliases: Set(pin.sourceAliases))
@@ -133,14 +157,10 @@ enum MarketplaceChanges {
       }
       return candidate
     }
-    guard request.kinds == nil, request.names.isEmpty, request.selections.isEmpty,
-      request.selectedIdentities == nil
-    else { throw MarketplaceError.selectionMismatch("package changes require a full-scope update") }
-
     var candidate = candidate
     let pins = previous.marketplacePackages ?? []
     switch change {
-    case .install(let dependency, let digest, _, let aliases, let origin):
+    case .install(let dependency, let digest, _, let aliases, let origin, _):
       guard try dependency.catalog.policyOrigin(environment: store.environment) == origin else {
         throw MarketplaceError.originConflict(dependency.name)
       }
@@ -198,7 +218,7 @@ enum MarketplaceChanges {
     for dependency in candidate.packages {
       let origin: SourceOrigin
       let aliases: [String]
-      if case .install(let selected, _, _, let selectedAliases, let selectedOrigin) = change,
+      if case .install(let selected, _, _, let selectedAliases, let selectedOrigin, _) = change,
         selected == dependency
       {
         origin = selectedOrigin
@@ -227,11 +247,12 @@ enum MarketplaceChanges {
 
   static func pin(
     _ ledger: ResolvedLedger, declaration: Declaration, previous: ResolvedLedger,
-    request: UpdateRequest, store: StateStore, sourceIDs: [SourceSnapshotID: String],
+    marketplace: MarketplaceIntent.Action?, store: StateStore,
+    sourceIDs: [SourceSnapshotID: String],
     producers: [String: BundleSourceInputs.Producer]
   ) throws -> ResolvedLedger {
     let graph: MarketplaceGraph?
-    if let change = request.marketplaceGraphChange {
+    if let change = marketplace?.graphChange {
       graph = change.graph
     } else {
       graph = previous.marketplaceGraph
@@ -239,8 +260,8 @@ enum MarketplaceChanges {
     var ledger = try MarketplaceGraphChange.freeze(
       graph, in: ledger, sourceIDs: sourceIDs, producers: producers, declaration: declaration,
       store: store,
-      hostedArchives: request.marketplaceGraphChange?.hostedArchives ?? previous.contentObjects)
-    if request.marketplaceGraphChange == nil, ledger.marketplaceGraph != previous.marketplaceGraph {
+      hostedArchives: marketplace?.graphChange?.hostedArchives ?? previous.contentObjects)
+    if marketplace?.graphChange == nil, ledger.marketplaceGraph != previous.marketplaceGraph {
       throw MarketplaceError.contributionMismatch(
         "use a marketplace resolution to edit package contributions")
     }
@@ -250,8 +271,8 @@ enum MarketplaceChanges {
     let closure = try PackageClosure(ledger, store: store)
     ledger.marketplacePackages = try declaration.packages.map { dependency in
       let existing = previous[dependency.name]
-      if case .install(let selected, let digest, let commit, let aliases, let origin) = request
-        .marketplaceChange,
+      if case .install(let selected, let digest, let commit, let aliases, let origin, _) =
+        marketplace?.packageChange,
         dependency == selected
       {
         let pinnedCommit = existing?.dependency == dependency ? existing?.catalogCommit : commit

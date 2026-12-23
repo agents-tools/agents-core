@@ -65,7 +65,7 @@ struct ReconciliationStateMachineTests {
       #expect(names == expected)
       #expect(inspection.deployments.allSatisfy { $0.status == .current })
       let repeatPreview = try UpdateOperations.preview(
-        .init(operation: .restore), environment: fixture.environment)
+        .restore(), environment: fixture.environment)
       #expect(!repeatPreview.hasChanges)
       #expect(repeatPreview.pruned.isEmpty)
       try checkUserData(index)
@@ -106,13 +106,13 @@ struct ReconciliationStateMachineTests {
             )
           ) {
             try UpdateOperations.withPreparedUpdate(
-              .init(kinds: [.mcpServer]), environment: fixture.environment
+              .update(.init(kinds: [.mcpServer])), environment: fixture.environment
             ) { try $0.apply() }
           }
           #expect(try fixture.snapshot() == before)
         } else {
           _ = try UpdateOperations.withPreparedUpdate(
-            .init(kinds: [.mcpServer]), environment: fixture.environment
+            .update(.init(kinds: [.mcpServer])), environment: fixture.environment
           ) { try $0.apply() }
           if models[index].installedCommand {
             let names = Set(

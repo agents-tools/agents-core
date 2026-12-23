@@ -20,7 +20,7 @@ struct DeclarationYAMLUpdateTests {
           transport: {kind: stdio, executable: fixture-command}
       """
     let bytes = Data(yaml.replacingOccurrences(of: "\n", with: "\r\n").utf8)
-    let request = UpdateRequest(declarationYAML: bytes, expectedDeclarationDigest: "absent")
+    let request = ExecutionIntent.edit(.yaml(bytes, expectedDeclarationDigest: "absent"))
     let report = try UpdateOperations.preview(
       request, scope: scope, environment: fixture.environment)
     #expect(report.hasChanges)
@@ -48,7 +48,7 @@ struct DeclarationYAMLUpdateTests {
     let baseline = try #require(try fixture.store.loadManifest())
     let previousLock = try fixture.bytes(fixture.store.resolvedURL)
     let bytes = Data("version: 1\n# After\n".utf8)
-    let request = UpdateRequest(declarationYAML: bytes, expectedDeclarationDigest: baseline.digest)
+    let request = ExecutionIntent.edit(.yaml(bytes, expectedDeclarationDigest: baseline.digest))
     let report = try UpdateOperations.preview(request, environment: fixture.environment)
     #expect(report.hasChanges)
     #expect(report.components.isEmpty)
@@ -56,9 +56,8 @@ struct DeclarationYAMLUpdateTests {
     #expect(!report.instructions.hasChanges)
     #expect(try fixture.bytes(url) == Data(baseline.bytes))
 
-    let alternate = UpdateRequest(
-      declarationYAML: Data("version: 1\n# Another draft\n".utf8),
-      expectedDeclarationDigest: baseline.digest)
+    let alternate = ExecutionIntent.edit(
+      .yaml(Data("version: 1\n# Another draft\n".utf8), expectedDeclarationDigest: baseline.digest))
     let alternateReport = try UpdateOperations.preview(alternate, environment: fixture.environment)
     #expect(alternateReport.displayedFingerprint != report.displayedFingerprint)
     #expect(throws: UpdateApplyError.self) {
@@ -75,7 +74,7 @@ struct DeclarationYAMLUpdateTests {
     #expect(try fixture.bytes(fixture.store.resolvedURL) == previousLock)
     let updated = try #require(try fixture.store.loadManifest())
     #expect(updated.declaration == baseline.declaration)
-    let unchanged = UpdateRequest(declarationYAML: bytes, expectedDeclarationDigest: updated.digest)
+    let unchanged = ExecutionIntent.edit(.yaml(bytes, expectedDeclarationDigest: updated.digest))
     let unchangedReport = try UpdateOperations.preview(unchanged, environment: fixture.environment)
     #expect(!unchangedReport.hasChanges)
   }
@@ -91,8 +90,7 @@ struct DeclarationYAMLUpdateTests {
       Data([0xFF]),
       Data(repeating: 0x20, count: ManifestLimits.Input.bytes + 1),
     ] {
-      let request = UpdateRequest(
-        declarationYAML: bytes, expectedDeclarationDigest: baseline.digest)
+      let request = ExecutionIntent.edit(.yaml(bytes, expectedDeclarationDigest: baseline.digest))
       #expect(throws: ManifestFailure.self) {
         try UpdateOperations.preview(request, environment: fixture.environment)
       }
@@ -111,9 +109,8 @@ struct DeclarationYAMLUpdateTests {
     let url = fixture.store.declarationURL
     try fixture.write("version: 1\n# Before\n", to: url)
     let baseline = try #require(try fixture.store.loadManifest())
-    let request = UpdateRequest(
-      declarationYAML: Data("version: 1\n# Draft\n".utf8),
-      expectedDeclarationDigest: baseline.digest)
+    let request = ExecutionIntent.edit(
+      .yaml(Data("version: 1\n# Draft\n".utf8), expectedDeclarationDigest: baseline.digest))
     let report = try UpdateOperations.preview(request, environment: fixture.environment)
     let external = "version: 1\n# External edit\n"
     try fixture.write(external, to: url)
@@ -131,8 +128,8 @@ struct DeclarationYAMLUpdateTests {
     try fixture.store.save(declaration: Declaration(), ledger: ResolvedLedger())
     let previousLock = try fixture.bytes(fixture.store.resolvedURL)
     try FileManager.default.removeItem(at: fixture.store.declarationURL)
-    let request = UpdateRequest(
-      declarationYAML: Data("version: 1\n".utf8), expectedDeclarationDigest: "absent")
+    let request = ExecutionIntent.edit(
+      .yaml(Data("version: 1\n".utf8), expectedDeclarationDigest: "absent"))
     let error = CoreError.missingDeclaration(fixture.store.declarationURL.path)
     #expect(throws: error) {
       try UpdateOperations.preview(request, environment: fixture.environment)
@@ -157,7 +154,7 @@ struct DeclarationYAMLUpdateTests {
       components:
         - {kind: skills, source: fixture, select: [demo], agents: [codex], mode: edit}
       """.utf8)
-    let request = UpdateRequest(declarationYAML: bytes, expectedDeclarationDigest: "absent")
+    let request = ExecutionIntent.edit(.yaml(bytes, expectedDeclarationDigest: "absent"))
     #expect(throws: SourcePolicyFailure.self) {
       try UpdateOperations.preview(request, environment: fixture.environment)
     }

@@ -219,7 +219,7 @@ struct SourceCatalogInspectionTests {
     #expect(members.count == 2)
     let discovery = try #require(try catalog.select(members.map(\.id)))
     let request = discovery.updateRequest()
-    guard case .declaration(let declaration) = request.operation else {
+    guard let declaration = request.discovery?.declaration else {
       Issue.record("missing addition")
       return
     }
@@ -273,7 +273,7 @@ extension SourceCatalogInspectionTests {
       })
     let discovery = try #require(try catalog.select([choice.id]))
     let request = discovery.updateRequest()
-    guard case .declaration(let declaration) = request.operation else {
+    guard let declaration = request.discovery?.declaration else {
       Issue.record("missing declaration")
       return
     }
@@ -370,7 +370,7 @@ extension SourceCatalogInspectionTests {
     }
     let discovery = try #require(try catalog.select(choices, options: .init(agents: [agent])))
     let request = discovery.updateRequest()
-    guard case .declaration(let declaration) = request.operation else {
+    guard let declaration = request.discovery?.declaration else {
       Issue.record("missing captured declaration")
       return
     }
@@ -475,7 +475,7 @@ extension SourceCatalogInspectionTests {
     try f.writeSource("new")
     try f.commit()
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(kinds: [.instructions]), environment: f.environment
+      .update(.init(kinds: [.instructions])), environment: f.environment
     ) { try $0.apply() }
     let catalog = try UpdateOperations.inspectSource(
       alias: "fixture", source: .init(kind: .local, location: f.repo.path),

@@ -133,7 +133,7 @@ struct PublicLifecycleTests {
     try fixture.commit()
     _ = try fixture.add(mode: .copy)
     let pin = try fixture.head()
-    let request = UpdateRequest(operation: .remove, kinds: [.skills], names: ["demo"])
+    let request = ExecutionIntent.remove(.init(kinds: [.skills], names: ["demo"]))
     let first = try UpdateOperations.preview(request, environment: fixture.environment)
     let second = try UpdateOperations.preview(request, environment: fixture.environment)
     #expect(first.displayedFingerprint == second.displayedFingerprint)

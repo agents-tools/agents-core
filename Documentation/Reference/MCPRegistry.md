@@ -55,7 +55,7 @@ func previewRegistryChoice(
   packageCommand: String? = nil,
   scope: InstallScope,
   environment: RuntimeEnvironment
-) throws -> (UpdateRequest, CombinedUpdateReport) {
+) throws -> (ExecutionIntent, CombinedUpdateReport) {
   let destination = try UpdateOperations.inspect(scope: scope, environment: environment)
   let discovery = try choice.select(
     named: name, agents: agents, in: destination, bindings: bindings,

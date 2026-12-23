@@ -24,11 +24,13 @@ struct SourceReplacementUpdateTests {
     let snapshot = try UpdateOperations.inspect(environment: f.environment)
     let doc = try #require(snapshot.document)
     let source = try #require(doc.node(at: "/sources/0"))
-    let request = UpdateRequest(
-      operation: .edit([
-        .replaceSource(
-          source, with: .init(name: "renamed", source: .init(kind: .local, location: f.repo.path)))
-      ]), expectedDeclarationDigest: doc.digest)
+    let request = ExecutionIntent.edit(
+      .edits(
+        [
+          .replaceSource(
+            source, with: .init(name: "renamed", source: .init(kind: .local, location: f.repo.path))
+          )
+        ], expectedDeclarationDigest: doc.digest))
     let before = try Data(contentsOf: f.store.declarationURL)
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     #expect(try Data(contentsOf: f.store.declarationURL) == before)
@@ -47,12 +49,13 @@ struct SourceReplacementUpdateTests {
     }
     let refreshed = try #require(cold.document)
     let replacement = try #require(refreshed.node(at: "/sources/0"))
-    let nextRequest = UpdateRequest(
-      operation: .edit([
-        .replaceSource(
-          replacement,
-          with: .init(name: "final", source: .init(kind: .local, location: f.repo.path)))
-      ]), expectedDeclarationDigest: refreshed.digest)
+    let nextRequest = ExecutionIntent.edit(
+      .edits(
+        [
+          .replaceSource(
+            replacement,
+            with: .init(name: "final", source: .init(kind: .local, location: f.repo.path)))
+        ], expectedDeclarationDigest: refreshed.digest))
     _ = try UpdateOperations.preview(nextRequest, environment: f.environment)
     let external = Data("# external edit\n".utf8) + Data(refreshed.bytes)
     try external.write(to: f.store.declarationURL)

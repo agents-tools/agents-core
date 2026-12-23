@@ -214,7 +214,8 @@ struct UnifiedPluginContractTests {
       try fixture.write(#"{"name":"user-edit"}"#, at: copied)
     }
     try fixture.declare("components: []")
-    let request = UpdateRequest(kinds: [.plugin], pruneObsolete: true)
+    let request = ExecutionIntent.update(
+      .init(kinds: [.plugin]), options: .init(pruneObsolete: true))
     let result = try UpdateOperations.withPreparedUpdate(request, environment: fixture.environment)
     { try $0.apply() }
     #expect(try !String(contentsOf: registry, encoding: .utf8).contains("review"))
@@ -367,7 +368,8 @@ struct UnifiedPluginContractTests {
         as? NSNumber == inode)
     if drifted { try fixture.write("user edit", at: destination.appendingPathComponent("content")) }
     try fixture.declare("components: []", scope: .user)
-    let request = UpdateRequest(kinds: [.plugin], pruneObsolete: true)
+    let request = ExecutionIntent.update(
+      .init(kinds: [.plugin]), options: .init(pruneObsolete: true))
     let removed = try UpdateOperations.withPreparedUpdate(
       request, scope: .user, environment: fixture.environment
     ) { try $0.apply() }
@@ -439,7 +441,8 @@ struct UnifiedPluginContractTests {
       try String(contentsOf: registry, encoding: .utf8).contains(".agents/local-plugins/review"))
     try fixture.declare("components: []")
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(kinds: [.plugin], pruneObsolete: true), environment: fixture.environment
+      .update(.init(kinds: [.plugin]), options: .init(pruneObsolete: true)),
+      environment: fixture.environment
     ) { try $0.apply() }
     #expect(!FileManager.default.fileExists(atPath: destination.path))
     if FileManager.default.fileExists(atPath: registry.path) {
@@ -494,7 +497,7 @@ struct UnifiedPluginContractTests {
     #expect(registrations.contains("plugins/new") && !registrations.contains("plugins/old"))
     #expect(preferences.contains("team/new") && !preferences.contains("team/old"))
     #expect(
-      try !UpdateOperations.preview(.init(operation: .restore), environment: fixture.environment)
+      try !UpdateOperations.preview(.restore(), environment: fixture.environment)
         .hasChanges)
   }
 

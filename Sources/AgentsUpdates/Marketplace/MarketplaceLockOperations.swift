@@ -39,7 +39,7 @@ extension MarketplaceOperations {
     let store = StateStore(scope: scope, environment: environment)
     let preparation = try MarketplacePreparation(
       request, store: store, usingPendingResolution: true, hostedAccess: hostedAccess)
-    let report = try preparation.withUpdateRequest(store: store, replace: false) { update in
+    let report = try preparation.withExecutionIntent(store: store, replace: false) { update in
       try UpdateOperations.withMarketplaceLockPlan(
         update, store: store, organizationPolicy: preparation.organizationPolicy
       ) { $0.report }
@@ -80,7 +80,7 @@ extension MarketplaceOperations {
     guard preview.observations == preparation.solution.observationDigest else {
       throw CoreError.invalidState("marketplace catalog changed; refresh the preview")
     }
-    return try preparation.withUpdateRequest(store: store, replace: false) { update in
+    return try preparation.withExecutionIntent(store: store, replace: false) { update in
       try UpdateOperations.withMarketplaceLockPlan(
         update, store: store, organizationPolicy: preparation.organizationPolicy
       ) { plan in
@@ -165,9 +165,7 @@ extension MarketplaceOperations {
   }
 
   /// Creates an offline deployment for callers using the shared preview and transaction lifecycle.
-  public static func frozenDeploymentRequest(replace: Bool = false) -> UpdateRequest {
-    var request = UpdateRequest(operation: .restore, replace: replace)
-    request.deployPendingMarketplace = true
-    return request
+  public static func frozenDeploymentRequest(replace: Bool = false) -> ExecutionIntent {
+    .marketplace(.init(action: .deployPending), options: .init(replace: replace))
   }
 }

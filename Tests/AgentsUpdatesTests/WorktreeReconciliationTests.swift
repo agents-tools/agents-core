@@ -87,7 +87,7 @@ struct WorktreeReconciliationTests {
     let before = try Data(contentsOf: f.store.installedStateURL)
 
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(preview.pruned.contains { $0.path == target.path })
     #expect(try Data(contentsOf: f.store.installedStateURL) == before)
     #expect(FileManager.default.fileExists(atPath: target.path))
@@ -99,7 +99,7 @@ struct WorktreeReconciliationTests {
       try FileManager.default.attributesOfItem(atPath: f.store.installedStateURL.path)[
         .systemFileNumber] as? NSNumber
     let second = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(!second.hasChanges)
     #expect(second.pruned.isEmpty)
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
@@ -117,7 +117,7 @@ struct WorktreeReconciliationTests {
     try FileManager.default.removeItem(at: f.repo)
 
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore, offline: true), environment: f.environment)
+      .restore(offline: true), environment: f.environment)
     #expect(preview.pruned.contains { $0.path == target.path })
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
     #expect(!FileManager.default.fileExists(atPath: target.path))
@@ -154,13 +154,13 @@ struct WorktreeReconciliationTests {
 
     let before = try Data(contentsOf: target.appendingPathComponent("SKILL.md"))
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(preview.pruned.contains { $0.path == target.path })
     #expect(try Data(contentsOf: target.appendingPathComponent("SKILL.md")) == before)
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
     #expect(!FileManager.default.fileExists(atPath: target.path))
     #expect(
-      try !UpdateOperations.preview(.init(operation: .restore), environment: f.environment)
+      try !UpdateOperations.preview(.restore(), environment: f.environment)
         .hasChanges)
   }
 
@@ -178,7 +178,7 @@ struct WorktreeReconciliationTests {
     #expect(try String(contentsOf: target, encoding: .utf8).contains("Embedded body"))
     try f.store.save(declaration: Declaration(), ledger: ResolvedLedger())
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     #expect(preview.pruned.contains { $0.path == target.path })
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
     #expect(!FileManager.default.fileExists(atPath: target.path))
@@ -329,7 +329,7 @@ struct WorktreeReconciliationTests {
         "stale-broken-link", "stale-link", "stale-managed-entry", "stale-managed-region",
       ]))
     let preview = try UpdateOperations.preview(
-      .init(operation: .restore), environment: f.environment)
+      .restore(), environment: f.environment)
     let prunedPaths = Set(preview.pruned.map(\.path))
     for path in [
       skills.appendingPathComponent("own"), skills.appendingPathComponent("linked"),
@@ -378,7 +378,7 @@ struct WorktreeReconciliationTests {
         FileManager.default.attributesOfItem(atPath: $0.path)[.systemFileNumber] as? NSNumber)
     }
     #expect(
-      try !UpdateOperations.preview(.init(operation: .restore), environment: f.environment)
+      try !UpdateOperations.preview(.restore(), environment: f.environment)
         .hasChanges)
     _ = try UpdateOperations.restore(environment: f.environment, offline: true)
     #expect(
