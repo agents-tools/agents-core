@@ -18,9 +18,14 @@ public struct ManifestDump: Sendable {
   public let locations: [Location]
   public let diagnostics: [ManifestDiagnostic]
 
-  public init(bytes: [UInt8]) throws {
+  public init(
+    bytes: [UInt8], role: ManifestRole = .repository,
+    externalSources: [String: SourceDeclaration] = [:]
+  ) throws {
     try self.init(
-      document: DeclarationDocument(bytes: bytes, identity: DocumentIdentity("manifest")))
+      document: DeclarationDocument(
+        bytes: bytes, identity: DocumentIdentity("manifest"), role: role,
+        externalSources: externalSources))
   }
   public init(document: DeclarationDocument) throws {
     sourceDigest = document.digest
@@ -34,6 +39,12 @@ public struct ManifestDump: Sendable {
       "exports": .array(ir.exports.map(ManifestJSONValue.string)),
       "watch": .array(ir.watch.map(ManifestJSONValue.string)),
     ]
+    if !ir.profiles.isEmpty {
+      fields["profiles"] = .array(ir.profiles.map { Self.value(.record($0)) })
+    }
+    if !ir.disableProfiles.isEmpty {
+      fields["disableProfiles"] = .array(ir.disableProfiles.map(ManifestJSONValue.string))
+    }
     if let lifecycle = ir.lifecycle { fields["lifecycle"] = Self.value(lifecycle) }
     if !ir.packages.isEmpty {
       fields["packages"] = .array(ir.packages.map { Self.value(.record($0)) })

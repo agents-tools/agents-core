@@ -11,7 +11,7 @@ struct RequiredRoutes: Error {
 }
 
 /// State and physical targets admitted together for a single attempt under the scope lock.
-struct ScopeAdmission {
+final class ScopeAdmission {
   let store: StateStore
   let baseline: StatePrecondition
   let sourcePolicy: SourcePolicySnapshot
@@ -22,6 +22,7 @@ struct ScopeAdmission {
   let hasLock: Bool
   let roots: [String: URL]
   let watch: WatchState
+  let overlay: EffectivePlan
   let declaration: Declaration
   let lockedIntent: ResolvedLedger
   let admitted: Set<NativeTargetRoute>
@@ -70,6 +71,9 @@ struct ScopeAdmission {
       // organization admission still require a readable declaration.
       declaration = Declaration()
     }
+    overlay = try EffectivePlan(
+      store: store, repository: declaration, pure: intent.options.pure || lockOnly)
+    try overlay.requireValid()
     let pending = previous.pendingDeployment
     if pending != nil, !intent.deployPendingMarketplace, !lockOnly {
       throw MarketplaceError.pendingDeployment
@@ -100,6 +104,13 @@ struct ScopeAdmission {
     // The applied graph retains the ownership closure of unresolved orphans.
     let graphs = [previous, deployed, wanted]
     var routes = try routes(for: graphs)
+    for bundle in state?.bundles ?? [] {
+      routes.insert(.antigravityPluginsProject)
+      routes.insert(
+        try .named(
+          .antigravityLocalPlugin, scope: .project,
+          name: (bundle.destinationPath as NSString).lastPathComponent))
+    }
     for removal in intent.hostRemovals { routes.formUnion(try removal.target.fileRoutes()) }
     var required = [String: SkillInstallationTarget]()
     for graph in graphs {
@@ -190,6 +201,38 @@ extension UpdateOperations {
       try admittedOrganizationPolicy
       ?? OrganizationPolicySnapshot(
         store: store, offline: request.restoresOffline)
+    if scope == .project {
+      let empty = try store.withReadLock(
+        onPendingRecovery: { false },
+        {
+          let baseline = try StatePrecondition(store: store)
+          let declaration: Declaration
+          do {
+            declaration = try store.readDeclaration(prepared: baseline)
+          } catch is ManifestFailure
+            where request.restoring
+          { declaration = Declaration() }
+          let overlay = try EffectivePlan(
+            store: store, repository: declaration, pure: request.options.pure)
+          try overlay.requireValid()
+          return try request.operation == .restore && overlay.personal.components.isEmpty
+            && overlay.personal.uses.isEmpty && baseline.bytes(for: store.declarationURL) == nil
+            && baseline.bytes(for: store.installedStateURL) == nil
+        })
+      if empty {
+        return try withPreview(
+          request, scope: scope, environment: environment, organizationPolicy: organization,
+          acquisitions: acquisitions
+        ) { plan, _, _ in
+          guard !plan.report.hasChanges else {
+            throw CoreError.invalidState("Checkout changed during preparation.")
+          }
+          let prepared = PreparedUpdate(plan: plan, outcome: outcome)
+          defer { prepared.invalidate() }
+          return try body(prepared)
+        }
+      }
+    }
     var preflight: ReconcilePlanStage.Admission?
     if expectedFingerprint != nil || OrganizationPolicySnapshot.configured(store) {
       do {

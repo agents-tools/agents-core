@@ -154,10 +154,11 @@ public enum UpdateOperations {
 
   public static func restore(
     scope: InstallScope = .project, environment: RuntimeEnvironment = RuntimeEnvironment(),
-    bindingProvider: (any RuntimeBindingProvider)? = nil, offline: Bool = false
+    bindingProvider: (any RuntimeBindingProvider)? = nil, offline: Bool = false, pure: Bool = false
   ) throws -> UpdateApplyResult {
     try withPreparedUpdate(
-      ExecutionIntent.restore(offline: offline), scope: scope, environment: environment,
+      ExecutionIntent.restore(offline: offline, options: .init(pure: pure)), scope: scope,
+      environment: environment,
       bindingProvider: bindingProvider
     ) { try $0.apply() }
   }

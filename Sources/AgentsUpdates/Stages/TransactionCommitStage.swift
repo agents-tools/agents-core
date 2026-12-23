@@ -36,7 +36,7 @@ struct TransactionCommitStage {
     if plan.report.hasChanges {
       let ledgerReferences = try RetentionReferences(
         ledger: next, roots: roots, applied: plan.checkout.appliedLedger)
-      var required = try RetentionReferences(ledger: next, roots: roots)
+      var required = try RetentionReferences(ledger: graph.next, roots: roots)
       if !sourcePolicy.effective.isConfigured { try required.include(watch: watch) }
       var references = ledgerReferences
       try references.include(watch: watch)
@@ -87,8 +87,10 @@ struct TransactionCommitStage {
           if reconciliation.hasDeferredLedgerEvidence {
             let original = try baseline.bytes(for: store.installedStateURL)
             try transaction.stageCheckoutState(expecting: evidence) {
-              let bytes = try self.reconciliation.checkoutState(previous: deployedBaseline)
-                .encoded()
+              let bytes = try self.plan.ownership.checkout(
+                self.reconciliation, prepared: self.plan.checkout
+              )
+              .encoded()
               return bytes == original ? nil : bytes
             }
           } else {

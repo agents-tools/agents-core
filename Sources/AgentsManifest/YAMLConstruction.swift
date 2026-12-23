@@ -9,7 +9,28 @@ enum YAMLConstruction {
       sources: value.sourceDeclarations.map(source), components: value.components.map(component),
       groups: value.groups.map(group), uses: value.uses.map(use), watch: value.watch ?? [],
       packages: value.packages.map(packageRecord) + value.marketplaceRoots.map(packageRecord),
-      lifecycle: value.lifecycle)
+      lifecycle: value.lifecycle, profiles: value.profiles.map(profile),
+      disableProfiles: value.disableProfiles)
+  }
+
+  private static func profile(_ value: ProfileDeclaration) -> DeclarationRecord {
+    func fields(_ leaf: ProfileWhenLeafClause) -> [String: DeclarationValue] {
+      ["path": leaf.path, "remote": leaf.remote, "has": leaf.has, "hasAll": leaf.hasAll]
+        .filter { !$0.value.isEmpty }.mapValues(strings)
+    }
+    return record(
+      "profile",
+      [
+        "name": .string(value.name),
+        "when": .array(
+          value.when.map { clause in
+            var result = fields(clause.predicates)
+            result["not"] = clause.not.map { .dictionary(fields($0)) }
+            return .dictionary(result)
+          }),
+        "sources": .array(value.sourceDeclarations.map { .record(source($0)) }),
+        "components": .array(value.components.map { .record(component($0)) }),
+      ])
   }
   static func record(_ kind: String, _ fields: [String: DeclarationValue]) -> DeclarationRecord {
     DeclarationRecord(kind: kind, fields: fields)

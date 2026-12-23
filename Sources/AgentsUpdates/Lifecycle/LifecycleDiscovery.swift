@@ -192,7 +192,8 @@ struct LifecycleDiscovery: Sendable {
     let document: DeclarationDocument
     do {
       document = try DeclarationDocument(
-        bytes: Array(input.bytes), identity: DocumentIdentity(source.file.path))
+        bytes: Array(input.bytes), identity: DocumentIdentity(source.file.path),
+        role: source.authority == .user ? .user : .repository)
     } catch let failure as ManifestFailure {
       for diagnostic in failure.diagnostics {
         if let issue = diagnostic.lifecycleIssue {

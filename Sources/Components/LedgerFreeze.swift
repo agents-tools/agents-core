@@ -95,9 +95,16 @@ package enum LedgerFreeze {
           let kind: LedgerResource.Kind =
             source.archive != nil
             ? .archive : resource.artifact != nil ? .artifact : git ? .git : .embedded
+          let filter: BundleTreeFilter?
+          if case .declaration(.plugin(.host)) = component.payload {
+            filter = try BundleTreeFilter(at: url)
+          } else {
+            filter = nil
+          }
           let captured = try LedgerResources.capture(
             url, embed: kind != .git && kind != .archive, limits: limits,
-            sourceRoot: try session.resource(snapshot: resource.snapshot, path: "."))
+            sourceRoot: try session.resource(snapshot: resource.snapshot, path: "."), filter: filter
+          )
           var directory: ObjCBool = false
           guard FileManager.default.fileExists(atPath: url.path, isDirectory: &directory) else {
             throw CoreError.invalidState("linked resource disappeared before freeze")

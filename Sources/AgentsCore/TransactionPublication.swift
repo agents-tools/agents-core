@@ -204,8 +204,8 @@ extension TransactionSession {
       named: origin.lastPathComponent, syncParent: false, readOnlyFiles: isAntigravityBundle
     ) { try emit(.copy(index, $0)) }
     if isAntigravityBundle {
-      try PathSafety.validateCopyLinks(container.url.appendingPathComponent(name))
-      expectation.mode = expectation.mode.map { $0 | S_IRWXU }
+      _ = try HostPluginBundleTree.canonicalDigest(at: container.url.appendingPathComponent(name))
+      expectation.mode = 0o755
     }
   }
 
@@ -240,13 +240,13 @@ extension TransactionSession {
     case .copy?, .prepared?, nil: break
     }
     if let expected = expectation.hash {
-      let actual = try linked.map(FileHash.folderHash) ?? capture.contentHash
+      let actual = try linked.map { try FileHash.folderHash($0) } ?? capture.contentHash
       guard "sha256:" + actual == expected else {
         throw CoreError.invalidState("staged content digest mismatch")
       }
     }
     if let flags = expectation.executableFlags {
-      let actual = try linked.map(FileHash.executableFlags) ?? capture.executableFlags
+      let actual = try linked.map { try FileHash.executableFlags($0) } ?? capture.executableFlags
       guard actual == flags else {
         throw CoreError.invalidState("staged content executable mode mismatch")
       }

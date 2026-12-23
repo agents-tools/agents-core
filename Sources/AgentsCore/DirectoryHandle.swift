@@ -943,7 +943,7 @@ package final class DirectoryHandle {
   func copy(
     _ name: String, from source: DirectoryHandle, named original: String,
     prefix: String = "", syncParent: Bool = true, durable: Bool = true,
-    readOnlyFiles: Bool = false,
+    readOnlyFiles: Bool = false, bundleFilter: BundleTreeFilter = .init(),
     checkpoint: (CopyPoint) throws -> Void = { _ in }
   ) throws {
     let path = prefix.isEmpty ? name : prefix + "/" + name
@@ -965,12 +965,13 @@ package final class DirectoryHandle {
       let destination = try child(name)
       let origin = try source.child(original, matching: info)
       for entry in try origin.names() {
+        if readOnlyFiles && bundleFilter.excludes(entry, prefix: path + "/") { continue }
         try destination.copy(
           entry, from: origin, named: entry, prefix: path, syncParent: false, durable: durable,
-          readOnlyFiles: readOnlyFiles, checkpoint: checkpoint
+          readOnlyFiles: readOnlyFiles, bundleFilter: bundleFilter, checkpoint: checkpoint
         )
       }
-      let mode = readOnlyFiles ? info.st_mode | S_IRWXU : info.st_mode
+      let mode = readOnlyFiles ? S_IFDIR | 0o755 : info.st_mode
       try Self.copyMetadata(
         from: origin.descriptor, to: destination.descriptor, mode: mode, durable: durable)
     case S_IFLNK:
@@ -984,21 +985,42 @@ package final class DirectoryHandle {
       }
       let origin = try source.regularFile(original)
       defer { close(origin) }
-      let destination = openat(
-        descriptor, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
+      var pinned = stat()
+      guard fstat(origin, &pinned) == 0, Self.sameGeneration(info, pinned) else {
+        throw CoreError.unsafePath("copy source changed: " + original)
+      }
+      let clone = readOnlyFiles ? platform_clone_regular_file(origin, descriptor, name) : 1
+      guard clone >= 0 else {
+        throw FileSystem.posixError(
+          errno, at: url.appendingPathComponent(name), otherwise: .invalidState("cannot clone file")
+        )
+      }
+      let destination =
+        try clone == 0
+        ? regularFile(name)
+        : openat(
+          descriptor, name, O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
       guard destination >= 0 else {
         throw FileSystem.posixError(
           errno, at: url.appendingPathComponent(name), otherwise: .unsafePath("cannot copy file"))
       }
       defer { close(destination) }
       try checkpoint(CopyPoint(path: path, step: .fileCreated))
-      try FileSystem.requireAccess(
-        R_OK | W_OK, at: url.appendingPathComponent(name), parent: descriptor)
-      guard platform_copy_data(origin, destination) == 0 else {
-        throw CoreError.invalidState("cannot copy file content")
+      if clone != 0 {
+        try FileSystem.requireAccess(
+          R_OK | W_OK, at: url.appendingPathComponent(name), parent: descriptor)
+        guard platform_copy_data(origin, destination) == 0 else {
+          throw CoreError.invalidState("cannot copy file content")
+        }
       }
-      let mode = readOnlyFiles ? info.st_mode & ~0o222 : info.st_mode
-      try Self.copyMetadata(from: origin, to: destination, mode: mode, durable: durable)
+      if readOnlyFiles {
+        guard fchmod(destination, info.st_mode & 0o111 == 0 ? 0o444 : 0o555) == 0 else {
+          throw CoreError.invalidState("cannot set bundle file mode")
+        }
+        if durable { try Self.synchronize(destination) }
+      } else {
+        try Self.copyMetadata(from: origin, to: destination, mode: info.st_mode, durable: durable)
+      }
     default: throw CoreError.unsafePath("unsupported filesystem entry: \(original)")
     }
     if durable && syncParent { try sync() }

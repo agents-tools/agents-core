@@ -118,12 +118,14 @@ enum GraphLinkStage {
     var document: DeclarationDocument
     if let change {
       document = try DeclarationDocument(
-        bytes: Array(change.bytes), identity: DocumentIdentity(store.declarationURL.path))
+        bytes: Array(change.bytes), identity: DocumentIdentity(store.declarationURL.path),
+        role: store.manifestRole)
     } else if let original {
       document = original
     } else {
       document = try DeclarationDocument(
-        bytes: Array("version: 1\n".utf8), identity: DocumentIdentity(store.declarationURL.path))
+        bytes: Array("version: 1\n".utf8), identity: DocumentIdentity(store.declarationURL.path),
+        role: store.manifestRole)
     }
     let updating =
       (intent.operation == .update && intent.marketplace?.graphChange == nil)
@@ -164,7 +166,8 @@ enum GraphLinkStage {
         linkingDeclaration, replacing: declaration, prepared: baseline)?.bytes
       {
         document = try DeclarationDocument(
-          bytes: Array(bytes), identity: DocumentIdentity(store.declarationURL.path))
+          bytes: Array(bytes), identity: DocumentIdentity(store.declarationURL.path),
+          role: store.manifestRole)
       }
     }
     let impact = try LedgerImpact(
@@ -372,7 +375,8 @@ enum GraphLinkStage {
     if let bytes = exactBytes {
       candidate = try ManifestProjection.declaration(
         of: DeclarationDocument(
-          bytes: bytes, identity: DocumentIdentity(store.declarationURL.path)),
+          bytes: bytes, identity: DocumentIdentity(store.declarationURL.path),
+          role: store.manifestRole),
         environment: store.environment)
     }
     candidate = try MarketplaceChanges.candidate(
@@ -400,7 +404,8 @@ enum GraphLinkStage {
     let document: DeclarationDocument
     if let change {
       document = try DeclarationDocument(
-        bytes: Array(change.bytes), identity: DocumentIdentity(store.declarationURL.path))
+        bytes: Array(change.bytes), identity: DocumentIdentity(store.declarationURL.path),
+        role: store.manifestRole)
     } else if let originalDocument {
       document = originalDocument
     } else {
@@ -585,7 +590,7 @@ enum GraphLinkStage {
     return selected
   }
 
-  private static func removing(
+  static func removing(
     _ resolved: ResolvedSelection, from declaration: Declaration, ledger: ResolvedLedger,
     store: StateStore, roots: [String: URL], selectedInstructionReferences: Set<String>?
   ) throws -> Declaration {
@@ -697,7 +702,7 @@ enum GraphLinkStage {
 }
 
 extension ComponentDeclaration {
-  fileprivate var selectedAgents: [AgentID]? {
+  var selectedAgents: [AgentID]? {
     switch self {
     case .plugin(.host(let value)): value.agents
     case .plugin(.components(let value)): value.agents
@@ -711,7 +716,7 @@ extension ComponentDeclaration {
     }
   }
 
-  fileprivate func replacingAgents(_ agents: [AgentID]) -> ComponentDeclaration {
+  func replacingAgents(_ agents: [AgentID]) -> ComponentDeclaration {
     switch self {
     case .skills(let source, var value):
       value.agents = agents

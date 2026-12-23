@@ -80,6 +80,7 @@ public enum ExecutionIntent: Sendable {
   }
 
   var restoresOffline: Bool {
+    if options.offlineHostSync { return true }
     if case .restore(_, let offline, _) = self { return offline }
     return deployPendingMarketplace
   }
@@ -106,12 +107,18 @@ public enum ExecutionIntent: Sendable {
 }
 
 public struct UpdateOptions: Sendable {
+  public var pure: Bool
+  var offlineHostSync = false
   public var replace: Bool
   public var changingAccess: Bool
   /// By default only full updates and restores prune obsolete deployments.
   public var pruneObsolete: Bool?
 
-  public init(replace: Bool = false, changingAccess: Bool = false, pruneObsolete: Bool? = nil) {
+  public init(
+    replace: Bool = false, changingAccess: Bool = false, pruneObsolete: Bool? = nil,
+    pure: Bool = false
+  ) {
+    self.pure = pure
     self.replace = replace
     self.changingAccess = changingAccess
     self.pruneObsolete = pruneObsolete

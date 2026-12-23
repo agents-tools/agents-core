@@ -154,7 +154,12 @@ struct NativeContainerReconciler: ResourceReconciler {
       }
     }
     let exists = capture.exists
-    if exists && !ownsCursor {
+    let priorBundle = plan.priorBundles.first { $0.destinationPath == path }
+    if exists, let priorBundle, next.first?.output.route == .antigravityLocalPlugin {
+      guard !capture.isSymbolicLink,
+        try HostPluginBundleTree.installedDigest(at: target.url) == priorBundle.bundleDigest
+      else { throw CoreError.invalidState("owned native tree drifted") }
+    } else if exists && !ownsCursor {
       guard !capture.isSymbolicLink else {
         throw CoreError.invalidState("native target replaced by link")
       }
@@ -166,7 +171,8 @@ struct NativeContainerReconciler: ResourceReconciler {
       }
       switch old.output.content {
       case .nativePlugin(_, let resource, _):
-        let observed = try LedgerResources.capture(target.url, embed: false, limits: .standard)
+        let observed = try LedgerResources.capture(
+          target.url, embed: false, limits: .standard, filter: .init())
         let repairFlags =
           old.output.route == .geminiExtension && !next.isEmpty
           && previous.components[old.contribution.component]?.payload.object?["mode"]?.text
@@ -198,9 +204,23 @@ struct NativeContainerReconciler: ResourceReconciler {
     }
     if let entry = next.first {
       let tree = try sourceTree(entry)
+      if entry.output.route == .antigravityLocalPlugin {
+        try PathSafety.validateCopyLinks(tree)
+        let registration =
+          HostPluginConfigurationRoute.antigravityLocalPluginsPath + "/"
+          + target.url.lastPathComponent
+        plan.currentBundles[entry.lowering.id] = .init(
+          destinationPath: path, bundleDigest: try HostPluginBundleTree.installedDigest(at: tree),
+          registrationPath: registration, owners: [.repository],
+          excluded: ledger.components[entry.contribution.component]?.payload.object?["enabled"]?
+            .boolean == false)
+      }
       let changed =
-        try !exists || FileHash.folderHash(target.url) != FileHash.folderHash(tree)
-        || FileHash.executableFlags(target.url) != FileHash.executableFlags(tree)
+        try !exists
+        || FileHash.folderHash(target.url, filter: .init())
+          != FileHash.folderHash(tree, filter: .init())
+        || FileHash.executableFlags(target.url, filter: .init())
+          != FileHash.executableFlags(tree, filter: .init())
         || (entry.output.route == .antigravityLocalPlugin
           && !HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: target.url))
         || (cursor != nil && !ownsCursor)

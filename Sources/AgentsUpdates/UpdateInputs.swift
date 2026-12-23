@@ -10,6 +10,7 @@ final class UpdateInputs: PreparedEvidence {
     let logical: PathIdentity
     let physical: PathIdentity
   }
+  private let overlay: EffectivePlan?
   private let frozen: [TargetPrecondition]
   private let live: [LiveSkill]
   private let ledger: ResolvedLedger
@@ -18,8 +19,9 @@ final class UpdateInputs: PreparedEvidence {
   init(
     ledger: ResolvedLedger, roots: [String: URL], resources: [String: URL],
     decisions: [TargetPrecondition],
-    originals: [TargetPrecondition]
+    originals: [TargetPrecondition], overlay: EffectivePlan? = nil
   ) throws {
+    self.overlay = overlay
     frozen = decisions + originals
     self.ledger = ledger
     self.roots = roots
@@ -34,6 +36,7 @@ final class UpdateInputs: PreparedEvidence {
   }
 
   func validate(excludingTargets targets: Set<String> = []) throws {
+    if targets.isEmpty { try overlay?.validate() }
     for evidence in frozen where !targets.contains(evidence.url.path) {
       if targets.isEmpty {
         try evidence.validate()

@@ -172,7 +172,8 @@ extension LifecycleOperations {
       throw CoreError.notFound("existing declaration at \(context.store.declarationURL.path)")
     }
     let document = try DeclarationDocument(
-      bytes: Array(input.bytes), identity: DocumentIdentity(context.store.declarationURL.path))
+      bytes: Array(input.bytes), identity: DocumentIdentity(context.store.declarationURL.path),
+      role: context.store.manifestRole)
     if requireAbsent && document.declaration.lifecycle != nil {
       throw CoreError.invalidState("A lifecycle declaration already exists. Confirm replacement.")
     }

@@ -36,7 +36,7 @@ public struct SkillGovernanceReport: Codable, Equatable, Sendable {
 public enum SkillGovernance {
   public static func inspect(
     scope: InstallScope = .project, agents: [AgentID]? = nil,
-    environment: RuntimeEnvironment = .init()
+    environment: RuntimeEnvironment = .init(), pure: Bool = false
   ) throws -> SkillGovernanceReport {
     let store = StateStore(scope: scope, environment: environment)
     let ledger = try store.withReadLock(
@@ -50,7 +50,7 @@ public enum SkillGovernance {
     let hostPlugins: [HostPluginStatus]
     do {
       hostPlugins = try HostPluginExecutor.inspect(
-        scope: scope, agents: agents, environment: environment, includeUnmanaged: false)
+        scope: scope, agents: agents, environment: environment, includeUnmanaged: false, pure: pure)
     } catch CoreError.recoveryPending {
       return .init(checks: [], hostPlugins: [], skillBudgets: nil, recoveryPending: true)
     }

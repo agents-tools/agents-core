@@ -14,11 +14,14 @@
 #include <IOKit/storage/IOMedia.h>
 #include <IOKit/storage/IOStorageProtocolCharacteristics.h>
 #include <copyfile.h>
+#include <sys/clonefile.h>
 #include <sys/mount.h>
 #include <sys/sysctl.h>
 #else
 #include <sys/syscall.h>
 #include <linux/stat.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
 #endif
 
 bool platform_zip_member(const unsigned char *input, size_t inputSize, unsigned int method,
@@ -242,6 +245,31 @@ done:
   return single;
 }
 #endif
+
+int platform_clone_regular_file(int src_fd, int dst_dir_fd, const char *dst_name) {
+#if defined(__APPLE__)
+  if (fclonefileat(src_fd, dst_dir_fd, dst_name, 0) == 0) return 0;
+  int error = errno;
+#else
+  int dst_fd = openat(dst_dir_fd, dst_name,
+                      O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+  if (dst_fd < 0) return -1;
+  int result = ioctl(dst_fd, FICLONE, src_fd);
+  int error = errno;
+  if (close(dst_fd) < 0) return -1;
+  if (result == 0) return 0;
+  if (unlinkat(dst_dir_fd, dst_name, 0) < 0) return -1;
+  // Some filesystems reject FICLONE on otherwise valid regular descriptors.
+  if (error == EBADF || error == EPERM) {
+    struct stat source;
+    if (fstat(src_fd, &source) == 0 && S_ISREG(source.st_mode)) return 1;
+  }
+#endif
+  if (error == EXDEV || error == ENOTSUP || error == EOPNOTSUPP ||
+      error == ENOSYS || error == EINVAL) return 1;
+  errno = error;
+  return -1;
+}
 
 int platform_copy_data(int source, int destination) {
 #if defined(__APPLE__)

@@ -351,7 +351,8 @@ struct MarketplacePreparation: Sendable {
       prospective.marketplaceRoots = roots
       let bytes = try DeclarationEditPlan.bytes(
         replacing: declaration, with: prospective, in: declarationBytes.map { Array($0) },
-        identity: .init(store.declarationURL.path), environment: store.environment)
+        identity: .init(store.declarationURL.path), environment: store.environment,
+        role: store.manifestRole)
       let evaluation = try OrganizationInstallEvaluation(
         policy: organizationPolicy, store: store, declaration: prospective,
         bytes: bytes.map { Data($0) } ?? declarationBytes)

@@ -5,7 +5,7 @@ import AgentsSkills
 import Components
 import Foundation
 
-struct ReconcilePlanStage {
+final class ReconcilePlanStage {
   /// The workspace and replayed files are valid until the preparation callback returns.
   struct Deployment {
     let scope: ScopeAdmission
@@ -13,14 +13,15 @@ struct ReconcilePlanStage {
     let selection: ResolvedSelection
     let organization: OrganizationInstallEvaluation
     let initialFindings: [OrganizationPolicyFinding]
-    let legacy: [SkillLinkAudit.Finding]
-    let next: ResolvedLedger
+    var legacy: [SkillLinkAudit.Finding]
+    var repositoryDesired: ResolvedLedger?
+    var next: ResolvedLedger
     let change: DeclarationChange?
-    let artifacts: [ReplayedArtifact]
-    let resources: ReplayedResources
+    var artifacts: [ReplayedArtifact]
+    var resources: ReplayedResources
     let workspace: URL
-    let decisionInputs: [TargetPrecondition]
-    let originalInputs: [TargetPrecondition]
+    var decisionInputs: [TargetPrecondition]
+    var originalInputs: [TargetPrecondition]
     let retargetedInstructions: Set<String>
     let bundlePublications: [BundleSourceInputs.Publication]
     let bundleRemovals: [TargetPrecondition]
@@ -47,6 +48,9 @@ struct ReconcilePlanStage {
     let declaration = scope.declaration
     let sourcePolicy = scope.sourcePolicy
     let watch = scope.watch
+    func reconcile(_ deployment: Deployment) throws -> T {
+      try deployment.withPersonal { try body(Self($0)) }
+    }
     switch graph.content {
     case .locked(let next, let acquisitions):
       let legacy = try scope.admit(next, selection: selection, intent: intent)
@@ -64,17 +68,16 @@ struct ReconcilePlanStage {
           ? MarketplaceGraphChange.pruneProducers(
             previous: previous, next: next, store: store, roots: roots,
             declaration: declaration, watch: watch) : []
-        return try body(
-          Self(
-            Deployment(
-              scope: scope, intent: intent, selection: selection, organization: organization,
-              initialFindings: initialFindings, legacy: legacy,
-              next: next,
-              change: nil, artifacts: artifacts, resources: resources,
-              workspace: workspace,
-              decisionInputs: [], originalInputs: [],
-              retargetedInstructions: [], bundlePublications: publications,
-              bundleRemovals: removals, acquisitions: acquisitions, preserveLedger: false)))
+        return try reconcile(
+          Deployment(
+            scope: scope, intent: intent, selection: selection, organization: organization,
+            initialFindings: initialFindings, legacy: legacy,
+            next: next,
+            change: nil, artifacts: artifacts, resources: resources,
+            workspace: workspace,
+            decisionInputs: [], originalInputs: [],
+            retargetedInstructions: [], bundlePublications: publications,
+            bundleRemovals: removals, acquisitions: acquisitions, preserveLedger: false))
       }
     case .linked(let compilation):
       let session = compilation.session
@@ -172,19 +175,18 @@ struct ReconcilePlanStage {
           let removals = try MarketplaceGraphChange.pruneProducers(
             previous: previous, next: next, store: store, roots: roots,
             declaration: candidate, watch: watch)
-          return try body(
-            Self(
-              Deployment(
-                scope: scope, intent: intent, selection: selection, organization: organization,
-                initialFindings: initialFindings, legacy: legacy,
-                next: next,
-                change: change, artifacts: artifacts, resources: resources,
-                workspace: workspace,
-                decisionInputs: complete.inputs,
-                originalInputs: originalInputs,
-                retargetedInstructions: retargetedInstructions,
-                bundlePublications: bundleSources.publications, bundleRemovals: removals,
-                acquisitions: session.acquisitions, preserveLedger: preserveLedger)))
+          return try reconcile(
+            Deployment(
+              scope: scope, intent: intent, selection: selection, organization: organization,
+              initialFindings: initialFindings, legacy: legacy,
+              next: next,
+              change: change, artifacts: artifacts, resources: resources,
+              workspace: workspace,
+              decisionInputs: complete.inputs,
+              originalInputs: originalInputs,
+              retargetedInstructions: retargetedInstructions,
+              bundlePublications: bundleSources.publications, bundleRemovals: removals,
+              acquisitions: session.acquisitions, preserveLedger: preserveLedger))
         }
         if filtered, change == nil,
           migration.onlyRepresentationChanged(previous: previous, sealed: next, deployed: deployed)
@@ -232,6 +234,7 @@ struct ReconcilePlanStage {
   let reconciliation: ReconcileCoordinator
   let pins: MaterializedPinPlan
   let ledgerReplacement: Data?
+  let ownership: CheckoutOwnership
   let checkout: CheckoutState
   let stageCheckout: Bool
   let inputs: UpdateInputs
@@ -258,7 +261,8 @@ struct ReconcilePlanStage {
     let bundleRemovals = graph.bundleRemovals
     inputs = try UpdateInputs(
       ledger: next, roots: roots, resources: resources, decisions: decisionInputs,
-      originals: graph.originalInputs + bundlePublications.map(\.destination) + bundleRemovals)
+      originals: graph.originalInputs + bundlePublications.map(\.destination) + bundleRemovals,
+      overlay: graph.scope.overlay)
     let lockBytes = try baseline.bytes(for: store.resolvedURL)
     let lockMissing = lockBytes == nil
     let missingRestore = intent.restoring && lockMissing
@@ -270,7 +274,8 @@ struct ReconcilePlanStage {
       recipients = selection.agents.map(Set.init)
     default: recipients = selection.hostAgents
     }
-    var prior = missingRestore ? ResolvedLedger() : deployed
+    let ownership = try CheckoutOwnership(graph: graph, missingRestore: missingRestore)
+    var prior = ownership.previous
     if store.scope == .project, !intent.hostRemovals.isEmpty {
       prior = try CheckoutReconciler.releasingProjectPlugins(
         prior, names: Set(selection.names), agents: Set(intent.hostRemovals.map { $0.target.agent })
@@ -287,10 +292,11 @@ struct ReconcilePlanStage {
       offlineBaseline: intent.restoresOffline || sourcePolicy.effective.isConfigured,
       sourcePolicy: sourcePolicy.effective, verifyPriorSkillLinks: intent.deployPendingMarketplace,
       pinBaseline: retirementBaseline, cold: state == nil && previous.nativeAuthorities == nil,
-      prune: selection.shouldPrune(intent) && !lockMissing,
-      agents: recipients, hostAgents: selection.hostAgents, lockMissing: lockMissing,
+      prune: selection.shouldPrune(intent) && (!lockMissing || ownership.personal),
+      agents: recipients, hostAgents: selection.hostAgents,
+      lockMissing: lockMissing && !ownership.personal,
       legacy: graph.legacy,
-      priorOrphans: state?.driftedOrphans ?? [])
+      priorOrphans: state?.driftedOrphans ?? [], priorBundles: state?.bundles ?? [])
     if case .catalog(let preparation) = intent.discovery?.addition?.source {
       try preparation.validateStandalone(replacing: reconciliation.changes.map(\.url))
     }
@@ -314,12 +320,15 @@ struct ReconcilePlanStage {
         }
       }
     }
-    checkout = try reconciliation.checkoutState(previous: deployed)
+    self.ownership = ownership
+    checkout = try ownership.checkout(reconciliation)
+    try ownership.checkTargets(reconciliation, checkout: checkout)
     var portable =
       graph.preserveLedger
       ? previous
       : try CheckoutReconciler.portable(
-        next, pin: previous, applied: reconciliation.ledger, roots: roots)
+        graph.repositoryDesired ?? next, pin: previous, applied: reconciliation.ledger, roots: roots
+      )
     portable.nativeAuthorities = nil
     self.next = portable
     try self.next.validate()
@@ -327,32 +336,34 @@ struct ReconcilePlanStage {
       evaluator: organization.evaluator, store: store, ledger: self.next, previous: previous,
       roots: roots, inspectDrift: false)
     let policyReport = try organization.policy.report(
-      graph.initialFindings + organization.closure(self.next, roots: roots)
+      graph.initialFindings + organization.closure(reconciliation.ledger, roots: roots)
         + workspacePolicy.findings)
     try policyReport.requireAdmission()
     let stagesLedger =
       try baseline.bytes(for: store.declarationURL) != nil || change != nil
       || !lockMissing || previous.deployments != self.next.deployments
     stageCheckout =
-      stagesLedger && !missingRestore
+      ((stagesLedger && !missingRestore) || ownership.personal)
       && (checkout != state || reconciliation.hasDeferredLedgerEvidence)
-    if stagesLedger && !missingRestore {
+    if stagesLedger && intent.operation != .restore && !missingRestore {
       ledgerReplacement = try ResolvedLedgerCodec.replacement(
         self.next, existing: lockBytes, limits: .standard)
     } else {
       ledgerReplacement = nil
     }
     pins = try MaterializedPinPlan(
-      selection: selection, restoring: intent.restoring, previous: previous, next: self.next,
+      selection: selection, restoring: intent.restoring, previous: previous, next: next,
       deployed: deployed,
       applied: checkout.appliedLedger, store: store, roots: roots,
       snapshotRoots: graph.resources.snapshotRoots, workspace: graph.workspace,
       watch: graph.scope.watch)
     let before = try (lockMissing ? previous : deployed).domainProjection(roots: roots)
-    let after = try self.next.domainProjection(roots: roots)
+    let after = try next.domainProjection(roots: roots)
     let allResults = try UpdateReporting.skills(
-      previous: lockMissing ? previous : deployed, next: self.next, resources: resources,
-      changes: reconciliation.changes, store: store, roots: roots, lockMissing: lockMissing,
+      previous: lockMissing && !ownership.personal ? previous : deployed, next: next,
+      resources: resources,
+      changes: reconciliation.changes, store: store, roots: roots,
+      lockMissing: lockMissing && !ownership.personal,
       included: selection.kinds == nil || selection.kinds!.contains(.skills),
       selectedIdentities: selection.selectedIdentities, names: Set(selection.names))
     let results =
@@ -387,6 +398,8 @@ struct ReconcilePlanStage {
       conflicts: reconciliation.instructionConflicts)
     struct Fingerprint: Encodable {
       let version = 1
+      let overlay: String
+      let effective: ResolvedLedger
       let operation: String
       let installed: String?
       let prune: Bool
@@ -413,6 +426,7 @@ struct ReconcilePlanStage {
     semanticBaseline.nativeAuthorities = nil
     let fingerprint = try ResolvedLedgerCodec.digest(
       Fingerprint(
+        overlay: graph.scope.overlay.fingerprint, effective: next,
         operation: intent.operation.rawValue,
         installed: try baseline.evidence(for: store.installedStateURL).generationEvidence(),
         prune: selection.shouldPrune(intent), scope: store.scope,
@@ -438,13 +452,14 @@ struct ReconcilePlanStage {
         organizationFindings: policyReport.findings.isEmpty ? nil : policyReport.findings))
     var readDeclarations: [Declaration] = []
     if !intent.restoring {
-      readDeclarations.append(try store.readDeclaration(prepared: baseline))
+      readDeclarations.append(graph.scope.declaration)
     }
     if let change {
       readDeclarations.append(
         try ManifestProjection.declaration(
           of: DeclarationDocument(
-            bytes: Array(change.bytes), identity: DocumentIdentity(store.declarationURL.path)),
+            bytes: Array(change.bytes), identity: DocumentIdentity(store.declarationURL.path),
+            role: store.manifestRole),
           environment: store.environment))
     }
     let readPaths =
@@ -473,7 +488,8 @@ struct ReconcilePlanStage {
     report = CombinedUpdateReport(
       scope: store.scope, skills: publicResults, instructions: instructions,
       lockMissing: lockMissing,
-      hasChanges: ledgerReplacement != nil || stageCheckout || !reconciliation.legacyPruned.isEmpty
+      hasChanges: reconciliation.supplementalChanges || ledgerReplacement != nil || stageCheckout
+        || !reconciliation.legacyPruned.isEmpty
         || pins.hasChanges || change != nil
         || !bundlePublications.isEmpty || !bundleRemovals.isEmpty
         || reconciliation.needsRetainedArtifactPublication

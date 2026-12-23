@@ -45,8 +45,8 @@ package enum HostPluginConfigurationRoute {
       let sourceEvidence = try TargetPrecondition(source)
       guard bundle.snapshot?.identity.isDirectory == true,
         try HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: destination),
-        try FileHash.folderHash(destination) == FileHash.folderHash(source),
-        try FileHash.executableFlags(destination) == FileHash.executableFlags(source)
+        try HostPluginBundleTree.measure(DirectoryHandle(at: destination)).digest
+          == HostPluginBundleTree.canonicalDigest(at: source)
       else {
         throw CoreError.unsupported(
           "The local Antigravity bundle is not an unchanged managed copy of the external source.")
@@ -94,12 +94,12 @@ package enum HostPluginConfigurationRoute {
   package static func antigravityBundleHasManagedModes(at url: URL) throws -> Bool {
     func matches(_ entry: stat, named name: String, in parent: DirectoryHandle) throws -> Bool {
       switch entry.st_mode & S_IFMT {
-      case S_IFREG: return entry.st_mode & 0o222 == 0
+      case S_IFREG: return [0o444, 0o555].contains(entry.st_mode & 0o7777)
       case S_IFLNK: return true
       case S_IFDIR:
-        guard entry.st_mode & S_IRWXU == S_IRWXU else { return false }
+        guard entry.st_mode & 0o7777 == 0o755 else { return false }
         let directory = try parent.child(name, matching: entry)
-        for name in try directory.names() {
+        for name in try directory.names() where !BundleTreeFilter.metadata(name) {
           guard let child = try directory.info(name) else { throw CoreError.notFound(name) }
           guard try matches(child, named: name, in: directory) else { return false }
         }

@@ -6,9 +6,20 @@ struct YAMLDomainValidation {
   let source: SourceText
   let locations: [String: YAMLNode]
   private let sources: [String: DeclarationRecord]
+  private let role: ManifestRole
+  private let prefix: String
+  private let inherited: [String: DeclarationRecord]
+  private func binding(_ name: String) -> DeclarationRecord? { sources[name] ?? inherited[name] }
   private let groups: [String: DeclarationRecord]
 
-  init(declaration: DeclarationIR, source: SourceText, locations: [String: YAMLNode]) {
+  init(
+    declaration: DeclarationIR, source: SourceText, locations: [String: YAMLNode],
+    role: ManifestRole = .repository, prefix: String = "",
+    inherited: [String: DeclarationRecord] = [:]
+  ) {
+    self.role = role
+    self.prefix = prefix
+    self.inherited = inherited
     self.declaration = declaration
     self.source = source
     self.locations = locations
@@ -19,6 +30,43 @@ struct YAMLDomainValidation {
 
   func validate() throws -> [ManifestDiagnostic] {
     var diagnostics: [ManifestDiagnostic] = []
+    let keys = Set((locations[prefix]?.pairs ?? []).compactMap { $0.key.text })
+    if keys.contains("profiles") && role != .user {
+      throw fail("/profiles", "profiles are only allowed in ~/.agents/agents.yaml")
+    }
+    if keys.contains("disableProfiles") && role != .localOverlay {
+      throw fail("/disableProfiles", "disableProfiles is only allowed in .agent/agents.local.yaml")
+    }
+    if role == .localOverlay {
+      for key in ["exports", "watch", "packages", "lifecycle"] where keys.contains(key) {
+        throw fail("/" + key, key + " is not allowed in personal overlays")
+      }
+    }
+    try unique(declaration.disableProfiles, "/disableProfiles")
+    for value in declaration.disableProfiles where value != "*" {
+      try name(value, "/disableProfiles")
+    }
+    for (index, record) in declaration.profiles.enumerated() {
+      let path = "/profiles/\(index)"
+      let profileName = record["name"]!.string!
+      try name(profileName, path + "/name")
+      guard profileName != "*" else { throw fail(path, "reserved profile name") }
+      for clause in record["when"]!.elements! {
+        do { try ProfileMatcher.validate(ManifestProjection.whenClause(clause)) } catch {
+          throw fail(path + "/when", String(describing: error))
+        }
+      }
+      let body = DeclarationIR(
+        defaultAgents: declaration.defaultAgents,
+        sources: record["sources"]!.elements!.map { $0.record! },
+        components: record["components"]!.elements!.map { $0.record! })
+      let warnings = try YAMLDomainValidation(
+        declaration: body, source: source, locations: locations,
+        role: .localOverlay, prefix: path, inherited: sources
+      ).validate()
+      diagnostics += warnings.prefix(
+        max(0, ManifestLimits.Diagnostics.warnings - diagnostics.count))
+    }
     var sourceRoots = Set<[String]>()
     for (index, record) in declaration.sources.enumerated() {
       let path = "/sources/\(index)"
@@ -43,7 +91,7 @@ struct YAMLDomainValidation {
           ).transportIdentity()
         } catch { throw fail(path, "invalid source URL") }
       }
-      if record.kind == "git", let node = locations[path + "/url"], let raw = node.text {
+      if record.kind == "git", let node = locations[prefix + path + "/url"], let raw = node.text {
         let canonical = SourceDeclaration(kind: .git, location: raw).gitURL
         if raw != canonical, diagnostics.count < ManifestLimits.Diagnostics.warnings {
           diagnostics.append(
@@ -128,7 +176,7 @@ struct YAMLDomainValidation {
   private func fail(_ pointer: String, _ message: String, code: String = "manifest.domain")
     -> ManifestFailure
   {
-    source.failure(code, message, locations[pointer]?.range.lowerBound ?? 0)
+    source.failure(code, message, locations[prefix + pointer]?.range.lowerBound ?? 0)
   }
   private func strings(_ value: DeclarationValue?) -> [String] {
     (value?.elements ?? []).map { $0.string! }
@@ -150,7 +198,7 @@ struct YAMLDomainValidation {
     }
   }
   private func alias(_ text: String, _ pointer: String) throws {
-    guard text == "." || sources[text] != nil else {
+    guard text == "." || binding(text) != nil else {
       throw fail(pointer, "unknown source alias: \(text)")
     }
   }
@@ -206,7 +254,7 @@ struct YAMLDomainValidation {
       try alias(source, pointer)
       if let path = record["path"]?.string {
         try resource(path, pointer + "/path")
-        guard sources[source]?.kind != "index" else {
+        guard binding(source)?.kind != "index" else {
           throw fail(pointer + "/path", "skill paths require a filesystem source")
         }
       }
@@ -229,7 +277,7 @@ struct YAMLDomainValidation {
       }
       if ([record["mode"]?.string] + overrides.map { $0["mode"]?.string }).contains("edit"),
         source != ".",
-        sources[source]?.kind != "local" || sources[source]?["requirement"] != .null
+        binding(source)?.kind != "local" || binding(source)?["requirement"] != .null
       {
         throw fail(pointer, "edit mode needs a local source without a requirement")
       }
@@ -313,6 +361,9 @@ struct YAMLDomainValidation {
         }
       }
     case "plugin" where record["mode"]?.string == "host":
+      if role == .localOverlay && record["claudeScope"]?.string == "project" {
+        throw fail(pointer + "/claudeScope", "Personal overlays cannot set claudeScope to project.")
+      }
       let recipients = strings(record["agents"])
       if let id = record["pluginId"]?.string {
         guard recipients.count == 1 else {
@@ -333,7 +384,7 @@ struct YAMLDomainValidation {
         let source = record["source"]!.string!
         try alias(source, pointer + "/source")
         try resource(record["path"]!.string!, pointer + "/path")
-        guard sources[source]?.kind != "index" else {
+        guard binding(source)?.kind != "index" else {
           throw fail(pointer + "/source", "plugin bundles require a filesystem source")
         }
       }

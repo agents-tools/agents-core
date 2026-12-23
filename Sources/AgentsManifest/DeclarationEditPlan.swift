@@ -3,15 +3,17 @@ import AgentsCore
 package enum DeclarationEditPlan {
   package static func bytes(
     replacing previous: Declaration, with next: Declaration, in bytes: [UInt8]?,
-    identity: DocumentIdentity, environment: RuntimeEnvironment
+    identity: DocumentIdentity, environment: RuntimeEnvironment, role: ManifestRole = .repository,
+    externalSources: [String: SourceDeclaration] = [:]
   ) throws -> [UInt8]? {
-    try next.validate(environment: environment)
+    try next.validate(environment: environment, externalSources: externalSources)
     guard let bytes else {
       if ManifestProjection.equivalent(previous, next, environment: environment) { return nil }
       let ir = YAMLConstruction.root(next)
       try validateIRBudget(IRTree.root(ir), source: SourceText([], identity: identity))
       let output = YAMLWriter.manifest(ir)
-      let document = try DeclarationDocument(bytes: output, identity: identity)
+      let document = try DeclarationDocument(
+        bytes: output, identity: identity, role: role, externalSources: externalSources)
       guard
         ManifestProjection.equivalent(
           try ManifestProjection.declaration(of: document, environment: environment), next,
@@ -22,7 +24,8 @@ package enum DeclarationEditPlan {
       }
       return output
     }
-    let original = try DeclarationDocument(bytes: bytes, identity: identity)
+    let original = try DeclarationDocument(
+      bytes: bytes, identity: identity, role: role, externalSources: externalSources)
     let current = try ManifestProjection.declaration(of: original, environment: environment)
     guard ManifestProjection.equivalent(current, previous, environment: environment) else {
       throw original.source.failure(
@@ -74,7 +77,8 @@ package enum DeclarationEditPlan {
       offset = end
     }
     let final = try DeclarationDocument(
-      bytes: currentDocument.bytes, identity: original.source.identity)
+      bytes: currentDocument.bytes, identity: original.source.identity, role: original.role,
+      externalSources: original.externalSources)
     guard IRTree.equivalent(IRTree.root(final.declaration), intended),
       ManifestProjection.equivalent(
         try ManifestProjection.declaration(of: final, environment: environment), next,

@@ -18,6 +18,8 @@ Version 1 declaration of symbolic sources, components and groups. Parsing valida
 | `exports` |  | sequence of string (at most 10000 items) | Names of local groups available to importing declarations, retained in order. Every name must name a declared group and occur once. Omission or an empty sequence exports none. |
 | `lifecycle` |  | lifecycle | Ordered package-manager lifecycle actions. Project execution requires explicit local trust. |
 | `watch` |  | sequence of string (at most 10000 items) | Source aliases subscribed independently of installations. Names must be unique and refer to declared source aliases. Omission and an empty sequence are equivalent; watch order has set-like semantics. |
+| `profiles` |  | name → profile (at most 10000 properties) | Named personal profiles in the user declaration. Each inherits user sources and default recipients. |
+| `disableProfiles` |  | sequence of string (1 to 10000 items) | Profile names or * to disable in the local project overlay. |
 
 ## lifecycle
 
@@ -657,6 +659,37 @@ A reusable group of direct components and nested uses. Definition alone does not
 | `components` |  | sequence of component (at most 10000 items) | Direct components retained in declaration order. Omission or an empty sequence contributes none. |
 | `uses` |  | sequence of use (at most 10000 items) | Nested group uses expanded in declaration order. Omission or an empty sequence references none. |
 | `condition` |  | condition | Restrictions intersected with each importing use and nested component/section condition. Omission imposes no additional restriction. |
+
+## whenLeafClause
+
+Minimum number of fields is 1.
+
+| Field | Required | Shape | Description |
+| --- | --- | --- | --- |
+| `path` |  | sequence of string (1 to 10000 items) |  |
+| `remote` |  | sequence of string (1 to 10000 items) |  |
+| `has` |  | sequence of string (1 to 10000 items) |  |
+| `hasAll` |  | sequence of string (1 to 10000 items) |  |
+
+## whenClause
+
+Minimum number of fields is 1.
+
+| Field | Required | Shape | Description |
+| --- | --- | --- | --- |
+| `path` |  | sequence of string (1 to 10000 items) |  |
+| `remote` |  | sequence of string (1 to 10000 items) |  |
+| `has` |  | sequence of string (1 to 10000 items) |  |
+| `hasAll` |  | sequence of string (1 to 10000 items) |  |
+| `not` |  | whenLeafClause |  |
+
+## profile
+
+| Field | Required | Shape | Description |
+| --- | --- | --- | --- |
+| `when` | yes | one of: whenClause, sequence of whenClause (1 to 10000 items) | Match any clause. Within each clause all predicates must match. |
+| `sources` |  | name → source (at most 10000 properties) |  |
+| `components` | yes | sequence of component (at most 10000 items) |  |
 
 ## component_plugin
 

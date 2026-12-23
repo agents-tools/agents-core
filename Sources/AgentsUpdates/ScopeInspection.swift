@@ -336,7 +336,8 @@ extension UpdateOperations {
       })
     var result = [OrphanedDeploymentInspection]()
     var seen = Set<String>()
-    for deployment in applied.deployments {
+    for deployment in applied.deployments where state.deploymentOwners[deployment.id] != [.personal]
+    {
       let url = InstructionLocations.physical(try deployment.target.resolve(roots: roots))
       guard
         !current.contains(try CheckoutReconciler.identity(deployment, in: applied, roots: roots)),

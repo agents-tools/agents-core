@@ -23,18 +23,28 @@ package enum FileHash {
 
   /// Hashes every tree entry in path order, including hidden files and symlink destinations.
   package static func folderHash(_ directory: URL) throws -> String {
-    try folderHash(DirectoryHandle(at: directory.resolvingSymlinksInPath()))
+    try folderHash(directory, filter: nil)
+  }
+  package static func folderHash(_ directory: URL, filter: BundleTreeFilter?) throws -> String {
+    try folderHash(DirectoryHandle(at: directory.resolvingSymlinksInPath()), filter: filter)
   }
 
   /// Execute permission is compared separately from the persistent content hash.
   package static func executableFlags(_ directory: URL) throws -> [String: Bool] {
-    try executableFlags(DirectoryHandle(at: directory.resolvingSymlinksInPath()))
+    try executableFlags(directory, filter: nil)
+  }
+  package static func executableFlags(_ directory: URL, filter: BundleTreeFilter?) throws
+    -> [String: Bool]
+  {
+    try executableFlags(DirectoryHandle(at: directory.resolvingSymlinksInPath()), filter: filter)
   }
 
-  static func executableFlags(_ directory: DirectoryHandle) throws -> [String: Bool] {
+  static func executableFlags(_ directory: DirectoryHandle, filter: BundleTreeFilter? = nil) throws
+    -> [String: Bool]
+  {
     var flags: [String: Bool] = [:]
     func collect(_ directory: DirectoryHandle, prefix: String) throws {
-      for name in try directory.names() {
+      for name in try directory.names() where filter?.excludes(name, prefix: prefix) != true {
         guard let info = try directory.info(name) else { throw CoreError.notFound(prefix + name) }
         switch info.st_mode & 0o170000 {
         case 0o040000: try collect(directory.child(name), prefix: prefix + name + "/")
@@ -48,7 +58,9 @@ package enum FileHash {
     return flags
   }
 
-  static func folderHash(_ directory: DirectoryHandle) throws -> String {
+  static func folderHash(_ directory: DirectoryHandle, filter: BundleTreeFilter? = nil) throws
+    -> String
+  {
     struct Entry {
       let name: String
       let info: stat
@@ -61,7 +73,7 @@ package enum FileHash {
     let regularFilePrefix = Data("file\0".utf8)
     func collect(_ directory: DirectoryHandle, prefix: String) throws {
       var entries: [Entry] = []
-      for name in try directory.names() {
+      for name in try directory.names() where filter?.excludes(name, prefix: prefix) != true {
         guard let info = try directory.info(name) else { throw CoreError.notFound(prefix + name) }
         entries.append(Entry(name: name, info: info, descendants: false))
         if info.st_mode & 0o170000 == 0o040000 {

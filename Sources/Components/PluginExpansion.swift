@@ -30,7 +30,8 @@ extension Expansion {
           && recipients.isSubset(of: [.antigravity])
         let localInspection =
           linking.inspectingHostPlugins
-          && (alias == "." || context.declaration.sources[alias]?.kind == .local)
+          && (linking.store.environment.localSourcesOnly || alias == "."
+            || context.declaration.sources[alias]?.kind == .local)
           && context.view.pin == nil
         if !live && !localInspection {
           let address = try linking.address(alias, in: context, chain: chain)
@@ -42,7 +43,7 @@ extension Expansion {
           } else {
             view = try selectedView(address, key: pinKey)
           }
-          resources = [try resource(path, in: view, chain: chain)]
+          resources = [try resource(path, in: view, chain: chain, bundle: true)]
         }
       }
       try append(

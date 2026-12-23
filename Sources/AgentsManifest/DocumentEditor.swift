@@ -42,7 +42,9 @@ struct DocumentEditor {
       }
       for operation in operations { handles = Self.remap(handles, after: operation) }
     }
-    let final = try DeclarationDocument(bytes: current.bytes, identity: document.source.identity)
+    let final = try DeclarationDocument(
+      bytes: current.bytes, identity: document.source.identity, role: document.role,
+      externalSources: document.externalSources)
     guard final.declaration == current.declaration else {
       throw failure("manifest.edit.mismatch", "final declaration differs from intended IR")
     }
@@ -87,7 +89,8 @@ struct DocumentEditor {
         boundary = patch.range.lowerBound
       }
       let next = try DeclarationDocument(
-        bytes: bytes, identity: document.source.identity, validateDomain: false)
+        bytes: bytes, identity: document.source.identity, role: document.role,
+        externalSources: document.externalSources, validateDomain: false)
       guard IRTree.equivalent(IRTree.root(next.declaration), expected) else {
         throw document.source.failure(
           "manifest.edit.mismatch", "edit differs from full expected declaration", 0)

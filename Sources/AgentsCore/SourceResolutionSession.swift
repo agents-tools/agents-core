@@ -130,6 +130,9 @@ package final class SourceResolutionSession {
 
   /// Bundle storage has its own admission path, where the seal is checked before copying.
   package func requireSource(_ source: SourceDeclaration) throws {
+    if store.environment.localSourcesOnly && source.kind != .local {
+      throw CoreError.unsupported("Offline mode cannot acquire remote source content.")
+    }
     if source.kind == .local,
       BundleSourceLocation.container(of: source.localURL(environment: store.environment), in: store)
         != nil
@@ -150,6 +153,9 @@ package final class SourceResolutionSession {
   ) throws -> [SourceRevision] {
     try requireOpen()
     let route = try cache.route(source)
+    if store.environment.offlinePins && source.kind != .local {
+      throw CoreError.unsupported("Offline installation needs an existing compatible personal pin.")
+    }
     for requirement in requirements { try requirement?.validate() }
     if case .archive(let repository, let profile) = route {
       let selectors = try requirements.compactMap { requirement in
@@ -367,6 +373,7 @@ package final class SourceResolutionSession {
   ) throws -> SourceSnapshot {
     try requireOpen()
     let route = try cache.route(source)
+    let offline = offline || store.environment.offlinePins
     if let request = try route.requireRecordedArchive(pin.archive), let archive = pin.archive {
       return try archiveSnapshot(
         source, pin: pin, reference: .init(transport: source.gitURL, archive: archive),

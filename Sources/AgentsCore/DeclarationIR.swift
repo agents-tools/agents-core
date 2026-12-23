@@ -63,12 +63,15 @@ public struct DeclarationIR: Sendable, Equatable {
   public let watch: [String]
   public let packages: [DeclarationRecord]
   public let lifecycle: DeclarationValue?
+  public let profiles: [DeclarationRecord]
+  public let disableProfiles: [String]
 
   public init(
     defaultAgents: [String]? = nil, exports: [String] = [], sources: [DeclarationRecord] = [],
     components: [DeclarationRecord] = [], groups: [DeclarationRecord] = [],
     uses: [DeclarationRecord] = [], watch: [String] = [], packages: [DeclarationRecord] = [],
-    lifecycle: DeclarationValue? = nil
+    lifecycle: DeclarationValue? = nil, profiles: [DeclarationRecord] = [],
+    disableProfiles: [String] = []
   ) {
     self.defaultAgents = defaultAgents
     self.exports = exports
@@ -79,5 +82,7 @@ public struct DeclarationIR: Sendable, Equatable {
     self.watch = watch
     self.packages = packages
     self.lifecycle = lifecycle
+    self.profiles = profiles
+    self.disableProfiles = disableProfiles
   }
 }

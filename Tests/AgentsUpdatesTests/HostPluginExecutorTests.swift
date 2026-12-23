@@ -2159,7 +2159,7 @@ extension HostPluginFixture {
 }
 
 extension HostPluginExecutorTests {
-  @Test func codexRefreshRejectsAmbiguousCacheButDoesNotInspectDisabledBundles() async throws {
+  @Test func codexRefreshRejectsAmbiguousCacheRegardlessOfEnablement() async throws {
     let fixture = try HostPluginFixture()
     _ = try fixture.declareVendorBundle(for: .codex)
     for version in [1, 2] {
@@ -2176,7 +2176,9 @@ extension HostPluginExecutorTests {
       try await fixture.syncVendor(.codex, runner: runner).diagnostic == ambiguous.status.diagnostic
     )
     _ = try fixture.declareVendorBundle(for: .codex, enabled: false)
-    #expect(try await fixture.syncVendor(.codex, runner: runner).outcome == .unchanged)
+    #expect(
+      try await fixture.syncVendor(.codex, runner: runner).diagnostic == ambiguous.status.diagnostic
+    )
     #expect(await runner.calls.isEmpty)
   }
 
@@ -2337,12 +2339,13 @@ extension HostPluginExecutorTests {
           scope: scope, agents: [.claudeCode], environment: fixture.environment
         ).first)
     }
-    #expect(try preview().status.drift == .current)
+    #expect(try preview().status.drift == .content)
     let update = ["claude", "plugin", "update", "review@work", "--scope", selection.rawValue]
     let runner = RecordingHostRunner { argv, _ in
       guard argv == update else { return .failed }
       do {
-        try Data(contentsOf: manifest).write(to: installedManifest)
+        try FileManager.default.removeItem(at: installed)
+        try FileManager.default.copyItem(at: bundle, to: installed)
         return .success
       } catch {
         Issue.record(error)
@@ -2391,14 +2394,13 @@ extension HostPluginExecutorTests {
         agents: [.claudeCode], environment: fixture.environment
       ).first)
     switch scenario {
-    case "ambiguous", "missingVersion":
+    case "ambiguous":
       #expect(preview.status.drift == .unverified)
       #expect(
-        preview.status.diagnostic
-          == "The installed Claude Code plugin version could not be verified.")
+        preview.status.diagnostic?.contains("Multiple Claude Code installations") == true)
       #expect(preview.commands.isEmpty)
-    case "rowVersion":
-      #expect(preview.status.drift == .current)
+    case "rowVersion", "missingVersion":
+      #expect(preview.status.drift == .content)
     default:
       #expect(preview.status.drift == .missing)
       #expect(preview.status.locations.map(\.path) == [user.path])
@@ -2410,7 +2412,7 @@ extension HostPluginExecutorTests {
   }
 
   @Test(arguments: [ClaudePluginScope.user, .project, .local], [false, true])
-  func claudeVersionlessDirectoryRefreshTracksSelectedCommit(
+  func claudeVersionlessDirectoryRefreshTracksSelectedTree(
     _ selection: ClaudePluginScope, detached: Bool
   ) async throws {
     let fixture = try HostPluginFixture()
@@ -2435,13 +2437,11 @@ extension HostPluginExecutorTests {
     let stale = try fixture.claudePreview(scope)
     #expect(stale.status.drift == .content)
     #expect(stale.commands == [update])
-    #expect(
-      stale.status.diagnostic
-        == "Installed commit \(oldShort) does not match marketplace commit \(headShort).")
+    #expect(stale.status.diagnostic?.contains("declared bundle") == true)
     let runner = RecordingHostRunner { argv, _ in
       guard argv == update else { return .failed }
       do {
-        try FileManager.default.createDirectory(at: updated, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: pack.appendingPathComponent("review"), to: updated)
         try fixture.writeClaudeRows([
           fixture.claudeRow(selection, installed: updated, version: headShort, gitCommitSha: head)
         ])
@@ -2464,7 +2464,7 @@ extension HostPluginExecutorTests {
     #expect(await runner.calls == [update])
   }
 
-  @Test func claudeVersionlessDirectoryIgnoresUncommittedEditsAtInstalledCommit() throws {
+  @Test func claudeVersionlessDirectoryDetectsUncommittedEditsAtInstalledCommit() throws {
     let fixture = try HostPluginFixture()
     let pack = try fixture.declareVersionlessClaudePlugin(selection: .user)
     try fixture.write("committed", at: pack.appendingPathComponent("review/helper"))
@@ -2475,11 +2475,14 @@ extension HostPluginExecutorTests {
       fixture.claudeRow(
         .user, installed: installed, version: "bbbbbbbbbbbb", gitCommitSha: head.uppercased())
     ])
+    try FileManager.default.removeItem(at: installed)
+    try FileManager.default.copyItem(at: pack.appendingPathComponent("review"), to: installed)
+    #expect(try fixture.claudePreview(.user).status.drift == .current)
     try fixture.write("uncommitted", at: pack.appendingPathComponent("review/helper"))
 
     let preview = try fixture.claudePreview(.user)
-    #expect(preview.status.drift == .current)
-    #expect(preview.commands.isEmpty)
+    #expect(preview.status.drift == .content)
+    #expect(preview.commands.first?[2] == "update")
   }
 
   @Test(arguments: [("absent", true), ("absent", false), ("malformed", true)])
@@ -2489,7 +2492,7 @@ extension HostPluginExecutorTests {
     try initGitRepo(pack)
     let head = String(try gitHead(pack).prefix(12))
     let version = matching ? head : "bbbbbbbbbbbb"
-    let installed = try fixture.claudeCache(version)
+    let installed = fixture.home.appendingPathComponent("missing")
     try fixture.writeClaudeRows([
       fixture.claudeRow(
         .user, installed: installed, version: version.uppercased(),
@@ -2552,12 +2555,12 @@ extension HostPluginExecutorTests {
       #expect(preview.status.locations.map(\.path) == [local.path, user.path])
       #expect(
         preview.commands == [["claude", "plugin", "install", "review@work", "--scope", "project"]])
-    } else {
+    } else if scenario == "ambiguous" {
       #expect(preview.status.drift == .unverified)
-      #expect(
-        preview.status.diagnostic
-          == "The installed Claude Code plugin commit could not be verified.")
       #expect(preview.commands.isEmpty)
+    } else {
+      #expect(preview.status.drift == .content)
+      #expect(preview.commands.first?[2] == "update")
     }
   }
 
@@ -2573,7 +2576,8 @@ extension HostPluginExecutorTests {
       try fixture.write(missingCommit + "\n", at: pack.appendingPathComponent(".git/HEAD"))
       #expect(try gitHead(pack) == missingCommit)
     }
-    let installed = try fixture.claudeCache("unknown")
+    let installed = fixture.home.appendingPathComponent("copy")
+    try FileManager.default.copyItem(at: pack.appendingPathComponent("review"), to: installed)
     try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: installed)])
 
     let preview = try fixture.claudePreview(.user)
@@ -2591,7 +2595,8 @@ extension HostPluginExecutorTests {
         #"{"name":"review"}"#, at: bundle.appendingPathComponent(".claude-plugin/plugin.json"))
     }
     try initGitRepo(bundle.deletingLastPathComponent())
-    let installed = try fixture.claudeCache("1")
+    let installed = fixture.home.appendingPathComponent("copy")
+    try FileManager.default.copyItem(at: bundle, to: installed)
     try fixture.writeClaudeRows([
       fixture.claudeRow(
         .user, installed: installed, version: "1", gitCommitSha: String(repeating: "a", count: 40))
@@ -2612,7 +2617,9 @@ extension HostPluginExecutorTests {
       #"{"name":"review","version":" "}"#,
       at: bundle.appendingPathComponent(".claude-plugin/plugin.json"))
     let installed = fixture.home.appendingPathComponent(".claude/plugins/cache/work/review/1")
-    try FileManager.default.createDirectory(at: installed, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(
+      at: installed.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: bundle, to: installed)
     try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: installed, version: "1")])
     let preview = try fixture.previewVendor(.claudeCode)
     if registration == "directory-entry" {
@@ -3268,5 +3275,106 @@ extension HostPluginFixture {
       await HostPluginExecutor.sync(
         scope: scope, agents: [.cursor], apply: true, environment: environment, runner: runner
       ).first)
+  }
+}
+
+extension HostPluginExecutorTests {
+  @Test(arguments: [false, true])
+  func disabledClaudeRefreshIsLocalAndNonDestructive(_ converges: Bool) async throws {
+    let fixture = try HostPluginFixture()
+    let source = try fixture.declareClaudePlugin(selection: .user)
+    try fixture.declare(
+      """
+      sources: {pack: {path: ./pack}}
+      components:
+        - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [claude-code], enabled: false}
+      """, scope: .user)
+    let installed = try fixture.claudeCache("1")
+    try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: installed, version: "1")])
+    let settings = fixture.home.appendingPathComponent(".claude/settings.json")
+    let disabled = #"{"enabledPlugins":{"review@work":false}}"#
+    try fixture.write(disabled, at: settings)
+    let runner = RecordingHostRunner { argv, _ in
+      do {
+        switch argv[2] {
+        case "update":
+          try fixture.write(#"{"enabledPlugins":{"review@work":true}}"#, at: settings)
+          if converges {
+            try FileManager.default.removeItem(at: installed)
+            try FileManager.default.copyItem(at: source, to: installed)
+          }
+        case "disable": try fixture.write(disabled, at: settings)
+        default: return .failed
+        }
+        return .success
+      } catch {
+        Issue.record(error)
+        return .failed
+      }
+    }
+    let results = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, offline: true,
+      environment: fixture.environment, runner: runner)
+    let result = try #require(results.first)
+    #expect(result.commandsRun.map { $0[2] } == ["update", "disable"])
+    #expect(result.outcome == (converges ? .updated : .failed))
+    #expect(result.status.effectiveEnabled == false)
+    if !converges {
+      #expect(result.diagnostic?.contains("Bump the plugin version") == true)
+      #expect(result.diagnostic?.contains("stored options and secrets") == true)
+    }
+    try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: source, version: "old")])
+    #expect(try fixture.claudePreview(.user).status.drift == .current)
+  }
+
+  @Test(arguments: [AgentID.codex, .antigravity])
+  func disabledVendorCopyStillRefreshes(_ agent: AgentID) throws {
+    let fixture = try HostPluginFixture()
+    _ = try fixture.declareVendorBundle(for: agent, enabled: false)
+    if agent == .codex {
+      try fixture.codexBundle("work/review/1")
+    } else {
+      try fixture.write(
+        "{}", at: fixture.home.appendingPathComponent(".gemini/config/plugins/review/plugin.json"))
+      try fixture.write(
+        #"{"plugins":{"review":{"enabled":false}}}"#,
+        at: fixture.home.appendingPathComponent(".gemini/config/config.json"))
+    }
+    let preview = try fixture.previewVendor(agent)
+    #expect(preview.status.drift == .content)
+    #expect(preview.commands.contains { $0[2] == (agent == .codex ? "add" : "install") })
+  }
+
+  @Test func offlinePreviewDoesNotResolveRemoteBundle() throws {
+    let fixture = try HostPluginFixture()
+    try fixture.declare(
+      """
+      sources: {remote: {url: https://example.invalid/team/tools.git}}
+      components:
+        - {kind: plugin, mode: host, name: remote, agents: [claude-code], source: remote, path: review}
+      """)
+    let previews = try HostPluginExecutor.preview(offline: true, environment: fixture.environment)
+    #expect(previews.first?.status.diagnostic?.contains("Offline") == true)
+    #expect(previews.first?.commands.isEmpty == true)
+  }
+
+  @Test func offlineBlocksRemoteCommandsButAllowsFileRegistration() async throws {
+    let fixture = try HostPluginFixture()
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: remote, agents: [claude-code], pluginId: remote@work, marketplace: org/repo}
+        - {kind: plugin, name: review, agents: [codex], pluginId: review@work}
+        - {kind: plugin, mode: host, name: local, agents: [antigravity], source: ".", path: live}
+      """)
+    try fixture.write("{}", at: fixture.project.appendingPathComponent("live/plugin.json"))
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let previews = try HostPluginExecutor.preview(offline: true, environment: fixture.environment)
+    #expect(previews.filter { $0.status.diagnostic?.contains("Offline") == true }.count == 2)
+    let sync = try await HostPluginExecutor.sync(
+      apply: true, offline: true, environment: fixture.environment, runner: runner)
+    #expect(sync.filter { $0.outcome == .unsupported }.count == 2)
+    #expect(sync.first { $0.status.agent == .antigravity }?.status.drift == .current)
+    #expect(await runner.calls.isEmpty)
   }
 }

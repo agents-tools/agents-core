@@ -185,9 +185,10 @@ package struct SourceCatalog: Sendable {
         let bytes =
           try DeclarationEditPlan.bytes(
             replacing: Declaration(), with: declaration, in: nil, identity: identity,
-            environment: store.environment) ?? Array("version: 1\n".utf8)
+            environment: store.environment, role: store.manifestRole) ?? Array("version: 1\n".utf8)
         let linker = Linking(
-          document: try DeclarationDocument(bytes: bytes, identity: identity), store: store,
+          document: try DeclarationDocument(
+            bytes: bytes, identity: identity, role: store.manifestRole), store: store,
           platform: platform, session: session, directPins: [:], retainedLedger: nil,
           organization: organization, admitOrganization: admitOrganization, budget: budget
         )
@@ -413,8 +414,10 @@ extension SourceCatalog {
     let bytes =
       try DeclarationEditPlan.bytes(
         replacing: Declaration(), with: declaration,
-        in: nil, identity: identity, environment: store.environment) ?? Array("version: 1\n".utf8)
-    let document = try DeclarationDocument(bytes: bytes, identity: identity)
+        in: nil, identity: identity, environment: store.environment, role: store.manifestRole)
+      ?? Array("version: 1\n".utf8)
+    let document = try DeclarationDocument(
+      bytes: bytes, identity: identity, role: store.manifestRole)
     let root = store.scope == .user ? store.directory : store.environment.projectDirectory
     let consumer = try SourceSnapshot(
       snapshot: .init(source: "local:" + root.path, revision: "live"),

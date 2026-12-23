@@ -323,6 +323,7 @@ struct TransactionPaths {
     if key == "state" {
       let stateFile =
         descendants.count == 1
+        && (store.scope == .project || descendants[0] != StateStore.localDeclarationFileName)
         && (StateStore.stateFileNames.contains(descendants[0])
           || descendants[0] == StateStore.sourcePolicyFileName
           || descendants[0] == StateStore.marketplaceDirectoryFileName

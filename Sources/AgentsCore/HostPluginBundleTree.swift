@@ -34,6 +34,7 @@ package enum HostPluginBundleTree {
     at url: URL, physicalPath: String, copyingTo destination: DirectoryHandle?
   ) throws -> Data {
     let root = try DirectoryHandle.readDirectory(at: URL(fileURLWithPath: physicalPath))
+    let filter = try BundleTreeFilter(at: root.url)
     let rootSpellings = [physicalPath, url.path]
     var tree = SHA256()
     var active = Set<FileObjectIdentity>()
@@ -53,8 +54,11 @@ package enum HostPluginBundleTree {
       remaining -= names.count
       for name in names {
         try Task.checkCancellation()
+        let prefix = directories.dropFirst().map { $0.url.lastPathComponent + "/" }.joined()
+        if filter.excludes(name, prefix: prefix) { continue }
         let entry = try resolve(
-          name, from: directories, rootSpellings: rootSpellings, remaining: &remaining)
+          name, from: directories, rootSpellings: rootSpellings, remaining: &remaining,
+          filter: filter)
         tree.update(data: Data(name.utf8))
         tree.update(data: Data([0]))
         switch entry {
@@ -122,8 +126,20 @@ package enum HostPluginBundleTree {
     case file(DirectoryHandle, String, stat)
   }
 
+  static func containedEntry(_ name: String, from parents: [DirectoryHandle], remaining: inout Int)
+    throws -> [DirectoryHandle]?
+  {
+    switch try resolve(
+      name, from: parents, rootSpellings: [parents[0].url.path], remaining: &remaining)
+    {
+    case .file: return nil
+    case .directory(let child): return child
+    }
+  }
+
   private static func resolve(
-    _ name: String, from ancestors: [DirectoryHandle], rootSpellings: [String], remaining: inout Int
+    _ name: String, from ancestors: [DirectoryHandle], rootSpellings: [String],
+    remaining: inout Int, filter: BundleTreeFilter? = nil
   ) throws -> Entry {
     var directories = ancestors
     var pending = [name]
@@ -136,6 +152,13 @@ package enum HostPluginBundleTree {
         }
         directories.removeLast()
         continue
+      }
+      if let filter,
+        filter.excludes(
+          component, prefix: directories.dropFirst().map { $0.url.lastPathComponent + "/" }.joined()
+        )
+      {
+        throw CoreError.unsafePath("Plugin bundle link references an excluded entry.")
       }
       let parent = directories.last!
       guard let info = try parent.info(component) else {
@@ -177,5 +200,107 @@ package enum HostPluginBundleTree {
       }
     }
     return .directory(directories)
+  }
+}
+
+extension HostPluginBundleTree {
+  package static func installedDigest(at url: URL) throws -> String {
+    try measure(DirectoryHandle(at: url)).digest
+  }
+  package static func canonicalDigest(at url: URL, excludingGit: Bool = false) throws -> String {
+    try measure(DirectoryHandle(at: url), filter: BundleTreeFilter(at: url)).digest
+  }
+
+  /// Equal clean Git subtrees supply regular-file identity. Still check the
+  /// worktree shape, executable bits, link containment and empty directories.
+  package static func matchesCopy(_ source: URL, installed: URL) throws -> Bool {
+    let sourceFilter = try BundleTreeFilter(at: source)
+    let installedFilter = try BundleTreeFilter(at: installed)
+    let clean = sourceFilter.cleanTree != nil && sourceFilter.cleanTree == installedFilter.cleanTree
+    let a = try measure(DirectoryHandle(at: source), filter: sourceFilter, gitVerified: clean)
+    let b = try measure(DirectoryHandle(at: installed), filter: installedFilter, gitVerified: clean)
+    return a.digest == b.digest
+  }
+
+  /// Directory edges include link referents for cycle checks. Only the authored
+  /// tree contributes records, so two links to one large file never multiply its size.
+  static func measure(
+    _ root: DirectoryHandle, filter: BundleTreeFilter = .init(), disposing: Bool = false,
+    gitVerified: Bool = false
+  )
+    throws -> (digest: String, bytes: Int)
+  {
+    var remaining = 100_000
+    var bytes = 0
+    var records: [(String, Data)] = []
+    var edges: [FileObjectIdentity: [FileObjectIdentity]] = [:]
+    func visit(_ parents: [DirectoryHandle], prefix: String) throws {
+      let directory = parents.last!
+      guard parents.count <= maximumDepth, let before = try directory.info(".") else {
+        throw CoreError.unsafePath("Invalid bundle depth or directory.")
+      }
+      let owner = FileObjectIdentity(before)
+      let names = try directory.names(maximumCount: remaining)
+      remaining -= names.count
+      for name in names {
+        try Task.checkCancellation()
+        if filter.excludes(name, prefix: prefix) { continue }
+        guard let info = try directory.info(name) else { throw CoreError.notFound(name) }
+        let path = prefix + name
+        switch info.st_mode & S_IFMT {
+        case S_IFDIR:
+          let child = try directory.child(name, matching: info)
+          edges[owner, default: []].append(FileObjectIdentity(info))
+          records.append((path, Data([1])))
+          try visit(parents + [child], prefix: path + "/")
+        case S_IFREG:
+          guard let size = Int(exactly: info.st_size), size >= 0, size <= Int.max - bytes else {
+            throw CoreError.invalidState("Invalid bundle file size.")
+          }
+          bytes += size
+          if gitVerified {
+            records.append(
+              (path, Data([info.st_mode & 0o111 == 0 ? 2 : 3]) + Data(String(size).utf8)))
+            continue
+          }
+          var hash = SHA256()
+          let read = try directory.readChunks(name, matching: info, maximumBytes: size) {
+            try Task.checkCancellation()
+            hash.update(bufferPointer: $0)
+          }
+          guard read == size else { throw CoreError.invalidState("Bundle file changed.") }
+          records.append((path, Data([info.st_mode & 0o111 == 0 ? 2 : 3]) + Data(hash.finalize())))
+        case S_IFLNK:
+          let link = try directory.readLinkData(name)
+          if !disposing,
+            case .directory(let referent) = try resolve(
+              name, from: parents, rootSpellings: [], remaining: &remaining,
+              filter: filter)
+          {
+            edges[owner, default: []].append(try referent.last!.objectIdentity)
+          }
+          guard let after = try directory.info(name), DirectoryHandle.sameGeneration(info, after)
+          else { throw CoreError.invalidState("Bundle link changed.") }
+          records.append((path, Data([4]) + link))
+        default: throw CoreError.unsafePath("Unsupported bundle entry: " + name)
+        }
+      }
+      guard let after = try directory.info("."), DirectoryHandle.sameGeneration(before, after)
+      else { throw CoreError.invalidState("Bundle directory changed.") }
+    }
+    try visit([root], prefix: "")
+    var active = Set<FileObjectIdentity>()
+    var checked = Set<FileObjectIdentity>()
+    func validate(_ directory: FileObjectIdentity) throws {
+      if checked.contains(directory) { return }
+      guard active.count < maximumDepth, active.insert(directory).inserted else {
+        throw CoreError.unsafePath("Plugin bundle directory cycle or excessive depth.")
+      }
+      for child in edges[directory] ?? [] { try validate(child) }
+      active.remove(directory)
+      checked.insert(directory)
+    }
+    try validate(root.objectIdentity)
+    return (FileHash.hashRecords(records), bytes)
   }
 }

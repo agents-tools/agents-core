@@ -7,7 +7,7 @@ package enum ManifestProjection {
     throws -> Declaration
   {
     let result = try draftDeclaration(of: document, environment: environment)
-    try result.validate(environment: environment)
+    try result.validate(environment: environment, externalSources: document.externalSources)
     return result
   }
 
@@ -17,7 +17,7 @@ package enum ManifestProjection {
   {
     let projection = Projection(document: document)
     let ir = document.declaration
-    let sources = ir.sources.map { record in
+    func source(_ record: DeclarationRecord) -> NamedSourceDeclaration {
       let kind: SourceKind =
         record.kind == "git" ? .git : record.kind == "local" ? .local : .wellKnown
       let location = record[kind == .git ? "url" : kind == .local ? "path" : "index"]!.string!
@@ -35,7 +35,7 @@ package enum ManifestProjection {
     let requirements = ir.packages.filter { $0["requirement"] != nil }
     let result = Declaration(
       agents: ir.defaultAgents?.map { AgentID(rawValue: $0)! },
-      sourceDeclarations: sources,
+      sourceDeclarations: ir.sources.map(source),
       components: try ir.components.map(projection.component),
       groups: try ir.groups.map { record in
         ComponentGroupDeclaration(
@@ -45,8 +45,30 @@ package enum ManifestProjection {
           condition: projection.condition(record["condition"]))
       }, uses: ir.uses.map(projection.use), exports: ir.exports,
       watch: ir.watch.isEmpty ? nil : ir.watch, packages: try exact.map(packageDependency),
-      marketplaceRoots: try requirements.map(marketplaceRoot), lifecycle: ir.lifecycle)
+      marketplaceRoots: try requirements.map(marketplaceRoot), lifecycle: ir.lifecycle,
+      profiles: try ir.profiles.map { record in
+        ProfileDeclaration(
+          name: record["name"]!.string!, when: record["when"]!.elements!.map(whenClause),
+          sourceDeclarations: projection.records(record["sources"]).map(source),
+          components: try projection.records(record["components"]).map(projection.component))
+      }, disableProfiles: ir.disableProfiles)
     return result
+  }
+
+  static func whenClause(_ value: DeclarationValue) -> ProfileWhenClause {
+    func leaf(_ value: DeclarationValue) -> ProfileWhenLeafClause {
+      guard case .dictionary(let fields) = value else { preconditionFailure() }
+      func strings(_ key: String) -> [String] { fields[key]?.elements?.map { $0.string! } ?? [] }
+      return .init(
+        path: strings("path"), remote: strings("remote"), has: strings("has"),
+        hasAll: strings("hasAll"))
+    }
+    guard case .dictionary(let fields) = value else { preconditionFailure() }
+    let predicates = leaf(value)
+    return .init(
+      path: predicates.path, remote: predicates.remote, has: predicates.has,
+      hasAll: predicates.hasAll,
+      not: fields["not"].map(leaf))
   }
 
   static func packageDependency(_ record: DeclarationRecord) throws -> MarketplaceDependency {
@@ -103,7 +125,14 @@ package enum ManifestProjection {
   package static func equivalent(
     _ lhs: Declaration, _ rhs: Declaration, environment: RuntimeEnvironment
   ) -> Bool {
-    guard lhs.packages == rhs.packages, lhs.marketplaceRoots == rhs.marketplaceRoots,
+    guard lhs.disableProfiles == rhs.disableProfiles, lhs.profiles.count == rhs.profiles.count,
+      zip(lhs.profiles, rhs.profiles).allSatisfy({ a, b in
+        a.name == b.name && a.when == b.when
+          && equivalent(
+            Declaration(sourceDeclarations: a.sourceDeclarations, components: a.components),
+            Declaration(sourceDeclarations: b.sourceDeclarations, components: b.components),
+            environment: environment)
+      }), lhs.packages == rhs.packages, lhs.marketplaceRoots == rhs.marketplaceRoots,
       LifecycleDeclaration.equivalent(lhs.lifecycle, rhs.lifecycle),
       sameRecipients(lhs.agents, rhs.agents),
       lhs.exports == rhs.exports,
@@ -126,20 +155,7 @@ package enum ManifestProjection {
   static func equivalent(
     _ lhs: SourceDeclaration, _ rhs: SourceDeclaration, environment: RuntimeEnvironment
   ) -> Bool {
-    func identity(_ source: SourceDeclaration) -> String {
-      (try? source.identity(environment: environment)) ?? source.location
-    }
-    func subpath(_ source: SourceDeclaration) -> String {
-      source.path.map { (try? PathSafety.sanitizeSubpath($0)) ?? $0 } ?? "."
-    }
-    let requirements: Bool
-    switch (lhs.requirement, rhs.requirement) {
-    case (nil, nil): requirements = true
-    case (let left?, let right?): requirements = left.declarationEquivalent(to: right)
-    default: requirements = false
-    }
-    return lhs.kind == rhs.kind && requirements && identity(lhs) == identity(rhs)
-      && subpath(lhs) == subpath(rhs)
+    lhs.equivalent(to: rhs, environment: environment)
   }
 
   static func equivalent(_ lhs: SkillDeclaration, _ rhs: SkillDeclaration) -> Bool {

@@ -61,7 +61,7 @@ extension UpdateOperations {
       let change = try store.planDeclaration(declaration, replacing: previous, prepared: baseline)
       let document = try DeclarationDocument(
         bytes: change.map { Array($0.bytes) } ?? original?.bytes ?? Array("version: 1\n".utf8),
-        identity: DocumentIdentity(store.declarationURL.path))
+        identity: DocumentIdentity(store.declarationURL.path), role: store.manifestRole)
       let organization = try OrganizationPolicySnapshot(store: store)
       let evaluation = try OrganizationInstallEvaluation(
         policy: organization, store: store, declaration: declaration,

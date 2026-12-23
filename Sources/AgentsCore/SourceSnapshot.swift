@@ -97,7 +97,7 @@ package struct SourceSnapshot {
   }
 
   /// Directory resources may contain links below their top-level entry as well.
-  package func validateResourceTree(_ directory: URL) throws {
+  package func validateResourceTree(_ directory: URL, filter: BundleTreeFilter? = nil) throws {
     _ = try relativePath(directory)
     guard let real = PathSafety.realPath(root.path),
       let entries = FileManager.default.enumerator(
@@ -105,6 +105,15 @@ package struct SourceSnapshot {
     else { return }
     for case let entry as URL in entries {
       try Task.checkCancellation()
+      if let filter {
+        let relative = PathSafety.relativePath(entry.path, to: directory.path)
+        if filter.excludes(
+          entry.lastPathComponent, prefix: String(relative.dropLast(entry.lastPathComponent.count)))
+        {
+          entries.skipDescendants()
+          continue
+        }
+      }
       if try entry.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == true,
         try !PathSafety.linkStaysInside(entry, root: real)
       {

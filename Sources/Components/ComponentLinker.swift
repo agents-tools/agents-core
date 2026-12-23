@@ -14,6 +14,7 @@ package enum ComponentLinker {
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
     instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
+    projected: Declaration? = nil,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
     try withLinkedComponents(
@@ -22,6 +23,7 @@ package enum ComponentLinker {
       organization: organization, admitOrganization: admitOrganization,
       stagedLocalSources: stagedLocalSources, acquisitions: acquisitions,
       instructionsOnly: instructionsOnly, inspectingHostPlugins: inspectingHostPlugins,
+      projected: projected,
       budget: LinkBudget(), body)
   }
 
@@ -34,6 +36,7 @@ package enum ComponentLinker {
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
     instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
+    projected: Declaration? = nil,
     budget: LinkBudget,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
@@ -55,7 +58,7 @@ package enum ComponentLinker {
         organization: organization, admitOrganization: admitOrganization,
         instructionsOnly: instructionsOnly, budget: budget)
       linker.inspectingHostPlugins = inspectingHostPlugins
-      let graph = try linker.solve(preserving: pins)
+      let graph = try linker.solve(preserving: pins, projected: projected)
       return try body(graph, session)
     }
   }
@@ -191,7 +194,9 @@ final class Linking {
     throw CoreError.invalidState("missing pinned artifact resource for source")
   }
 
-  func solve(preserving pins: [String: SourceRevision]) throws -> LinkedComponents {
+  func solve(preserving pins: [String: SourceRevision], projected: Declaration? = nil) throws
+    -> LinkedComponents
+  {
     try budget.step(document.metrics.evaluationSteps)
     // Recorded commits preserve local Git provenance independently of current working-tree metadata.
     if let ledger = retainedLedger {
@@ -203,8 +208,10 @@ final class Linking {
         }
       }
     }
-    let declaration = try ManifestProjection.declaration(
-      of: document, environment: store.environment)
+    let declaration =
+      try projected
+      ?? ManifestProjection.declaration(
+        of: document, environment: store.environment)
     let packageRoot =
       store.scope == .user ? store.directory : store.environment.projectDirectory
     let root = try SourceSnapshot(
@@ -478,7 +485,7 @@ final class Linking {
       view.snapshot, path: relative, bytes: bytes.count)
     let coordinates = try JSONEncoder().encode([view.snapshot.source, view.discoveryPath, relative])
     let identity = DocumentIdentity("source:" + String(decoding: coordinates, as: UTF8.self))
-    let document = try DeclarationDocument(bytes: Array(bytes), identity: identity)
+    let document = try DeclarationDocument(bytes: Array(bytes), identity: identity, role: .producer)
     let environment = RuntimeEnvironment(
       projectDirectory: view.localEnvironment.map {
         $0.projectDirectory.appendingPathComponent(view.discoveryPath)

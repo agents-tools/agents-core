@@ -229,6 +229,8 @@ public struct Declaration: Equatable, Sendable {
   public var packages: [MarketplaceDependency]
   public var marketplaceRoots: [MarketplaceRoot]
   public var lifecycle: DeclarationValue?
+  public var profiles: [ProfileDeclaration]
+  public var disableProfiles: [String]
 
   public init(
     agents: [AgentID]? = nil, sources: [String: SourceDeclaration] = [:],
@@ -236,7 +238,8 @@ public struct Declaration: Equatable, Sendable {
     watch: [String]? = nil, components: [ComponentDeclaration] = [],
     groups: [ComponentGroupDeclaration] = [], uses: [GroupUseDeclaration] = [],
     exports: [String] = [], packages: [MarketplaceDependency] = [],
-    marketplaceRoots: [MarketplaceRoot] = [], lifecycle: DeclarationValue? = nil
+    marketplaceRoots: [MarketplaceRoot] = [], lifecycle: DeclarationValue? = nil,
+    profiles: [ProfileDeclaration] = [], disableProfiles: [String] = []
   ) {
     self.agents = agents
     sourceDeclarations = sources.keys.sorted(by: declarationNameLess).map {
@@ -252,6 +255,8 @@ public struct Declaration: Equatable, Sendable {
     self.packages = packages
     self.marketplaceRoots = marketplaceRoots
     self.lifecycle = lifecycle
+    self.profiles = profiles
+    self.disableProfiles = disableProfiles
   }
 
   public init(
@@ -259,7 +264,8 @@ public struct Declaration: Equatable, Sendable {
     components: [ComponentDeclaration] = [], groups: [ComponentGroupDeclaration] = [],
     uses: [GroupUseDeclaration] = [], exports: [String] = [], watch: [String]? = nil,
     packages: [MarketplaceDependency] = [], marketplaceRoots: [MarketplaceRoot] = [],
-    lifecycle: DeclarationValue? = nil
+    lifecycle: DeclarationValue? = nil, profiles: [ProfileDeclaration] = [],
+    disableProfiles: [String] = []
   ) {
     self.agents = agents
     self.sourceDeclarations = sourceDeclarations
@@ -271,6 +277,8 @@ public struct Declaration: Equatable, Sendable {
     self.packages = packages
     self.marketplaceRoots = marketplaceRoots
     self.lifecycle = lifecycle
+    self.profiles = profiles
+    self.disableProfiles = disableProfiles
   }
 
   /// Alias access preserves the positions and declaration environments of retained sources.
@@ -368,7 +376,9 @@ public struct Declaration: Equatable, Sendable {
     try setInstructions(value)
   }
 
-  public func validate(environment: RuntimeEnvironment) throws {
+  public func validate(
+    environment: RuntimeEnvironment, externalSources: [String: SourceDeclaration] = [:]
+  ) throws {
     if let lifecycle, let issue = LifecycleDeclaration(lifecycle).issues.first {
       throw CoreError.invalidState("Invalid lifecycle declaration: " + issue.message)
     }
@@ -403,6 +413,13 @@ public struct Declaration: Equatable, Sendable {
       if source.kind == .wellKnown, source.requirement != nil {
         throw CoreError.invalidState("well-known sources take no Git requirement")
       }
+    }
+    let sources = try visibleSources(externalSources: externalSources, environment: environment)
+    for profile in profiles {
+      let body = Declaration(
+        agents: agents, sourceDeclarations: profile.sourceDeclarations,
+        components: profile.components)
+      try body.validate(environment: environment, externalSources: sources)
     }
     for component in components + groups.flatMap(\.components) {
       switch component {

@@ -38,6 +38,23 @@ their local source identity and declaring environment remain unchanged.
 Aliases can share a repository by selecting distinct `subpath` discovery roots.
 The source alias on each section selects its discovery root.
 
+## Personal declarations
+
+The user manifest can declare named profiles that inherit user sources and
+default agents. A local overlay in the primary checkout's untracked
+`.agent/agents.local.yaml` can reference project and user aliases and disable
+profiles by name or with `disableProfiles: ["*"]`. Conflicting definitions
+of a visible alias fail validation. Profile bodies and overlays default
+Claude Code plugins to local scope.
+
+Each profile matches any of its `when` clauses. Within a clause all supplied
+predicates must hold. The `not` object excludes a match when its predicates
+hold together. Path patterns match either checkout root and remote patterns
+match normalized Git identities. A single star and question mark stay within
+a path segment and a double star crosses segments. File checks use paths in
+the active checkout with at most one glob segment. `has` requires one match
+and `hasAll` requires every pattern to match.
+
 ## Values and Ordering
 
 Sources, groups, components, uses, exports, prompt sections and named ChatGPT

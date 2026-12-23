@@ -35,7 +35,7 @@ package enum CheckoutReconciler {
 
   /// Keep the smallest self-contained input graph for the retained outputs. Package
   /// provenance and plugin expansions are linked units, including their producer records.
-  static func slice(
+  package static func slice(
     _ ledger: ResolvedLedger, lowerings: Set<String>, includeMarketplace: Bool = true
   ) throws -> ResolvedLedger {
     var result = ledger
@@ -121,7 +121,7 @@ package enum CheckoutReconciler {
     return result
   }
 
-  static func merge(
+  package static func merge(
     _ retained: ResolvedLedger, into candidate: ResolvedLedger,
     priorArtifacts: [String: ReplayedArtifact], currentArtifacts: [String: ReplayedArtifact] = [:]
   ) throws -> (ResolvedLedger, [ReplayedArtifact]) {
