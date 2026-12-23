@@ -610,12 +610,15 @@ struct HostPluginExecutorTests {
       #expect(preview.first?.status.diagnostic?.contains("different spelling") == true)
       #expect(result.first?.outcome == .unsupported)
       #expect(try FileHash.folderHash(fixture.project) == before)
+      let manifest = catalog.appendingPathComponent("Review/plugin.json")
+      #expect(try String(contentsOf: manifest, encoding: .utf8) == original)
     } else {
       #expect(result.first?.outcome == .installed)
+      let manifest = catalog.appendingPathComponent("review/plugin.json")
+      #expect(try String(contentsOf: manifest, encoding: .utf8) == #"{"name":"review"}"#)
+      #expect(
+        !FileManager.default.fileExists(atPath: catalog.appendingPathComponent("Review").path))
     }
-    #expect(
-      try String(contentsOf: catalog.appendingPathComponent("Review/plugin.json"), encoding: .utf8)
-        == original)
     #expect(await runner.calls.isEmpty)
   }
 
