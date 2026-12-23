@@ -96,7 +96,7 @@ extension HostPluginExecutor {
       results, diagnostic: Task.isCancelled ? "Host plugin synchronization was cancelled." : nil)
   }
 
-  /// Apply the requested host cleanup before publishing the declaration edit.
+  /// Vendor commands run first. File cleanup commits with the declaration and checkout.
   public static func remove(
     _ request: HostPluginRemoveRequest, scope: InstallScope = .project,
     environment: RuntimeEnvironment = .init(),
@@ -136,6 +136,7 @@ extension HostPluginExecutor {
     }
 
     var results: [HostPluginSyncResult] = []
+    var files: [HostPluginRemoval] = []
     if request.cleanup != .unmanage {
       let selected = try mutationTargets(previous, store: store).filter {
         $0.originComponentIndex == index && removed.contains($0.agent)
@@ -150,26 +151,30 @@ extension HostPluginExecutor {
       if !request.apply { return result(plans.map { previewResult($0.preview) }, action: action) }
 
       for (removal, plan) in zip(removals, plans) {
-        if removal.target.agent == .geminiCLI && plan.preview.status.drift != .unsupported {
+        if Task.isCancelled { break }
+        if removal.target.fileOnly {
           let preview = plan.preview
           let status = preview.status
-          guard status.installed != nil else {
-            return result([previewResult(preview)], action: .unchanged)
+          if (try? evidence.validate()) == nil {
+            results.append(
+              .init(
+                preview: preview, status: status, outcome: .failed,
+                commandsRun: [], diagnostic: HostPluginRemoval.staleDiagnostic))
+            return result(
+              results, action: .unchanged, diagnostic: HostPluginRemoval.staleDiagnostic)
           }
-          let outcome: HostPluginOutcome =
-            status.installed == false
-            ? .unchanged : (request.cleanup == .disable ? .disabled : .uninstalled)
-          results.append(
-            .init(
-              preview: preview,
-              status: .init(
-                agent: status.agent, scope: scope, claudeScope: nil, name: status.name,
-                pluginId: status.pluginId, desiredEnabled: status.desiredEnabled, installed: false,
-                explicitEnabled: nil, effectiveEnabled: false, locations: [], drift: .current,
-                diagnostic: nil), outcome: outcome, commandsRun: [], diagnostic: nil))
+          if status.drift == .unsupported || status.drift == .unverified {
+            results.append(
+              .init(
+                preview: preview, status: status,
+                outcome: status.drift == .unsupported ? .unsupported : .failed,
+                commandsRun: [], diagnostic: status.diagnostic))
+            continue
+          }
+          files.append(removal)
+          results.append(previewResult(preview))
           continue
         }
-        if Task.isCancelled { break }
         let attempt = await removal.apply(plan: plan, evidence: evidence, runner: runner)
         results.append(attempt.result)
         if attempt.staleDeclaration {
@@ -184,18 +189,36 @@ extension HostPluginExecutor {
     guard !Task.isCancelled else {
       return result(results, action: .unchanged, diagnostic: cancelled)
     }
-    guard results.count == count, results.allSatisfy({ $0.outcome?.isSuccess == true }) else {
+    guard results.count == count, results.allSatisfy({ $0.outcome?.isSuccess ?? true }) else {
       return result(results, action: .unchanged)
     }
-    if request.cleanup != .unmanage, removed.contains(.geminiCLI) {
+    if !files.isEmpty {
       let digest = try store.declarationDocument(prepared: baseline)?.digest
-      let update = ExecutionIntent.edit(
-        .declaration(
-          next, expectedDeclarationDigest: digest,
-          filter: .init(kinds: [.plugin], names: [declaration.name], agents: [.geminiCLI])),
-        options: .init(pruneObsolete: true))
-      _ = try UpdateOperations.withPreparedUpdate(update, scope: scope, environment: environment) {
-        try $0.apply()
+      var edit = DeclarationEditIntent.declaration(
+        next, expectedDeclarationDigest: digest,
+        filter: .hostPlugins(names: [declaration.name], agents: removed))
+      edit.hostRemovals = files
+      let update = ExecutionIntent.edit(edit, options: .init(pruneObsolete: true))
+      try UpdateOperations.withPreparedUpdate(update, scope: scope, environment: environment) {
+        update in
+        try evidence.validate()
+        let pending = results.indices.filter { results[$0].outcome == nil }
+        for (index, removal) in zip(pending, files) {
+          let fresh = try removal.plan().preview
+          guard fresh == results[index].preview else {
+            throw CoreError.invalidState("Host plugin changed during removal. Retry removal.")
+          }
+          if scope == .user, let change = fresh.fileChanges.first,
+            !update.report.pruned.contains(where: { $0.path == change.destination.path })
+          {
+            throw CoreError.unsupported(
+              "Cannot remove a user bundle without matching checkout ownership.")
+          }
+        }
+        _ = try update.apply()
+        for (index, removal) in zip(pending, files) {
+          results[index] = try removal.fileResult(after: results[index].preview)
+        }
       }
       return result(results, action: action)
     }

@@ -46,6 +46,11 @@ public enum ExecutionIntent: Sendable {
     }
   }
 
+  var hostRemovals: [HostPluginRemoval] {
+    if case .edit(let edit, _) = self { return edit.hostRemovals }
+    return []
+  }
+
   var discovery: ComponentDiscovery? {
     if case .edit(let edit, _) = self, case .discovery(let value) = edit.payload { return value }
     if case .discovery(let value) = marketplace?.packageChange?.input { return value }
@@ -114,6 +119,14 @@ public struct UpdateOptions: Sendable {
 }
 
 public struct ExecutionFilter: Sendable {
+  var hostPluginsOnly = false
+
+  static func hostPlugins(names: [String], agents: [AgentID]?) -> Self {
+    var filter = Self(kinds: [.plugin], names: names, agents: agents)
+    filter.hostPluginsOnly = true
+    return filter
+  }
+
   public let kinds: Set<DeclaredComponentKind>?
   public let names: [String]
   /// Removal subtracts these recipients for skills and native components and replaces them for instructions.
@@ -132,6 +145,11 @@ public struct ExecutionFilter: Sendable {
 public struct ExecutionSelection: Sendable {
   public let filter: ExecutionFilter
   public let selections: [ComponentSelection]
+
+  init(filter: ExecutionFilter) {
+    self.filter = filter
+    selections = []
+  }
 
   public init(
     kinds: Set<DeclaredComponentKind>? = nil, names: [String] = [], agents: [AgentID]? = nil
@@ -163,6 +181,7 @@ public struct DeclarationEditIntent: Sendable {
 
   let payload: Payload
   let filter: ExecutionFilter
+  var hostRemovals: [HostPluginRemoval] = []
 
   public static func edits(
     _ edits: [ManifestEdit], expectedDeclarationDigest: String? = nil,
@@ -216,6 +235,7 @@ struct ResolvedSelection {
   var kinds: Set<DeclaredComponentKind>?
   var names: [String]
   let agents: [AgentID]?
+  let hostAgents: Set<AgentID>?
   var selectedIdentities: Set<String>?
 
   init(_ intent: ExecutionIntent) {
@@ -223,6 +243,7 @@ struct ResolvedSelection {
     kinds = filter.kinds
     names = filter.names
     agents = filter.agents
+    hostAgents = filter.hostPluginsOnly ? Set(filter.agents ?? AgentID.allCases) : nil
     selectedIdentities = intent.discovery?.addition?.selectedIdentities
   }
 

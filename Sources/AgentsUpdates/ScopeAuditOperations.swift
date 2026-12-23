@@ -113,9 +113,7 @@ public enum ScopeAuditOperations {
           if target.agent == .codex {
             routes.insert(store.scope == .project ? .codexMCPProject : .codexMCPUser)
           }
-          if target.bundle != nil, let route = try target.userBundleRoute() {
-            routes.insert(route)
-          }
+          routes.formUnion(try target.fileRoutes())
         }
         guard routes.isSubset(of: admitted),
           Set(required.keys).isSubset(of: Set(installations.keys))

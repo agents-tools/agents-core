@@ -113,6 +113,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
   let replace: Bool
   let cold: Bool
   private var untouched = Set<String>()
+  private let hostAgents: Set<AgentID>?
   private let selectedAgents: Set<AgentID>?
   private let selectedKinds: Set<DeclaredComponentKind>?
   private let selectedNames: Set<String>
@@ -152,7 +153,8 @@ package final class ReconcileCoordinator: PreparedEvidence {
     offlineBaseline: Bool = false, sourcePolicy: EffectiveSourcePolicy = .init(),
     verifyPriorSkillLinks: Bool = false, pinBaseline: ResolvedLedger? = nil, cold: Bool = false,
     prune: Bool = true,
-    agents: Set<AgentID>? = nil, lockMissing: Bool = false, legacy: [SkillLinkAudit.Finding] = [],
+    agents: Set<AgentID>? = nil, hostAgents: Set<AgentID>? = nil, lockMissing: Bool = false,
+    legacy: [SkillLinkAudit.Finding] = [],
     priorOrphans: [DriftedOrphanRecord] = []
   ) throws {
     self.ledger = ledger
@@ -166,6 +168,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     }
     for target in installations { skillTargets[target.url.path] = target }
     self.cold = cold
+    self.hostAgents = hostAgents
     selectedAgents = agents
     selectedKinds = kinds
     selectedNames = names
@@ -416,6 +419,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
       return false
     }
     guard !untouched.contains(id), let c = selected.components[id] else { return false }
+    if let hostAgents, !c.isHostPlugin(for: hostAgents) { return false }
     if try retargetedInstructions.contains(
       LedgerImpact.identity(c, ledger: selected, roots: roots))
     {

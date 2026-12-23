@@ -99,7 +99,8 @@ struct ScopeAdmission {
   {
     // The applied graph retains the ownership closure of unresolved orphans.
     let graphs = [previous, deployed, wanted]
-    let routes = try routes(for: graphs)
+    var routes = try routes(for: graphs)
+    for removal in intent.hostRemovals { routes.formUnion(try removal.target.fileRoutes()) }
     var required = [String: SkillInstallationTarget]()
     for graph in graphs {
       required.merge(

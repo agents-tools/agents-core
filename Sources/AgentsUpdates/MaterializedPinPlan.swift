@@ -180,6 +180,7 @@ struct MaterializedPinPlan: PreparedEvidence {
   ) throws -> Set<String> {
     let direct = try Set(
       ledger.components.compactMap { id, component -> String? in
+        if let agents = selection.hostAgents, !component.isHostPlugin(for: agents) { return nil }
         if let identities = selection.selectedIdentities {
           return try identities.contains(
             LedgerImpact.identity(component, ledger: ledger, roots: roots))

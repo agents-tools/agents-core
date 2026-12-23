@@ -126,7 +126,7 @@ struct ReconcilePlanStage {
         try LedgerImpact.requireProtected(
           previous: projectedPrevious, next: native, kinds: kinds, names: Set(selection.names),
           roots: roots, selectedIdentities: selection.selectedIdentities,
-          retargetedInstructions: retargetedInstructions)
+          hostAgents: selection.hostAgents, retargetedInstructions: retargetedInstructions)
       }
       let complete = try DeploymentConstruction.complete(
         native, linked: linked, store: store, previous: scope.hasLock ? deployed : previous,
@@ -268,10 +268,16 @@ struct ReconcilePlanStage {
     case .update, .restore, .deployPending:
       if intent.options.pruneObsolete == false { retirementBaseline = ResolvedLedger() }
       recipients = selection.agents.map(Set.init)
-    default: recipients = nil
+    default: recipients = selection.hostAgents
+    }
+    var prior = missingRestore ? ResolvedLedger() : deployed
+    if store.scope == .project, !intent.hostRemovals.isEmpty {
+      prior = try CheckoutReconciler.releasingProjectPlugins(
+        prior, names: Set(selection.names), agents: Set(intent.hostRemovals.map { $0.target.agent })
+      )
     }
     reconciliation = try ReconcileCoordinator(
-      ledger: next, previous: missingRestore ? ResolvedLedger() : deployed,
+      ledger: next, previous: prior,
       artifacts: graph.artifacts,
       resources: graph.resources, workspace: graph.workspace, store: store, roots: roots,
       replace: intent.options.replace,
@@ -282,7 +288,8 @@ struct ReconcilePlanStage {
       sourcePolicy: sourcePolicy.effective, verifyPriorSkillLinks: intent.deployPendingMarketplace,
       pinBaseline: retirementBaseline, cold: state == nil && previous.nativeAuthorities == nil,
       prune: selection.shouldPrune(intent) && !lockMissing,
-      agents: recipients, lockMissing: lockMissing, legacy: graph.legacy,
+      agents: recipients, hostAgents: selection.hostAgents, lockMissing: lockMissing,
+      legacy: graph.legacy,
       priorOrphans: state?.driftedOrphans ?? [])
     if case .catalog(let preparation) = intent.discovery?.addition?.source {
       try preparation.validateStandalone(replacing: reconciliation.changes.map(\.url))

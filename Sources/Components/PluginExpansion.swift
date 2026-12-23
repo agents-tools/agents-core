@@ -34,12 +34,13 @@ extension Expansion {
           && context.view.pin == nil
         if !live && !localInspection {
           let address = try linking.address(alias, in: context, chain: chain)
-          if linking.directPins[componentKey] == nil,
+          let pinKey = spec.agents.map(componentKey.forHost).first { linking.directPins[$0] != nil }
+          if pinKey == nil,
             let selected = try linking.view(address, pin: choices[address.id])
           {
             view = selected
           } else {
-            view = try selectedView(address, key: componentKey)
+            view = try selectedView(address, key: pinKey)
           }
           resources = [try resource(path, in: view, chain: chain)]
         }

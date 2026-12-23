@@ -1,9 +1,9 @@
-import AgentsCore
 import AgentsManifest
 import Foundation
 import StateTestSupport
 import Testing
 
+@testable import AgentsCore
 @testable import AgentsUpdates
 
 @Suite("Unified plugin contracts", .functionalFileSystem)
@@ -731,4 +731,320 @@ struct UnifiedPluginContractTests {
     #expect(await runner.calls == [["agy", "plugin", "install", "review"]])
   }
 
+}
+
+extension UnifiedPluginContractTests {
+  private func checkAudit(_ fixture: HostPluginFixture, scope: InstallScope = .project) throws {
+    let report = try ScopeAuditOperations.audit(
+      scope: scope, environment: fixture.environment, includeHostPlugins: true,
+      includeUnmanagedHostPlugins: false)
+    #expect(!report.pendingRecovery)
+    #expect(report.skills.ok)
+    #expect(report.instructions.diagnostics.isEmpty)
+    #expect(report.inspection.orphanedDeployments.isEmpty)
+    #expect(report.inspection.deployments.allSatisfy { $0.status == .current })
+    #expect(report.hostPlugins.allSatisfy { $0.drift == .current })
+  }
+
+  @Test func auditLocksProjectPluginRoutesBeforeFirstInstall() throws {
+    let fixture = try HostPluginFixture()
+    let store = StateStore(scope: .project, environment: fixture.environment)
+    try fixture.write("{}", at: fixture.project.appendingPathComponent("pack/tools/plugin.json"))
+    try fixture.declare(
+      """
+      sources: {pack: {path: ./pack}}
+      components:
+        - {kind: plugin, mode: host, name: catalog, pluginId: catalog@team, agents: [cursor]}
+        - {kind: plugin, mode: host, name: tools, source: pack, path: tools, agents: [antigravity]}
+      """)
+    let routes: Set<NativeTargetRoute> = [
+      .cursorSettingsProject, .antigravityPluginsProject,
+      try .named(.antigravityLocalPlugin, scope: .project, name: "tools"),
+    ]
+    try ScopeAuditOperations.observe(
+      store, plugins: .init(store: store, agents: nil, includeUnmanaged: false),
+      pending: { throw CoreError.recoveryPending($0.message) },
+      { observation in
+        #expect(observation.ledger.components.isEmpty)
+        let context = try #require(TransactionLockContext.current(store))
+        #expect(routes.isSubset(of: context.requestedRoutes))
+      })
+  }
+
+  @Test func filteredSyncAndRemovalRetainSharedHostRevision() async throws {
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let store = StateStore(scope: .project, environment: fixture.environment)
+    let producer = fixture.root.appendingPathComponent("producer")
+    let remote = "https://example.invalid/team/tools.git"
+    let source = producer.appendingPathComponent("tools/plugin.json")
+    try fixture.write("{}", at: source)
+    let original = try git.commit(producer)
+    git.publish(producer, as: remote)
+    try fixture.declare(
+      """
+      sources: {remote: {url: \(remote), requirement: {branch: main}}}
+      components:
+        - {kind: plugin, mode: host, name: tools, source: remote, path: tools, agents: [cursor, antigravity]}
+      """)
+    _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
+    let copy = try TargetPrecondition(
+      fixture.project.appendingPathComponent(".agents/local-plugins/tools"))
+    try fixture.write(#"{"version":"2"}"#, at: source)
+    _ = try git.commit(producer)
+    git.publish(producer, as: remote)
+    let sync = try await HostPluginExecutor.sync(
+      agents: [.cursor], apply: true, environment: fixture.environment)
+    #expect(sync.map(\.outcome) == [.unchanged])
+    let removed = try await HostPluginExecutor.remove(
+      .init(target: "tools", agents: [.cursor], cleanup: .uninstall),
+      environment: fixture.environment)
+    #expect(removed.ok)
+    try copy.validate()
+    let state = try #require(try store.readCheckoutState())
+    for ledger in [try store.loadLedger(), state.appliedLedger] {
+      #expect(ledger.components.values.map(\.revision) == [original])
+      #expect(ledger.deployments.allSatisfy { $0.recipients == [.antigravity] })
+    }
+    try checkAudit(fixture)
+  }
+
+  @Test(arguments: [AgentID.cursor, .antigravity])
+  func gitProjectSyncReadsCommittedRevision(_ agent: AgentID) async throws {
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let producer = fixture.root.appendingPathComponent("producer")
+    let remote = "https://example.invalid/team/tools.git"
+    try fixture.declare(
+      """
+      sources: {remote: {url: \(remote), requirement: {branch: main}}}
+      components:
+        - {kind: plugin, mode: host, name: tools, source: remote, path: tools, agents: [\(agent.rawValue)]}
+      """)
+    for version in ["first", "second"] {
+      try fixture.write(
+        #"{"version":"\#(version)"}"#, at: producer.appendingPathComponent("tools/plugin.json"))
+      let revision = try git.commit(producer)
+      git.publish(producer, as: remote)
+      let results = try await HostPluginExecutor.sync(apply: true, environment: fixture.environment)
+      let result = try #require(results.first)
+      #expect(result.outcome == (version == "first" ? .installed : .updated))
+      #expect(result.status.drift == .current)
+      let live = fixture.project.appendingPathComponent(
+        agent == .cursor ? ".cursor/settings.json" : ".agents/local-plugins/tools/plugin.json")
+      #expect(
+        try String(contentsOf: live, encoding: .utf8).contains(
+          agent == .cursor ? revision : version))
+      try checkAudit(fixture)
+    }
+  }
+
+  @Test func geminiExtensionRepairsExecutableDrift() async throws {
+    let fixture = try HostPluginFixture()
+    let source = fixture.home.appendingPathComponent(".agents/tools")
+    try fixture.write(
+      #"{"name":"tools","version":"1"}"#,
+      at: source.appendingPathComponent("gemini-extension.json"))
+    try fixture.write("tool", at: source.appendingPathComponent("run"))
+    let installed = try await HostPluginExecutor.add(
+      .init(selector: .bundle(source: ".", path: "tools"), agents: [.geminiCLI]),
+      scope: .user, environment: fixture.environment)
+    try #require(installed.ok)
+    let file = fixture.home.appendingPathComponent(".gemini/extensions/tools/run")
+    try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: file.path)
+    let preview = try HostPluginExecutor.preview(scope: .user, environment: fixture.environment)
+    #expect(preview.first?.status.drift == .content)
+    let sync = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment)
+    #expect(sync.first?.outcome == .updated)
+    #expect(sync.first?.status.drift == .current)
+    #expect(!FileManager.default.isExecutableFile(atPath: file.path))
+  }
+
+  @Test(arguments: [false, true])
+  func hostSyncProtectsPluginMembersAndOtherAgents(_ filtered: Bool) async throws {
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let store = StateStore(scope: .project, environment: fixture.environment)
+    let producer = fixture.root.appendingPathComponent("producer")
+    let remote = "https://example.invalid/team/kit.git"
+    let bundle = producer.appendingPathComponent("portable")
+    try fixture.write(
+      #"{"$schema":"\#(AgentPluginManifest.schema)","name":"portable"}"#,
+      at: bundle.appendingPathComponent("plugin.json"))
+    let skill = bundle.appendingPathComponent("skills/review")
+    try fixture.skill(path: skill, name: "review", description: "Original")
+    let host = producer.appendingPathComponent("other/plugin.json")
+    try fixture.write("{}", at: host)
+    let original = try git.commit(producer)
+    git.publish(producer, as: remote)
+    let manifest = """
+      sources: {remote: {url: \(remote), requirement: {branch: main}}}
+      components:
+        - {kind: plugin, mode: components, name: portable, source: remote, path: portable, agents: [codex, claude-code]}
+        - {kind: plugin, mode: host, name: other, source: remote, path: other, agents: [antigravity]}
+      """
+    try fixture.declare(manifest)
+    _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
+    let before = try store.loadLedger()
+    try #require(before.lowerings.contains { $0.format.hasSuffix("-generated-plugin@1") })
+    try #require(before.deployments.contains { $0.route == "agents/skill@1" })
+    let watched = try UpdateOperations.inspect(environment: fixture.environment).deployments
+      .filter { !$0.recipients.contains(.antigravity) || filtered }
+      .map { try TargetPrecondition($0.location) }
+    try fixture.skill(path: skill, name: "review", description: "Updated")
+    try fixture.write(#"{"version":"2"}"#, at: host)
+    let current = try git.commit(producer)
+    git.publish(producer, as: remote)
+    let added = try await HostPluginExecutor.add(
+      .init(selector: .marketplace(pluginId: "portable@team"), agents: [.cursor]),
+      environment: fixture.environment)
+    try #require(added.ok)
+    let agents: [AgentID]? = filtered ? [.cursor] : nil
+    let synced = try await HostPluginExecutor.sync(
+      agents: agents, apply: true, environment: fixture.environment)
+    #expect(synced.count == (filtered ? 1 : 2))
+    #expect(synced.allSatisfy { $0.status.drift == .current && $0.outcome?.isSuccess == true })
+    func checkPins() throws {
+      for capture in watched { try capture.validate() }
+      let state = try #require(try store.readCheckoutState())
+      for ledger in [try store.loadLedger(), state.appliedLedger] {
+        let members = ledger.components.values.filter {
+          $0.name == "review" || $0.payload.object?["mode"]?.text == "components"
+        }
+        #expect(members.count == 2)
+        #expect(members.allSatisfy { $0.revision == original })
+        let other = try #require(ledger.components.values.first { $0.name == "other" })
+        #expect(other.revision == (filtered ? original : current))
+      }
+      try checkAudit(fixture)
+    }
+    try checkPins()
+    if filtered {
+      let removed = try await HostPluginExecutor.remove(
+        .init(target: "portable", cleanup: .uninstall), environment: fixture.environment)
+      #expect(removed.ok)
+    } else {
+      try fixture.declare(manifest)
+      _ = try await HostPluginExecutor.sync(
+        agents: [.cursor], apply: true, environment: fixture.environment)
+    }
+    try checkPins()
+  }
+}
+
+extension UnifiedPluginContractTests {
+  enum FilePlugin: CaseIterable {
+    case cursorCatalog, cursorGit, cursorUser, antigravityLive, antigravityGit, antigravityLocal
+    case geminiUser
+
+    var agent: AgentID {
+      switch self {
+      case .cursorCatalog, .cursorGit, .cursorUser: .cursor
+      case .antigravityLive, .antigravityGit, .antigravityLocal: .antigravity
+      case .geminiUser: .geminiCLI
+      }
+    }
+
+    var scope: InstallScope {
+      self == .cursorUser || self == .geminiUser ? .user : .project
+    }
+  }
+
+  @Test(arguments: FilePlugin.allCases, [HostPluginRemoveCleanup.disable, .uninstall])
+  func filePluginRemovalSurvivesRestore(_ plugin: FilePlugin, _ cleanup: HostPluginRemoveCleanup)
+    async throws
+  {
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let scope = plugin.scope
+    let store = StateStore(scope: scope, environment: fixture.environment)
+    let selector: HostPluginSelector
+    switch plugin {
+    case .cursorCatalog:
+      selector = .marketplace(pluginId: "tools@team")
+    case .cursorGit, .antigravityGit:
+      let producer = fixture.root.appendingPathComponent("producer")
+      try fixture.write("{}", at: producer.appendingPathComponent("tools/plugin.json"))
+      _ = try git.commit(producer)
+      let remote = "https://example.invalid/team/tools.git"
+      git.publish(producer, as: remote)
+      try fixture.declare("sources: {pack: {url: \(remote), requirement: {branch: main}}}\n")
+      selector = .bundle(source: "pack", path: "tools")
+    case .antigravityLocal:
+      try fixture.declare("sources: {pack: {path: ./pack}}\n")
+      try fixture.write("{}", at: fixture.project.appendingPathComponent("pack/tools/plugin.json"))
+      selector = .bundle(source: "pack", path: "tools")
+    case .antigravityLive:
+      try fixture.write("{}", at: fixture.project.appendingPathComponent("tools/plugin.json"))
+      selector = .bundle(source: ".", path: "tools")
+    case .cursorUser, .geminiUser:
+      let manifest = plugin == .cursorUser ? ".cursor-plugin/plugin.json" : "gemini-extension.json"
+      try fixture.write(
+        #"{"name":"tools","version":"1.0.0"}"#,
+        at: store.directory.appendingPathComponent("tools/" + manifest))
+      selector = .bundle(source: ".", path: "tools")
+    }
+    let added = try await HostPluginExecutor.add(
+      .init(selector: selector, agents: [plugin.agent], sync: false), scope: scope,
+      environment: fixture.environment)
+    try #require(added.ok)
+    _ = try UpdateOperations.withPreparedUpdate(scope: scope, environment: fixture.environment) {
+      try $0.apply()
+    }
+    let before = try store.loadLedger()
+    try #require(!before.deployments.isEmpty)
+    let removed = try await HostPluginExecutor.remove(
+      .init(target: "tools", cleanup: cleanup), scope: scope, environment: fixture.environment)
+    try #require(removed.ok)
+    #expect(removed.hostResults.first?.outcome == (cleanup == .disable ? .disabled : .uninstalled))
+    func verifyRemoval() throws {
+      #expect(try store.loadDeclaration().components.isEmpty)
+      let state = try #require(try store.readCheckoutState())
+      #expect(state.driftedOrphans.isEmpty)
+      for ledger in [try store.loadLedger(), state.appliedLedger] {
+        #expect(ledger.components.isEmpty)
+        #expect(ledger.deployments.isEmpty)
+      }
+      try checkAudit(fixture, scope: scope)
+      if scope == .user {
+        let path =
+          plugin == .cursorUser ? ".cursor/plugins/local/tools" : ".gemini/extensions/tools"
+        #expect(
+          !FileManager.default.fileExists(atPath: fixture.home.appendingPathComponent(path).path))
+      } else if plugin.agent == .cursor {
+        let url = fixture.project.appendingPathComponent(".cursor/settings.json")
+        let settings = try HostPluginDocuments.read(
+          url, format: HostPluginLocations.cursorSettingsFormat)
+        let key = plugin == .cursorCatalog ? "team/tools" : "tools"
+        if cleanup == .disable {
+          #expect(
+            try HostPluginDocuments.boolean(settings?.hostValue(["plugins", key, "enabled"]))
+              == false)
+        } else {
+          #expect(try settings?.hostValue(["plugins", key]) == nil)
+        }
+      } else {
+        let url = fixture.project.appendingPathComponent(".agents/plugins.json")
+        let settings = try HostPluginDocuments.read(url)
+        let excluded = try HostPluginDocuments.strings(settings?.hostValue(["exclude"]))
+        #expect(excluded.contains("tools") == (cleanup == .disable))
+        let entries = try HostPluginDocuments.list(settings?.hostValue(["entries"]))
+        #expect(entries.isEmpty == (cleanup == .uninstall))
+        let copy = fixture.project.appendingPathComponent(".agents/local-plugins/tools")
+        #expect(
+          FileManager.default.fileExists(atPath: copy.path)
+            == (plugin != .antigravityLive && cleanup == .disable))
+        if plugin != .antigravityGit {
+          let path = plugin == .antigravityLive ? "tools/plugin.json" : "pack/tools/plugin.json"
+          #expect(
+            try String(contentsOf: fixture.project.appendingPathComponent(path), encoding: .utf8)
+              == "{}")
+        }
+      }
+    }
+    try verifyRemoval()
+    _ = try UpdateOperations.restore(scope: scope, environment: fixture.environment, offline: true)
+    try verifyRemoval()
+  }
 }

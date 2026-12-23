@@ -16,6 +16,23 @@ package enum CheckoutReconciler {
         + deployment.recipients.map(\.rawValue).sorted() + owners.sorted())
   }
 
+  /// Explicit project cleanup owns the registration and copy edits, including disabled settings.
+  package static func releasingProjectPlugins(
+    _ ledger: ResolvedLedger, names: Set<String>, agents: Set<AgentID>
+  ) throws -> ResolvedLedger {
+    let retained = ledger.lowerings.filter { lowering in
+      guard let surface = lowering.layout.object?["surface"]?.text,
+        let agent = NativeClientSurface(rawValue: surface)?.agent, agents.contains(agent)
+      else { return true }
+      return !lowering.inputs.contains { id in
+        guard let component = ledger.components[id] else { return false }
+        return component.group == nil && component.isHostPlugin(for: [agent])
+          && names.contains(component.name)
+      }
+    }
+    return try slice(ledger, lowerings: Set(retained.map(\.id)))
+  }
+
   /// Keep the smallest self-contained input graph for the retained outputs. Package
   /// provenance and plugin expansions are linked units, including their producer records.
   static func slice(

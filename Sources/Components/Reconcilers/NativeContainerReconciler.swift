@@ -167,9 +167,14 @@ struct NativeContainerReconciler: ResourceReconciler {
       switch old.output.content {
       case .nativePlugin(_, let resource, _):
         let observed = try LedgerResources.capture(target.url, embed: false, limits: .standard)
+        let repairFlags =
+          old.output.route == .geminiExtension && !next.isEmpty
+          && previous.components[old.contribution.component]?.payload.object?["mode"]?.text
+            == "host"
         guard observed.hash == previous.resources[resource]?.hash,
-          observed.entries.map(\.executable)
-            == previous.resources[resource]?.entries.map(\.executable)
+          repairFlags
+            || observed.entries.map(\.executable)
+              == previous.resources[resource]?.entries.map(\.executable)
         else { throw CoreError.invalidState("owned native tree drifted") }
       case .generatedLSPPlugin(_, let manifestPath, let manifest):
         let captured = try LedgerResources.capture(target.url, embed: false, limits: .standard)

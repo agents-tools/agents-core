@@ -3140,7 +3140,7 @@ extension HostPluginExecutorTests {
       """)
     let runner = RecordingHostRunner { _, _ in .failed }
     let first = try await fixture.cursorSync(runner, scope: .project)
-    #expect(first.outcome == .enabled)
+    #expect(first.outcome == .installed)
     #expect(first.status.installed == nil && first.status.drift == .current)
     #expect(
       first.preview.configurationChanges.map(\.after) == [

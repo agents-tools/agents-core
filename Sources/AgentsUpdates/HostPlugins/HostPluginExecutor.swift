@@ -140,6 +140,7 @@ public enum HostPluginExecutor {
             }
         } == true
       }
+    var readbacks: [Int: (status: HostPluginStatus, updated: Bool)] = [:]
     var failure: String?
     if !files.isEmpty || retired {
       if let invalid = files.first(where: { previews[$0].status.drift == .unsupported }) {
@@ -147,10 +148,10 @@ public enum HostPluginExecutor {
       } else {
         do {
           let request = ExecutionIntent.update(
-            .init(kinds: [.plugin], names: adding ? targets.map(\.name) : [], agents: agents),
+            .init(filter: .hostPlugins(names: adding ? targets.map(\.name) : [], agents: agents)),
             options: .init(pruneObsolete: !adding))
           // A disabled bundle can be absent from both ledgers but still needs a locked read.
-          let routes = try files.compactMap { try targets[$0].userBundleRoute() }
+          let routes = try files.flatMap { try targets[$0].fileRoutes() }
           let checkpoint: (String) throws -> Void = { _ in }
           try UpdateOperations.prepare(
             request, scope: scope, environment: environment, checkpoint: checkpoint,
@@ -166,6 +167,26 @@ public enum HostPluginExecutor {
               }
             }
             _ = try update.apply()
+            guard !files.isEmpty else { return }
+            var committed = try HostPluginTarget.load(
+              declaration: store.readDeclaration(), ledger: store.readLedger(), store: store,
+              agents: agents)
+            for index in files {
+              let original = targets[index]
+              guard
+                let match = committed.firstIndex(where: {
+                  $0.agent == original.agent && $0.name == original.name
+                    && $0.originComponentIndex == original.originComponentIndex
+                })
+              else {
+                throw CoreError.invalidState("Host plugin declaration changed during sync.")
+              }
+              let fresh = committed.remove(at: match)
+              readbacks[index] = (
+                plan(fresh, locations: locations).preview.status,
+                fresh.revision != original.revision
+              )
+            }
           }
         } catch {
           if files.isEmpty { throw error }
@@ -174,7 +195,8 @@ public enum HostPluginExecutor {
       }
     }
     var result: [HostPluginSyncResult] = []
-    for (target, preview) in zip(targets, previews) {
+    for (index, target) in targets.enumerated() {
+      let preview = previews[index]
       if Task.isCancelled { break }
       if let failure {
         result.append(
@@ -182,11 +204,10 @@ public enum HostPluginExecutor {
             preview: preview, status: preview.status,
             outcome: preview.status.drift == .unsupported ? .unsupported : .failed, commandsRun: [],
             diagnostic: preview.status.drift == .unsupported ? preview.status.diagnostic : failure))
-      } else if target.fileOnly {
-        let status = plan(target, locations: locations).preview.status
+      } else if let (status, updated) = readbacks[index] {
         let outcome: HostPluginOutcome
         switch preview.status.drift {
-        case .current: outcome = .unchanged
+        case .current: outcome = updated ? .updated : .unchanged
         case .missing: outcome = .installed
         case .enablement: outcome = target.enabled == true ? .enabled : .disabled
         default: outcome = .updated
@@ -269,6 +290,17 @@ public enum HostPluginExecutor {
 
     do {
       let store = StateStore(scope: target.scope, environment: locations.environment)
+      if enabled, target.fileOnly, target.revision != nil, let source = target.bundle,
+        !FileManager.default.fileExists(atPath: source.path),
+        let route = try target.fileRoutes().first(where: \.isContainer)
+      {
+        let destination = try store.nativeTarget(for: route).url
+        if try !TargetPrecondition(destination).exists {
+          observed = .init(id: id, name: id, installed: false, effective: false)
+          return report(
+            .missing, fileChanges: [.init(action: .copy, source: source, destination: destination)])
+        }
+      }
       if target.agent == .geminiCLI, let source = target.bundle {
         let route = try NativeTargetRoute.named(.geminiExtension, scope: target.scope, name: id)
         let destination = try store.nativeTarget(for: route).url
@@ -277,7 +309,8 @@ public enum HostPluginExecutor {
           id: id, name: id, installed: installed, effective: installed,
           locations: installed ? [destination] : [])
         if try enabled
-          && (!installed || FileHash.folderHash(source) != FileHash.folderHash(destination))
+          && (!installed || FileHash.folderHash(source) != FileHash.folderHash(destination)
+            || FileHash.executableFlags(source) != FileHash.executableFlags(destination))
         {
           return report(
             installed ? .content : .missing,
@@ -299,6 +332,9 @@ public enum HostPluginExecutor {
             store: store, applied: audit?.applied)
           observed = .init(
             id: id, name: id, installed: nil, explicit: explicit, effective: explicit)
+          if target.cursorGit != nil, try document?.hostValue(["plugins", id]) == nil {
+            return report(.missing, changes: changes)
+          }
           return report(changes.isEmpty ? .current : .enablement, changes: changes)
         }
         guard let bundle = target.bundle else {

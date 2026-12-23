@@ -17,6 +17,7 @@ struct HostPluginTarget: Sendable {
   var marketplaceSource: String?
   var originComponentIndex: Int?
   var issue: (HostPluginDrift, String)?
+  var revision: String?
   var externalBundle = false
   var manifestDisabled = false
   var cursorGit: CursorPluginGitSource?
@@ -148,6 +149,7 @@ struct HostPluginTarget: Sendable {
                 }
               }
             }
+            target.revision = component.pin?.revision
             target.originComponentIndex = index
             result.append(target)
           }
@@ -224,6 +226,21 @@ struct HostPluginTarget: Sendable {
       }
     }
     return targets
+  }
+
+  func fileRoutes() throws -> Set<NativeTargetRoute> {
+    switch (agent, scope) {
+    case (.cursor, .project): return [.cursorSettingsProject]
+    case (.antigravity, .project):
+      var routes: Set<NativeTargetRoute> = [.antigravityPluginsProject]
+      if externalBundle, let id {
+        routes.insert(try .named(.antigravityLocalPlugin, scope: scope, name: id))
+      }
+      return routes
+    default:
+      if bundle != nil, let route = try userBundleRoute() { return [route] }
+      return []
+    }
   }
 
   func userBundleRoute() throws -> NativeTargetRoute? {

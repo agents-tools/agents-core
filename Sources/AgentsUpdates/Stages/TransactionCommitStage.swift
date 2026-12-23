@@ -26,7 +26,7 @@ struct TransactionCommitStage {
     let inputs = plan.inputs
     let restoresOffline = graph.intent.restoresOffline
     try plan.admission.validate()
-    let roots = store.ledgerRoots(recordedIn: previous)
+    let roots = graph.scope.roots
     try sourcePolicy.effective.require(next, store: store, roots: roots)
     try baseline.validate()
     try reconciliation.validate()
@@ -72,10 +72,10 @@ struct TransactionCommitStage {
         for removal in graph.bundleRemovals {
           try transaction.delete(removal.url, expecting: removal)
         }
-        try reconciliation.stage(
-          transaction: transaction, provider: provider,
-          roots: store.ledgerRoots(recordedIn: previous)
-        )
+        try reconciliation.stage(transaction: transaction, provider: provider, roots: roots)
+        for removal in graph.intent.hostRemovals where store.scope == .project {
+          try removal.stageProjectCleanup(in: transaction)
+        }
         try store.stageDeclaration(graph.change, in: transaction, prepared: baseline)
         if let ledgerReplacement = plan.ledgerReplacement {
           try transaction.replace(

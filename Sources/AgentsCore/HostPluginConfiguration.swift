@@ -43,10 +43,7 @@ package enum HostPluginConfigurationRoute {
       guard bundle.exists else { return (bundle, nil) }
 
       let sourceEvidence = try TargetPrecondition(source)
-      guard let project = PathSafety.realPath(store.environment.projectDirectory.path),
-        let physicalSource = PathSafety.realPath(source.path),
-        !PathSafety.isContained(physicalSource, in: project),
-        bundle.snapshot?.identity.isDirectory == true,
+      guard bundle.snapshot?.identity.isDirectory == true,
         try HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: destination),
         try FileHash.folderHash(destination) == FileHash.folderHash(source),
         try FileHash.executableFlags(destination) == FileHash.executableFlags(source)
@@ -246,13 +243,12 @@ package enum HostPluginConfigurationRoute {
   package func edit(
     store: StateStore, maximumFileBytes: Int,
     antigravityCopy: AntigravityBundleCopy? = nil,
-    antigravityRemoval: AntigravityBundleRemoval? = nil,
     declarationEvidence: TargetPrecondition? = nil,
     checkpoint: @escaping (String) throws -> Void = { _ in },
     transform: (Data?) throws -> Data?
   ) throws {
     try requireScope(store)
-    let bundleID = antigravityCopy?.id ?? antigravityRemoval?.id
+    let bundleID = antigravityCopy?.id
     guard bundleID == nil || self == .antigravityProject else {
       throw CoreError.unsupported("Local bundle changes require Antigravity project settings.")
     }
@@ -269,18 +265,6 @@ package enum HostPluginConfigurationRoute {
         target.url, maximumFileBytes: maximumFileBytes)
       let transaction = FileTransaction(store: store, checkpoint: checkpoint)
       if let declarationEvidence { transaction.requireUnchanged(since: declarationEvidence) }
-      var deletesBundle = false
-      if let antigravityRemoval, let bundleRoute {
-        let bundle = try store.nativeTarget(for: bundleRoute)
-        let evidence = try antigravityRemoval.evidence(at: bundle.url, store: store)
-        if let source = evidence.source {
-          try transaction.delete(bundle.url, expecting: evidence.bundle)
-          transaction.requireUnchanged(since: source)
-          deletesBundle = true
-        } else {
-          transaction.requireUnchanged(since: evidence.bundle)
-        }
-      }
       let after = try transform(before.bytes)
       if let antigravityCopy, let bundleRoute {
         let bundle = try store.nativeTarget(for: bundleRoute)
@@ -297,7 +281,7 @@ package enum HostPluginConfigurationRoute {
       }
       if let after, after != before.bytes {
         try transaction.replace(target.url, with: .data(after), expecting: before.evidence)
-      } else if antigravityCopy != nil || deletesBundle {
+      } else if antigravityCopy != nil {
         transaction.requireUnchanged(since: before.evidence)
       } else {
         return

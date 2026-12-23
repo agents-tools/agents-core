@@ -13,6 +13,7 @@ enum HostPluginLayout {
     -> [ReplayedArtifact]
   {
     _ = try input.checkedNative([:])
+    // "native" is accepted only when replaying pre-migration lockfiles.
     guard ["host", "native"].contains(input.fields["mode"]?.text ?? "") else {
       throw input.issue(["mode"], .invalid, "host registration requires a host plugin")
     }

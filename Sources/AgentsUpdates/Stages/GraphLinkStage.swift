@@ -170,7 +170,8 @@ enum GraphLinkStage {
     let impact = try LedgerImpact(
       ledger: previous, roots: roots,
       kinds: selection.kinds ?? Set(DeclaredComponentKind.allCases), names: Set(selection.names),
-      updating: updating, selectedIdentities: selection.selectedIdentities)
+      updating: updating, selectedIdentities: selection.selectedIdentities,
+      hostAgents: selection.hostAgents)
     let marketplace = intent.marketplace?.graphChange
     if let registration = try MarketplaceGraphChange.admitHostedRegistrations(
       marketplace?.graph, environment: store.environment)
@@ -509,6 +510,7 @@ enum GraphLinkStage {
       for requested in selection.names {
         let matches = try ledger.components.values.filter {
           kinds.contains(DeclaredComponentKind(rawValue: $0.kind)!) && name($0) == requested
+            && (selection.hostAgents.map($0.isHostPlugin(for:)) ?? true)
         }.map { try LedgerImpact.identity($0, ledger: ledger, roots: roots) }
         guard Set(matches).count <= 1 else {
           throw CoreError.invalidState(
