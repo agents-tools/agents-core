@@ -112,7 +112,7 @@ extension AcquisitionCache {
   /// Borrows an immutable public source tree until the callback returns.
   /// Only unbound, public acquisition inputs are eligible for this store.
   package func withPublicBundle<T>(
-    at source: URL, excludingGit: Bool = false, now: Date = Date(),
+    at source: URL, now: Date = Date(),
     _ body: (URL) throws -> T
   ) throws -> T {
     let origin = try DirectoryHandle(at: source)

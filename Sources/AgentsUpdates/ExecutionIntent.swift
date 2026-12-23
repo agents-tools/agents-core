@@ -127,10 +127,13 @@ public struct UpdateOptions: Sendable {
 
 public struct ExecutionFilter: Sendable {
   var hostPluginsOnly = false
+  var hostTargetIDs: Set<String> = []
 
-  static func hostPlugins(names: [String], agents: [AgentID]?) -> Self {
+  static func hostPlugins(names: [String], agents: [AgentID]?, targetIDs: Set<String> = []) -> Self
+  {
     var filter = Self(kinds: [.plugin], names: names, agents: agents)
     filter.hostPluginsOnly = true
+    filter.hostTargetIDs = targetIDs
     return filter
   }
 

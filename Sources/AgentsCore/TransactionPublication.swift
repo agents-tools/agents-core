@@ -204,7 +204,11 @@ extension TransactionSession {
       named: origin.lastPathComponent, syncParent: false, readOnlyFiles: isAntigravityBundle
     ) { try emit(.copy(index, $0)) }
     if isAntigravityBundle {
-      _ = try HostPluginBundleTree.canonicalDigest(at: container.url.appendingPathComponent(name))
+      let digest = try HostPluginBundleTree.installedDigest(
+        at: container.url.appendingPathComponent(name))
+      if let expected = expectation.bundleDigest, digest != expected {
+        throw CoreError.invalidState("Staged plugin differs from its filtered bundle.")
+      }
       expectation.mode = 0o755
     }
   }

@@ -12,6 +12,21 @@ struct RequiredRoutes: Error {
 
 /// State and physical targets admitted together for a single attempt under the scope lock.
 final class ScopeAdmission {
+  static func store(scope: InstallScope, environment: RuntimeEnvironment) -> StateStore {
+    var environment = environment
+    if scope == .project {
+      environment.projectDirectory = environment.projectDirectory.resolvingSymlinksInPath()
+    }
+    return StateStore(scope: scope, environment: environment)
+  }
+
+  static func hasNoCheckoutState(_ baseline: StatePrecondition, store: StateStore) throws -> Bool {
+    try baseline.bytes(for: store.declarationURL) == nil
+      && baseline.bytes(for: store.resolvedURL) == nil
+      && baseline.bytes(for: store.installedStateURL) == nil
+      && baseline.bytes(for: store.watchURL) == nil
+  }
+
   let store: StateStore
   let baseline: StatePrecondition
   let sourcePolicy: SourcePolicySnapshot
@@ -22,7 +37,21 @@ final class ScopeAdmission {
   let hasLock: Bool
   let roots: [String: URL]
   let watch: WatchState
-  let overlay: EffectivePlan
+  private(set) var overlay: EffectivePlan
+
+  func resolveSkillSelections(
+    repository: ResolvedLedger, using resolve: @escaping EffectivePlan.SkillResolver
+  ) throws {
+    guard overlay.needsSkillResolution else { return }
+    let resolved = try EffectivePlan(
+      store: store, repository: declaration, pure: false,
+      locked: repository, resolveSkills: resolve)
+    guard resolved.fingerprint == overlay.fingerprint else {
+      throw CoreError.invalidState("Overlay inputs changed during skill resolution.")
+    }
+    try resolved.requireValid()
+    overlay = resolved
+  }
   let declaration: Declaration
   let lockedIntent: ResolvedLedger
   let admitted: Set<NativeTargetRoute>
@@ -72,7 +101,8 @@ final class ScopeAdmission {
       declaration = Declaration()
     }
     overlay = try EffectivePlan(
-      store: store, repository: declaration, pure: intent.options.pure || lockOnly)
+      store: store, repository: declaration, pure: intent.options.pure || lockOnly,
+      locked: intent.restoring ? previous : nil)
     try overlay.requireValid()
     let pending = previous.pendingDeployment
     if pending != nil, !intent.deployPendingMarketplace, !lockOnly {
@@ -189,7 +219,7 @@ extension UpdateOperations {
     acquisitions: GitAcquisitionCaptures = .init(),
     _ body: (PreparedUpdate) throws -> Result
   ) throws -> Result {
-    let store = StateStore(scope: scope, environment: environment)
+    let store = ScopeAdmission.store(scope: scope, environment: environment)
     try request.discovery?.addition?.destination.validate(in: store)
     let outcome = TransactionOutcome()
     defer { completion?(outcome) }
@@ -213,11 +243,11 @@ extension UpdateOperations {
             where request.restoring
           { declaration = Declaration() }
           let overlay = try EffectivePlan(
-            store: store, repository: declaration, pure: request.options.pure)
+            store: store, repository: declaration, pure: request.options.pure,
+            locked: request.restoring ? store.readLedger(prepared: baseline) : nil)
           try overlay.requireValid()
           return try request.operation == .restore && overlay.personal.components.isEmpty
-            && overlay.personal.uses.isEmpty && baseline.bytes(for: store.declarationURL) == nil
-            && baseline.bytes(for: store.installedStateURL) == nil
+            && ScopeAdmission.hasNoCheckoutState(baseline, store: store)
         })
       if empty {
         return try withPreview(

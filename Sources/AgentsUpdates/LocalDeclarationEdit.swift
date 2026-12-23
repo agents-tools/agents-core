@@ -37,7 +37,8 @@ struct LocalDeclarationEdit {
 
   func publish(_ next: Declaration, apply: Bool = true) throws {
     let candidate = try EffectivePlan(
-      store: plan.store, repository: plan.repository, pure: false, proposed: next)
+      store: plan.store, repository: plan.repository, pure: false, diagnostics: true, proposed: next
+    )
     try candidate.requireValid()
     guard
       let output = try DeclarationEditPlan.bytes(

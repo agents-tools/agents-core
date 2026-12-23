@@ -43,6 +43,14 @@ final class EffectivePlan {
   let profiles: [ProfileDeclaration]
   let fingerprint: String
   let evidence: [TargetPrecondition]
+  struct SharedTarget: Hashable {
+    let kind: String
+    let name: String
+    let agent: AgentID
+  }
+  typealias SkillResolver = (Declaration) throws -> [String]
+  private(set) var needsSkillResolution = false
+  private(set) var shared = Set<SharedTarget>()
   var report: ExplainReport
 
   static var platform: DeclarationPlatform {
@@ -55,7 +63,7 @@ final class EffectivePlan {
 
   init(
     store: StateStore, repository: Declaration, pure: Bool, diagnostics: Bool = false,
-    proposed: Declaration? = nil
+    proposed: Declaration? = nil, locked: ResolvedLedger? = nil, resolveSkills: SkillResolver? = nil
   ) throws {
     self.store = store
     self.repository = repository
@@ -146,7 +154,8 @@ final class EffectivePlan {
     evidence = inputs
     var combined = repository
     var personal = Declaration()
-    if !overlay.components.isEmpty || !overlay.sourceDeclarations.isEmpty || !overlay.uses.isEmpty {
+    var personalWinners = [Entry]()
+    if !overlay.components.isEmpty || !overlay.sourceDeclarations.isEmpty {
       candidates.append(("local", overlay))
     }
     if !candidates.isEmpty || diagnostics {
@@ -155,12 +164,17 @@ final class EffectivePlan {
         sources = try declaration.visibleSources(externalSources: sources, environment: env)
       }
       var winners = [Entry]()
-      let repo = Self.entries(repository, layer: "repo", store: store)
+      let repo = try Self.entries(
+        repository, layer: "repo", store: store, sources: sources, locked: locked)
       winners += repo
+      needsSkillResolution = repo.contains(where: \.unresolved)
       // Visit highest priority first. A local resolution suppresses both sides
       // of a profile disagreement before that disagreement can be reported.
       for (layer, declaration) in candidates.reversed() {
-        for entry in Self.entries(declaration, layer: layer, store: store) {
+        for entry in try Self.entries(
+          declaration, layer: layer, store: store, sources: sources, resolveSkills: resolveSkills)
+        {
+          if entry.unresolved { needsSkillResolution = true }
           let matches = winners.indices.filter { !winners[$0].keys.isDisjoint(with: entry.keys) }
           if matches.isEmpty {
             winners.append(entry)
@@ -186,7 +200,6 @@ final class EffectivePlan {
           }
         }
       }
-      var personalWinners = [Entry]()
       for winner in winners {
         let agents = winner.agents.sorted { $0.rawValue < $1.rawValue }
         report.components.append(
@@ -197,13 +210,31 @@ final class EffectivePlan {
               winner.layers.contains("repo") ? LayerOwner.repository : nil,
               winner.layers.subtracting(["repo"]).isEmpty ? nil : .personal,
             ].compactMap { $0 }))
-        if !winner.layers.contains("repo") {
+        if !winner.repoAgents.isEmpty && winner.layers.count > 1 {
+          let names: [String]
+          if case .instructions(let selection) = winner.component {
+            names =
+              selection.sectionReferences.map(\.name)
+              + selection.prompts.flatMap { $0.prompt.sectionReferences.map(\.name) }
+          } else {
+            names = [winner.name]
+          }
+          for name in names {
+            for agent in agents {
+              shared.insert(.init(kind: winner.component.kind.rawValue, name: name, agent: agent))
+            }
+          }
+        }
+        let additional = winner.agents.subtracting(winner.repoAgents)
+        if !additional.isEmpty {
           if let index = try personalWinners.firstIndex(where: {
             try $0.compatible(with: winner, sources: sources, env: env)
           }) {
-            personalWinners[index].agents.formUnion(agents)
+            personalWinners[index].agents.formUnion(additional)
           } else {
-            personalWinners.append(winner)
+            var personal = winner
+            personal.agents = additional
+            personalWinners.append(personal)
           }
         }
       }
@@ -212,40 +243,37 @@ final class EffectivePlan {
         personal.components.append(entry.component.replacingAgents(agents))
       }
       personal.sources = sources
-      personal.groups = overlay.groups
-      personal.uses = overlay.uses
       combined.components += personal.components
-      combined.groups += personal.groups
-      combined.uses += personal.uses
       combined.sources = sources
     }
     profiles = user.profiles
     self.personal = personal
     effective = combined
     if diagnostics, let tree {
-      for entry in report.components where entry.owners == [.personal] {
+      for entry in personalWinners where !entry.unresolved {
         for agent in entry.agents {
           var files: [String] = []
-          if entry.kind == "plugin" {
+          if case .plugin(.host(let plugin)) = entry.component {
             switch agent {
             case .codex: files = [".codex/config.toml"]
             case .claudeCode: files = [".claude/settings.local.json"]
             case .cursor: files = [".cursor/settings.json"]
             case .antigravity:
-              files = [".agents/plugins.json", ".agents/local-plugins/" + entry.name]
+              files = [".agents/plugins.json"]
+              if case .bundle(let alias, let path) = plugin.selector, alias != "." {
+                let id = path == "." ? entry.name : (path as NSString).lastPathComponent
+                files.append(".agents/local-plugins/" + id)
+              }
             default: break
             }
-          } else if entry.kind == "skills", entry.name != "*" {
-            files = [
-              PathSafety.relativePath(
-                SkillLifecycle.target(
-                  name: PathSafety.sanitizeName(entry.name), agent: agent, store: store
-                ).path, to: project.path)
-            ]
-          } else if entry.kind == "instructions",
+          } else if entry.component.kind == .skills {
+            let target = SkillLifecycle.target(
+              name: PathSafety.sanitizeName(entry.name), agent: agent, store: store)
+            if let file = try tree.relativeTarget(target) { files = [file] }
+          } else if entry.component.kind == .instructions,
             let url = InstructionLocations.file(for: agent, scope: store.scope, environment: env)
           {
-            files = [url.lastPathComponent]
+            if let file = try tree.relativeTarget(url) { files = [file] }
           }
           for file in files where try tree.isTracked(file) {
             report.conflicts.append("Personal overlay cannot write a Git-tracked target: " + file)
@@ -284,9 +312,11 @@ final class EffectivePlan {
     var layers: Set<String>
     var notes: Set<String> = []
     var agents: Set<AgentID>
+    let repoAgents: Set<AgentID>
     let keys: Set<String>
     let name: String
     let component: ComponentDeclaration
+    let unresolved: Bool
 
     func compatible(
       with other: Entry, sources: [String: SourceDeclaration], env: RuntimeEnvironment
@@ -309,11 +339,15 @@ final class EffectivePlan {
     }
   }
 
-  private static func entries(_ declaration: Declaration, layer: String, store: StateStore)
+  private static func entries(
+    _ declaration: Declaration, layer: String, store: StateStore,
+    sources: [String: SourceDeclaration], locked: ResolvedLedger? = nil,
+    resolveSkills: SkillResolver? = nil
+  ) throws
     -> [Entry]
   {
     var entries: [Entry] = []
-    func add(_ value: ComponentDeclaration, _ name: String) {
+    func add(_ value: ComponentDeclaration, _ name: String, unresolved: Bool = false) {
       let agents = value.selectedAgents ?? declaration.defaultAgents
       let active =
         value.condition?.recipients(requested: agents, scope: store.scope, platform: platform)
@@ -352,23 +386,56 @@ final class EffectivePlan {
         let logical = [namespace, value.kind.rawValue, name.lowercased()].joined(separator: "/")
         entries.append(
           .init(
-            layers: [layer], agents: [agent], keys: Set([logical, physical].compactMap { $0 }),
-            name: name, component: component))
+            layers: [layer], agents: [agent], repoAgents: layer == "repo" ? [agent] : [],
+            keys: unresolved ? [] : Set([logical, physical].compactMap { $0 }),
+            name: name, component: component, unresolved: unresolved))
       }
     }
     for value in declaration.components {
-      if case .skills(let alias, let selection) = value, case .names(let names) = selection.select {
-        for name in names where selection.exclude?.contains(name) != true {
-          var single = selection
-          single.select = .names([name])
-          single.exclude = nil
-          single.agents = selection.overrides?[name]?.agents ?? selection.agents
-          single.mode = selection.overrides?[name]?.mode ?? selection.mode
-          single.overrides = nil
-          add(.skills(source: alias, single), name)
+      guard case .skills(let alias, let selection) = value else {
+        add(value, value.name ?? "instructions")
+        continue
+      }
+      let names: [String]
+      switch selection.select {
+      case .names(let selected): names = selected
+      case .all:
+        let source = alias == "." ? SourceDeclaration(kind: .local, location: ".") : sources[alias]
+        guard let source else { throw CoreError.invalidSource(alias) }
+        let identity = try source.identity(environment: store.environment)
+        if let locked {
+          let roots = store.ledgerRoots(recordedIn: locked)
+          names = try locked.components.values.filter {
+            try $0.kind == "skills" && locked.sourceIdentity($0.source, roots: roots) == identity
+          }.map(\.name)
+        } else if source.kind == .local {
+          let path = [source.path, selection.path].compactMap { $0 }.joined(separator: "/")
+          names = try SkillSnapshotReader.localNames(
+            at: source.localURL(environment: store.environment),
+            subpath: path.isEmpty ? nil : path)
+        } else if let resolveSkills {
+          var query = Declaration()
+          query.agents = declaration.agents
+          query.sources = [alias: source]
+          query.components = [value]
+          names = try resolveSkills(query)
+        } else {
+          // Read-only planning cannot acquire remote members. They have no
+          // target keys until a source session resolves their concrete names.
+          add(value, "*", unresolved: true)
+          continue
         }
-      } else {
-        add(value, value.name ?? (value.kind == .skills ? "*" : "instructions"))
+      }
+      let excluded = Set((selection.exclude ?? []).map(PathSafety.sanitizeName))
+      for name in Set(names.map(PathSafety.sanitizeName)).subtracting(excluded).sorted() {
+        var single = selection
+        let override = selection.overrides?.first { PathSafety.sanitizeName($0.key) == name }?.value
+        single.select = .names([name])
+        single.exclude = nil
+        single.agents = override?.agents ?? selection.agents
+        single.mode = override?.mode ?? selection.mode ?? .link
+        single.overrides = nil
+        add(.skills(source: alias, single), name)
       }
     }
     return entries
@@ -379,7 +446,7 @@ extension UpdateOperations {
   public static func explain(
     scope: InstallScope = .project, pure: Bool = false, environment: RuntimeEnvironment = .init()
   ) throws -> ExplainReport {
-    let store = StateStore(scope: scope, environment: environment)
+    let store = ScopeAdmission.store(scope: scope, environment: environment)
     return try store.withReadLock {
       let repository = try store.readDeclaration()
       do {

@@ -3,12 +3,28 @@ import Components
 import Foundation
 import NativeDocuments
 
+extension LedgerComponent {
+  var hostTargetID: String {
+    if let id = payload.object?["pluginId"]?.text { return id }
+    guard let path = payload.object?["path"]?.text, path != "." else { return name }
+    return (path as NSString).lastPathComponent
+  }
+}
+
 extension CheckoutOwnership {
-  private func selected(_ agent: AgentID, name: String) -> Bool {
+  static func selected(_ agent: AgentID, id: String, graph: ReconcilePlanStage.Deployment) -> Bool {
     let selection = graph.selection
-    return (selection.kinds?.contains(.plugin) ?? true)
-      && (selection.agents?.contains(agent) ?? true)
-      && (selection.names.isEmpty || selection.names.contains(name))
+    guard selection.kinds?.contains(.plugin) ?? true, selection.agents?.contains(agent) ?? true
+    else { return false }
+    let ids = graph.intent.filter.hostTargetIDs
+    if !ids.isEmpty { return ids.contains(id) }
+    if selection.names.isEmpty { return true }
+    return [graph.next, graph.scope.deployed].contains { ledger in
+      ledger.components.values.contains { component in
+        component.isHostPlugin(for: [agent]) && selection.names.contains(component.name)
+          && component.hostTargetID == id
+      }
+    }
   }
 
   private func check(_ path: String, owners: Set<LayerOwner>) throws {
@@ -28,6 +44,11 @@ extension CheckoutOwnership {
         let deployment = applied.deployments.first(where: { lowering.deployments.contains($0.id) })
       else { throw CoreError.invalidState("Missing bundle registration.") }
       receipt.owners = state.deploymentOwners[deployment.id] ?? [.repository]
+      if graph.intent.options.pure,
+        let prior = old?.bundles.first(where: { $0.destinationPath == receipt.destinationPath })
+      {
+        receipt.owners.formUnion(prior.owners.intersection([.personal]))
+      }
       receipts.append(receipt)
     }
     // Git and archive resources already carry pins without embedded file bytes.
@@ -49,7 +70,8 @@ extension CheckoutOwnership {
       }) {
         continue
       }
-      guard selected(.antigravity, name: name), graph.selection.shouldPrune(graph.intent),
+      guard Self.selected(.antigravity, id: name, graph: graph),
+        graph.selection.shouldPrune(graph.intent),
         !(graph.intent.options.pure && receipt.owners.contains(.personal)),
         !(graph.intent.restoring && !graph.scope.hasLock && receipt.owners.contains(.repository))
       else {
@@ -119,7 +141,7 @@ extension CheckoutOwnership {
         ? nil : locations.inventory(agent: agent, scope: .project, claudeScope: .local)
       let ids = Set(wanted.keys).union(prior.map(\.id)).sorted()
       for id in ids {
-        guard selected(agent, name: String(id.prefix { $0 != "@" })) else { continue }
+        guard Self.selected(agent, id: id, graph: graph) else { continue }
         let previous = prior.first { $0.id == id }
         if graph.intent.options.pure && previous?.owners.contains(.personal) == true { continue }
         let next = wanted[id]
@@ -166,6 +188,14 @@ extension CheckoutOwnership {
             ]).bytes
           }
           guard let observation else { return nil }
+          if agent == .codex, let entry = try doc.read(.init(keys: ["plugins", id])),
+            try HostPluginDocuments.fields(entry.value).keys.map({ $0 }) == ["enabled"]
+          {
+            let removal = try HostPluginDocuments.codexRemoval(doc, id: id, entry: entry)
+            return try doc.prepare([
+              .remove(region: .init(keys: removal.key), expected: .owned(removal.entry))
+            ]).bytes
+          }
           return try doc.prepare([.remove(region: key, expected: .owned(observation))]).bytes
         }
       }

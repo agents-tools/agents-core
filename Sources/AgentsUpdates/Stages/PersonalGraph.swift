@@ -1,13 +1,13 @@
 import AgentsCore
 import AgentsManifest
+import AgentsSkills
 import Components
 import Foundation
 
 extension ReconcilePlanStage.Deployment {
   /// Lower the personal graph while the repository's replay session is still borrowed.
   func withPersonal<T>(_ body: (Self) throws -> T) throws -> T {
-    let candidate = scope.overlay.personal
-    guard !candidate.components.isEmpty || !candidate.uses.isEmpty else { return try body(self) }
+    guard !scope.overlay.personal.components.isEmpty else { return try body(self) }
     var environment = scope.store.environment
     environment.offlinePins = intent.restoresOffline
     let store = StateStore(scope: .project, environment: environment)
@@ -19,14 +19,24 @@ extension ReconcilePlanStage.Deployment {
     let platform = EffectivePlan.platform
     let policy = scope.sourcePolicy.effective
     let organizationPolicy = scope.organizationPolicy
-    return try ComponentLinker.withLinkedComponents(
-      declaration: candidate, identity: binding, role: .localOverlay, store: store,
-      platform: platform,
-      preserving: intent.restoring ? impact.pins : [:],
-      directPins: intent.restoring ? impact.directPins : [:], retaining: prior,
-      sourcePolicy: policy, organization: organization.evaluator,
-      admitOrganization: organizationPolicy.admit, acquisitions: acquisitions
-    ) { linked, session in
+    func link<Result>(
+      _ declaration: Declaration,
+      _ action: (LinkedComponents, SourceResolutionSession) throws -> Result
+    ) throws -> Result {
+      try ComponentLinker.withLinkedComponents(
+        declaration: declaration, identity: binding, role: .localOverlay, store: store,
+        platform: platform,
+        preserving: intent.restoring ? impact.pins : [:],
+        directPins: intent.restoring ? impact.directPins : [:], retaining: prior,
+        sourcePolicy: policy, organization: organization.evaluator,
+        admitOrganization: organizationPolicy.admit, acquisitions: acquisitions, action)
+    }
+    try scope.resolveSkillSelections(repository: next) { query in
+      try link(query) { linked, _ in linked.components.map { $0.key.name } }
+    }
+    let candidate = scope.overlay.personal
+    guard !candidate.components.isEmpty else { return try body(self) }
+    return try link(candidate) { linked, session in
       let locations = try GraphLinkStage.sourceLocations(
         linked, declaration: candidate, store: store)
       let frozen = try LedgerFreeze.freezeWithSources(
@@ -90,20 +100,24 @@ final class CheckoutOwnership {
       graph.selection.agents?.contains(.antigravity) ?? true
     {
       let wanted = Set(
-        graph.next.components.values.filter { $0.isHostPlugin(for: [.antigravity]) }.map(\.name))
+        graph.next.components.values.filter { $0.isHostPlugin(for: [.antigravity]) }.map(
+          \.hostTargetID))
       let retiring = Set(
         state.bundles.compactMap { receipt -> String? in
           let name = (receipt.destinationPath as NSString).lastPathComponent
           guard !wanted.contains(name),
-            graph.selection.names.isEmpty || graph.selection.names.contains(name),
+            Self.selected(.antigravity, id: name, graph: graph),
             !(pure && receipt.owners.contains(.personal)),
             !(missingRestore && receipt.owners.contains(.repository))
           else { return nil }
           return name
         })
       if !retiring.isEmpty {
+        let names = applied.components.values.filter {
+          $0.isHostPlugin(for: [.antigravity]) && retiring.contains($0.hostTargetID)
+        }.map(\.name)
         applied = try CheckoutReconciler.releasingProjectPlugins(
-          applied, names: retiring, agents: [.antigravity])
+          applied, names: Set(names), agents: [.antigravity])
       }
     }
     guard (pure && hasPersonal) || missingRestore else {
@@ -133,29 +147,30 @@ final class CheckoutOwnership {
   }
 
   func owners(for deployment: LedgerDeployment, in ledger: ResolvedLedger) -> Set<LayerOwner> {
+    let repository = graph.repositoryDesired ?? graph.next
     let overlay = graph.scope.overlay
+    let prior = graph.scope.state
     var owners = Set<LayerOwner>()
     for id in deployment.owners {
-      guard let component = ledger.components[id] else { continue }
-      let matches = overlay.report.components.filter {
-        $0.kind == component.kind
-          && ($0.name == component.name || $0.name == "*" || $0.name == "instructions")
-          && !Set(deployment.recipients).isDisjoint(with: $0.agents)
+      guard let component = ledger.components[id], graph.next.components[id] != nil else {
+        continue
       }
-      owners.formUnion(matches.flatMap(\.owners))
-      if matches.isEmpty && graph.repositoryDesired?.components[id] == nil
-        && graph.repositoryDesired != nil
-      {
-        owners.insert(.personal)
+      owners.insert(repository.components[id] == nil ? .personal : .repository)
+      if deployment.recipients.contains(where: {
+        overlay.shared.contains(.init(kind: component.kind, name: component.name, agent: $0))
+      }) {
+        owners.formUnion([.repository, .personal])
       }
     }
-    if !owners.isEmpty { return owners }
-    if !graph.intent.options.pure
-      && graph.next.deployments.contains(where: { $0.id == deployment.id })
+    if owners.isEmpty || graph.intent.options.pure,
+      let old = prior?.appliedLedger.deployments.first(where: {
+        $0.target == deployment.target && $0.route == deployment.route
+          && $0.owners == deployment.owners
+      })
     {
-      return [.repository]
+      owners.formUnion(prior?.deploymentOwners[old.id] ?? [.repository])
     }
-    return graph.scope.state?.deploymentOwners[deployment.id] ?? [.repository]
+    return owners.isEmpty ? [.repository] : owners
   }
 
   func checkout(_ reconciliation: ReconcileCoordinator, prepared: CheckoutState? = nil) throws
@@ -209,10 +224,23 @@ final class CheckoutOwnership {
         ? graph.scope.state?.deploymentOwners[change.deployment.id]
         : checkout.deploymentOwners[change.deployment.id]
           ?? self.owners(for: change.deployment, in: reconciliation.ledger)
-      guard owners == [.personal] else { continue }
-      let path = PathSafety.relativePath(
-        change.url.path, to: graph.scope.store.environment.projectDirectory.path)
-      try resolver.requireUntrackedTarget(path)
+      guard owners == [.personal], let path = try resolver.relativeTarget(change.url) else {
+        continue
+      }
+      var ownedLink = false
+      if change.deployment.route == "agents/skill@1",
+        let prior = previous.deployments.first(where: {
+          $0.route == change.deployment.route && $0.target == change.deployment.target
+        })
+      {
+        let evidence = try TargetPrecondition(change.url)
+        ownedLink =
+          try evidence.isSymbolicLink
+          && SkillLifecycle.ownsSkill(
+            prior, in: previous, evidence: evidence, store: graph.scope.store,
+            roots: graph.scope.roots)
+      }
+      try resolver.requireUntrackedTarget(path, ownedSkillLink: ownedLink)
     }
   }
 }

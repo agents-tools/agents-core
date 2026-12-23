@@ -15,14 +15,21 @@ package enum HostPluginBundleTree {
   }
 
   package static func digest(at url: URL, physicalPath: String) throws -> Data {
-    try collect(at: url, physicalPath: physicalPath, copyingTo: nil)
+    try collect(
+      at: url, physicalPath: physicalPath, copyingTo: nil, filter: BundleTreeFilter(at: url))
+  }
+
+  package static func installedCopyDigest(at url: URL, physicalPath: String) throws -> Data {
+    try collect(at: url, physicalPath: physicalPath, copyingTo: nil, filter: .init())
   }
 
   package static func stage(at url: URL, physicalPath: String) throws -> Snapshot {
     let workspace = try PrivateSourceRecovery.makeWorkspace(prefix: "agents-host-plugin-")
     do {
       let destination = try workspace.makeDirectory(url.lastPathComponent, syncParent: false)
-      let digest = try collect(at: url, physicalPath: physicalPath, copyingTo: destination)
+      let digest = try collect(
+        at: url, physicalPath: physicalPath, copyingTo: destination,
+        filter: BundleTreeFilter(at: url))
       return Snapshot(url: destination.url, digest: digest, workspace: workspace)
     } catch {
       try? PrivateSourceRecovery.removeWorkspace(workspace)
@@ -31,10 +38,10 @@ package enum HostPluginBundleTree {
   }
 
   private static func collect(
-    at url: URL, physicalPath: String, copyingTo destination: DirectoryHandle?
+    at url: URL, physicalPath: String, copyingTo destination: DirectoryHandle?,
+    filter: BundleTreeFilter
   ) throws -> Data {
     let root = try DirectoryHandle.readDirectory(at: URL(fileURLWithPath: physicalPath))
-    let filter = try BundleTreeFilter(at: root.url)
     let rootSpellings = [physicalPath, url.path]
     var tree = SHA256()
     var active = Set<FileObjectIdentity>()
@@ -207,7 +214,7 @@ extension HostPluginBundleTree {
   package static func installedDigest(at url: URL) throws -> String {
     try measure(DirectoryHandle(at: url)).digest
   }
-  package static func canonicalDigest(at url: URL, excludingGit: Bool = false) throws -> String {
+  package static func canonicalDigest(at url: URL) throws -> String {
     try measure(DirectoryHandle(at: url), filter: BundleTreeFilter(at: url)).digest
   }
 
@@ -215,7 +222,7 @@ extension HostPluginBundleTree {
   /// worktree shape, executable bits, link containment and empty directories.
   package static func matchesCopy(_ source: URL, installed: URL) throws -> Bool {
     let sourceFilter = try BundleTreeFilter(at: source)
-    let installedFilter = try BundleTreeFilter(at: installed)
+    let installedFilter = try BundleTreeFilter(at: installed, searchAncestors: false)
     let clean = sourceFilter.cleanTree != nil && sourceFilter.cleanTree == installedFilter.cleanTree
     let a = try measure(DirectoryHandle(at: source), filter: sourceFilter, gitVerified: clean)
     let b = try measure(DirectoryHandle(at: installed), filter: installedFilter, gitVerified: clean)

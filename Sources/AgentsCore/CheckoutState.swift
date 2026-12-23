@@ -1,3 +1,4 @@
+import CoreFoundation
 import Foundation
 
 public enum LayerOwner: String, Codable, Hashable, Sendable {
@@ -117,7 +118,7 @@ package struct CheckoutState: Codable, Equatable, Sendable {
     guard var input = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
       throw CoreError.invalidState("invalid checkout state")
     }
-    if input["version"] as? Int == 1 {
+    if let version = input["version"], Self.equalJSON(version, NSNumber(value: 1)) {
       guard Set(input.keys) == ["version", "appliedLedger", "driftedOrphans"],
         let ledger = input["appliedLedger"] as? [String: Any],
         let deployments = ledger["deployments"] as? [[String: Any]],
@@ -138,18 +139,35 @@ package struct CheckoutState: Codable, Equatable, Sendable {
     }
     let state = try JSONDecoder().decode(
       Self.self, from: JSONSerialization.data(withJSONObject: input))
-    func canonical(_ value: Any) -> Any {
-      if let fields = value as? [String: Any] { return fields.mapValues(canonical) }
-      if let values = value as? [String], Set(values) == ["repository", "personal"] {
-        return values.sorted()
-      }
-      if let array = value as? [Any] { return array.map(canonical) }
-      return value
+    let encoded = try JSONSerialization.jsonObject(with: state.encoded())
+    guard Self.equalJSON(input, encoded) else {
+      throw CoreError.invalidState("unexpected checkout state fields")
     }
-    guard
-      try (canonical(input) as? NSDictionary)?.isEqual(
-        canonical(JSONSerialization.jsonObject(with: state.encoded()))) == true
-    else { throw CoreError.invalidState("unexpected checkout state fields") }
     return state
+  }
+
+  private static func equalJSON(_ lhs: Any, _ rhs: Any) -> Bool {
+    switch (lhs, rhs) {
+    case (let a as [String: Any], let b as [String: Any]):
+      return a.count == b.count
+        && a.allSatisfy { key, value in
+          guard let other = b[key] else { return false }
+          return equalJSON(value, other)
+        }
+    case (let a as [Any], let b as [Any]):
+      guard a.count == b.count else { return false }
+      // Codable emits owner sets in arbitrary order.
+      if let owners = a as? [String], Set(owners) == ["repository", "personal"],
+        let other = b as? [String]
+      {
+        return owners.sorted() == other.sorted()
+      }
+      return zip(a, b).allSatisfy(equalJSON)
+    case (let a as NSNumber, let b as NSNumber):
+      return CFGetTypeID(a) == CFGetTypeID(b) && a == b
+    case (let a as String, let b as String): return a == b
+    case (is NSNull, is NSNull): return true
+    default: return false
+    }
   }
 }

@@ -12,7 +12,7 @@ public struct GitWorktreeResolver: Sendable {
   public let remotes: [Remote]
 
   public init(checkoutRoot: URL) throws {
-    let directory = try DirectoryHandle(at: checkoutRoot)
+    let directory = try DirectoryHandle(at: checkoutRoot.resolvingSymlinksInPath())
     let root = try Self.canonical(directory)
     guard let marker = try directory.info(".git") else { throw Self.invalid }
     let primary: URL
@@ -152,7 +152,21 @@ public struct GitWorktreeResolver: Sendable {
       != nil
   }
 
+  /// Resolve only the parent. A managed skill link belongs to the checkout even
+  /// when its referent lives in a cache outside the worktree.
+  package func relativeTarget(_ url: URL) throws -> String? {
+    let parent = try PathSafety.resolvedDirectoryBoundary(url.deletingLastPathComponent())
+    let target = parent.appendingPathComponent(url.lastPathComponent)
+    let root = checkoutRoot.resolvingSymlinksInPath()
+    guard PathSafety.isContained(target, in: root) else { return nil }
+    return PathSafety.relativePath(target.path, to: root.path)
+  }
+
   public func requireUntrackedTarget(_ relativePath: String) throws {
+    try requireUntrackedTarget(relativePath, ownedSkillLink: false)
+  }
+
+  package func requireUntrackedTarget(_ relativePath: String, ownedSkillLink: Bool) throws {
     guard try !isTracked(relativePath) else {
       throw CoreError.unsafePath(
         "Personal overlay cannot write a Git-tracked target: " + relativePath)
@@ -163,7 +177,7 @@ public struct GitWorktreeResolver: Sendable {
       guard let child = try parent.directory(part) else { return }
       parent = child
     }
-    if let info = try parent.info(parts.last!), info.st_mode & S_IFMT == S_IFLNK {
+    if !ownedSkillLink, let info = try parent.info(parts.last!), info.st_mode & S_IFMT == S_IFLNK {
       throw CoreError.unsafePath("Personal overlay target is a symbolic link: " + relativePath)
     }
   }

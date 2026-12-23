@@ -141,11 +141,19 @@ extension HostPluginExecutor {
     var remaining = declaration
     remaining.agents.removeAll { removed.contains($0) }
     if !remaining.agents.contains(.claudeCode) { remaining.claudeScope = nil }
-    let remainingDeclaration = remaining.agents.isEmpty ? nil : remaining
+    let disabling = localOverlay && request.cleanup == .disable
+    var disabled = declaration
+    if disabling {
+      disabled.enabled = false
+      disabled.agents = removed
+      if !removed.contains(.claudeCode) { disabled.claudeScope = nil }
+    }
+    let remainingDeclaration = remaining.agents.isEmpty ? (disabling ? disabled : nil) : remaining
     let action: HostPluginDeclarationAction = remainingDeclaration == nil ? .removed : .updated
     var next = previous
     if let remainingDeclaration {
       next.components[index] = .plugin(.host(remainingDeclaration))
+      if disabling && !remaining.agents.isEmpty { next.components.append(.plugin(.host(disabled))) }
     } else {
       next.components.remove(at: index)
     }
@@ -169,9 +177,11 @@ extension HostPluginExecutor {
     }
 
     if let local {
-      let targets = try mutationTargets(local.visible(previous), store: store).filter {
-        $0.originComponentIndex == index && removed.contains($0.agent)
-      }
+      let targetIndex = disabling && !remaining.agents.isEmpty ? next.components.count - 1 : index
+      let targets = try mutationTargets(local.visible(disabling ? next : previous), store: store)
+        .filter {
+          $0.originComponentIndex == targetIndex && removed.contains($0.agent)
+        }
       let previews = try targets.map {
         try previewResult(
           mutationPreview($0, locations: HostPluginLocations(environment: environment)))
@@ -183,7 +193,8 @@ extension HostPluginExecutor {
       if request.cleanup != .unmanage {
         _ = try UpdateOperations.withDomainUpdate(
           .restore(
-            .hostPlugins(names: [declaration.name], agents: removed),
+            .hostPlugins(
+              names: [declaration.name], agents: removed, targetIDs: Set(targets.compactMap(\.id))),
             options: .init(pruneObsolete: true)), scope: scope, environment: environment
         ) { try $0.apply() }
       }
@@ -196,8 +207,10 @@ extension HostPluginExecutor {
             ).status
             return .init(
               preview: before.preview, status: status,
-              outcome: status.installed == false
-                ? .uninstalled : status == before.status ? .unchanged : .updated,
+              outcome: disabling && status.effectiveEnabled == false
+                ? .disabled
+                : status.installed == false
+                  ? .uninstalled : status == before.status ? .unchanged : .updated,
               commandsRun: [], diagnostic: nil)
           }, action: action)
     }

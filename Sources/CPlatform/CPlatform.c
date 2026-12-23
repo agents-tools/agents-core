@@ -256,9 +256,13 @@ int platform_clone_regular_file(int src_fd, int dst_dir_fd, const char *dst_name
   if (dst_fd < 0) return -1;
   int result = ioctl(dst_fd, FICLONE, src_fd);
   int error = errno;
-  if (close(dst_fd) < 0) return -1;
-  if (result == 0) return 0;
+  int close_error = close(dst_fd) < 0 ? errno : 0;
+  if (result == 0 && !close_error) return 0;
   if (unlinkat(dst_dir_fd, dst_name, 0) < 0) return -1;
+  if (close_error) {
+    errno = close_error;
+    return -1;
+  }
   // Some filesystems reject FICLONE on otherwise valid regular descriptors.
   if (error == EBADF || error == EPERM) {
     struct stat source;

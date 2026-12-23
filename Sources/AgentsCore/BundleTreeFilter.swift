@@ -6,12 +6,13 @@ package struct BundleTreeFilter {
   package private(set) var cleanTree: String?
 
   package init() {}
-  package init(at directory: URL) throws {
+  package init(at directory: URL, searchAncestors: Bool = true) throws {
     let source = directory.resolvingSymlinksInPath()
     var root = source
     while root.path != "/"
       && !FileManager.default.fileExists(atPath: root.appendingPathComponent(".git").path)
     {
+      guard searchAncestors else { return }
       root.deleteLastPathComponent()
     }
     guard root.path != "/" else { return }

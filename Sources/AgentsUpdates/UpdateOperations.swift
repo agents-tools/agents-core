@@ -70,7 +70,7 @@ public enum UpdateOperations {
     acquisitions: GitAcquisitionCaptures? = nil,
     _ body: (UpdatePlan, Set<NativeTargetRoute>, [String: SkillInstallationTarget]) throws -> Result
   ) throws -> Result {
-    let store = StateStore(scope: scope, environment: environment)
+    let store = ScopeAdmission.store(scope: scope, environment: environment)
     try request.discovery?.addition?.destination.validate(in: store)
     let organization =
       try organizationPolicy

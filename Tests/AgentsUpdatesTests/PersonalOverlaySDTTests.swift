@@ -416,8 +416,13 @@ extension PersonalOverlaySDTTests {
     try f.write(
       "version: 1\nsources: {pack: {path: ../pack}}\ncomponents: [{kind: plugin, mode: host, name: review, source: pack, path: review, agents: [antigravity]}]\n",
       at: store.localDeclarationURL)
+    let metadata = [".DS_Store", "._meta"]
+    for name in metadata { try f.write("junk", at: source.appendingPathComponent(name)) }
     _ = try UpdateOperations.restore(environment: f.environment)
     let installed = f.project.appendingPathComponent(".agents/local-plugins/review")
+    for name in metadata {
+      #expect(!FileManager.default.fileExists(atPath: installed.appendingPathComponent(name).path))
+    }
     for directory in [source, installed] {
       try f.write("junk", at: directory.appendingPathComponent(".DS_Store"))
       try f.write("junk", at: directory.appendingPathComponent("._meta"))
@@ -680,35 +685,21 @@ extension PersonalOverlaySDTTests {
 
 extension PersonalOverlaySDTTests {
   @Test func inheritedGitHookEnvironmentCannotHijackWorktree() throws {
-    let marker = "AGENTS_SDT_HOOK_CHECKOUT"
-    if let checkout = ProcessInfo.processInfo.environment[marker] {
-      let tree = try GitWorktreeResolver(checkoutRoot: URL(fileURLWithPath: checkout))
-      #expect(tree.checkoutRoot.path == PathSafety.realPath(checkout))
-      #expect(tree.primaryRoot.path == PathSafety.realPath(checkout))
-      return
-    }
     let f = try HostPluginFixture()
     try FixtureGit.initialize(f.project)
     let other = f.root.appendingPathComponent("other")
     try FixtureGit.initialize(other)
-    let scratch = f.root.appendingPathComponent("swiftpm-scratch")
-    try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: true)
-    let original = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-      .appendingPathComponent(".build")
-    for name in try FileManager.default.contentsOfDirectory(atPath: original.path)
-    where !name.contains("lock") {
-      try FileManager.default.createSymbolicLink(
-        at: scratch.appendingPathComponent(name),
-        withDestinationURL: original.appendingPathComponent(name))
+    var directory = Bundle(for: OverlayTestBundle.self).bundleURL
+    while directory.path != "/",
+      !FileManager.default.isExecutableFile(
+        atPath: directory.appendingPathComponent("StateTestProcess").path)
+    {
+      directory.deleteLastPathComponent()
     }
     let process = Process()
-    process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-    process.arguments = [
-      "swift", "test", "--disable-sandbox", "--skip-build", "--scratch-path", scratch.path,
-      "--filter", "PersonalOverlaySDTTests.inheritedGitHookEnvironmentCannotHijackWorktree",
-    ]
+    process.executableURL = directory.appendingPathComponent("StateTestProcess")
+    process.arguments = [f.project.path, "verify-checkout"]
     var environment = ProcessInfo.processInfo.environment
-    environment[marker] = f.project.path
     environment["GIT_DIR"] = other.appendingPathComponent(".git").path
     environment["GIT_WORK_TREE"] = other.path
     environment["GIT_COMMON_DIR"] = other.appendingPathComponent(".git").path
@@ -721,6 +712,7 @@ extension PersonalOverlaySDTTests {
     process.waitUntilExit()
     let text = String(decoding: data, as: UTF8.self)
     #expect(process.terminationStatus == 0, "Child output: \(text)")
-    #expect(text.contains("Test run with 1 test"), "Child output: \(text)")
   }
 }
+
+private final class OverlayTestBundle {}

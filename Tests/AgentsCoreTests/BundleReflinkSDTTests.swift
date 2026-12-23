@@ -6,6 +6,36 @@ import Testing
 
 @Suite(.functionalFileSystem)
 struct BundleReflinkSDTTests {
+  @Test func directTransactionVerifiesOnlyFilteredBundle() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent("project")
+    let source = root.appendingPathComponent("source")
+    let home = root.appendingPathComponent("home")
+    for directory in [project, source, home] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    }
+    for name in ["plugin.json", ".DS_Store", "._meta"] {
+      try Data("{}".utf8).write(to: source.appendingPathComponent(name))
+    }
+    let store = StateStore(
+      scope: .project,
+      environment: .init(
+        projectDirectory: project, homeDirectory: home, environment: [:],
+        acquisitionCacheRoot: root.appendingPathComponent("cache")))
+    let filter = try BundleTreeFilter(at: source)
+    let copy = try HostPluginConfigurationRoute.AntigravityBundleCopy(
+      id: "demo", source: source,
+      hash: "sha256:" + FileHash.folderHash(source, filter: filter),
+      executableFlags: FileHash.executableFlags(source, filter: filter))
+    try HostPluginConfigurationRoute.antigravityProject.edit(
+      store: store, maximumFileBytes: 1024, antigravityCopy: copy
+    ) { _ in nil }
+    let installed = try HostPluginConfigurationRoute.plannedAntigravityBundleURL(
+      id: "demo", store: store)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: installed.path) == ["plugin.json"])
+  }
+
   @Test func metadataOnBothSidesDoesNotCauseDrift() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }
@@ -19,6 +49,22 @@ struct BundleReflinkSDTTests {
     }
     #expect(try HostPluginBundleTree.matchesCopy(source, installed: installed))
     try Data("changed".utf8).write(to: installed.appendingPathComponent("plugin.json"))
+    #expect(try !HostPluginBundleTree.matchesCopy(source, installed: installed))
+  }
+
+  @Test func installedCacheIgnoresAncestorGitRules() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let home = root.appendingPathComponent("home")
+    try FixtureGit.initialize(home)
+    try Data("cache/**/extra\n".utf8).write(to: home.appendingPathComponent(".gitignore"))
+    let source = root.appendingPathComponent("source")
+    let installed = home.appendingPathComponent("cache/bundle")
+    for directory in [source, installed] {
+      try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+      try Data("{}".utf8).write(to: directory.appendingPathComponent("plugin.json"))
+    }
+    try Data("drift".utf8).write(to: installed.appendingPathComponent("extra"))
     #expect(try !HostPluginBundleTree.matchesCopy(source, installed: installed))
   }
 

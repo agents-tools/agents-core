@@ -231,13 +231,13 @@ extension AcquisitionCacheTests {
     try source.write("tool", data: Data("run".utf8), mode: 0o755)
     try source.write(".git", data: Data("ignore".utf8))
     try source.link("link", destination: "tool")
-    let key = try HostPluginBundleTree.canonicalDigest(at: source.url, excludingGit: true)
+    let key = try HostPluginBundleTree.canonicalDigest(at: source.url)
     let input = source.url
     let now = Date(timeIntervalSince1970: 123)
     try await withThrowingTaskGroup(of: String.self) { group in
       for _ in 0..<4 {
         group.addTask {
-          try cache.withPublicBundle(at: input, excludingGit: true, now: now) {
+          try cache.withPublicBundle(at: input, now: now) {
             try HostPluginBundleTree.canonicalDigest(at: $0)
           }
         }
@@ -248,7 +248,7 @@ extension AcquisitionCacheTests {
     #expect(review.candidates.map(\.id) == [key])
     let owner = try DirectoryHandle(at: cache.root)
     #expect(try owner.info("bundles")!.st_mode & 0o777 == 0o700)
-    try cache.withPublicBundle(at: input, excludingGit: true) { url in
+    try cache.withPublicBundle(at: input) { url in
       let tree = try DirectoryHandle(at: url)
       #expect(try tree.info(".git") == nil)
       #expect(try tree.readLink("link") == "tool")

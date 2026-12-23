@@ -38,7 +38,8 @@ struct YAMLDomainValidation {
       throw fail("/disableProfiles", "disableProfiles is only allowed in .agent/agents.local.yaml")
     }
     if role == .localOverlay {
-      for key in ["exports", "watch", "packages", "lifecycle"] where keys.contains(key) {
+      for key in ["exports", "watch", "packages", "lifecycle", "groups", "uses"]
+      where keys.contains(key) {
         throw fail("/" + key, key + " is not allowed in personal overlays")
       }
     }

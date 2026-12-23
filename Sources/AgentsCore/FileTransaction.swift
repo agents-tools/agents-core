@@ -18,6 +18,7 @@ package final class FileTransaction {
     var hash: String?
     /// Complete byte-identified subtree content and execute intent, independent of inode copies.
     var objectDigest: String?
+    var bundleDigest: String?
     var executableFlags: [String: Bool]?
     var kind: mode_t?
     var mode: mode_t?
@@ -77,9 +78,11 @@ package final class FileTransaction {
     switch source {
     case .copy(let url):
       if NativeTargetRoute.targetRoute(path)?.isAntigravityLocalPlugin == true {
-        try PathSafety.validateCopyLinks(url)
+        expectation.kind = S_IFDIR
+        expectation.bundleDigest = try HostPluginBundleTree.canonicalDigest(at: url)
+      } else {
+        expectation = try Self.copyExpectation(url, hash: expectedHash, flags: executableFlags)
       }
-      expectation = try Self.copyExpectation(url, hash: expectedHash, flags: executableFlags)
     case .link(let url):
       expectation.linkDestination = Self.linkDestination(
         url, parent: destination.deletingLastPathComponent(), store: store)

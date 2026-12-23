@@ -163,7 +163,9 @@ public enum HostPluginExecutor {
             options: .init(pruneObsolete: !adding))
           if adding && targets.allSatisfy(\.personal) {
             request = .restore(
-              .hostPlugins(names: targets.map(\.name), agents: agents),
+              .hostPlugins(
+                names: targets.map(\.name), agents: agents, targetIDs: Set(targets.compactMap(\.id))
+              ),
               offline: environment.localSourcesOnly, options: .init(pruneObsolete: false))
           }
           request.options.offlineHostSync = environment.localSourcesOnly
@@ -557,7 +559,13 @@ public enum HostPluginExecutor {
       }
 
       let missing = observed?.installed != true
-      if let bundle = target.bundle {
+      var declaredBundle = target.bundle
+      if declaredBundle == nil, target.agent == .claudeCode, let catalog = target.marketplaceName,
+        inventory.claudeMarketplaces[catalog]?.kind == .directory
+      {
+        declaredBundle = try inventory.claudeDirectoryCatalogs[catalog]?.localBundle(for: id)
+      }
+      if let bundle = declaredBundle {
         if missing && (target.agent != .antigravity || target.scope == .user) {
           if stagedBundleDigest == nil { _ = try declaredBundleDigest(bundle) }
         } else if !missing {
@@ -816,7 +824,8 @@ public enum HostPluginExecutor {
       if sourcePath.utf8.elementsEqual(installedPath.utf8) { return false }
       desired = try declaredBundleDigest(source, physicalPath: sourcePath)
     }
-    return try HostPluginBundleTree.digest(at: installed, physicalPath: installedPath) != desired
+    return try HostPluginBundleTree.installedCopyDigest(at: installed, physicalPath: installedPath)
+      != desired
   }
 
   private static func antigravityCopy(id: String, source: URL, destination: URL) throws
