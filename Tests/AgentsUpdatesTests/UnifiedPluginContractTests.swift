@@ -1,0 +1,731 @@
+import AgentsCore
+import AgentsManifest
+import Foundation
+import StateTestSupport
+import Testing
+
+@testable import AgentsUpdates
+
+@Suite("Unified plugin contracts", .functionalFileSystem)
+struct UnifiedPluginContractTests {
+  @Test func marketplaceSelectorDefaultsToHost() throws {
+    let input =
+      "version: 1\ncomponents: [{kind: plugin, name: tools, pluginId: tools@team, agents: [codex]}]\n"
+    let document = try DeclarationDocument(bytes: Array(input.utf8), identity: .init("agents.yaml"))
+    let declaration = try ManifestProjection.declaration(of: document, environment: .init())
+    #expect(
+      declaration.components == [
+        .plugin(
+          .host(
+            .init(name: "tools", selector: .marketplace(pluginId: "tools@team"), agents: [.codex])))
+      ])
+  }
+
+  @Test(arguments: [
+    "kind: plugin, name: tools, source: '.', path: tools",
+    "kind: hostPlugin, name: tools, pluginId: tools@team, agents: [codex]",
+    "kind: plugin, mode: native, name: tools, source: '.', path: tools, agents: [cursor]",
+  ])
+  func legacyDeclarationsRequireExplicitMigration(_ fields: String) throws {
+    let input = "version: 1\ncomponents: [{\(fields)}]\n"
+    do {
+      _ = try DeclarationDocument(bytes: Array(input.utf8), identity: .init("agents.yaml"))
+      Issue.record("Expected migration diagnostic")
+    } catch let failure as ManifestFailure {
+      let diagnostic = try #require(failure.diagnostics.first)
+      #expect(diagnostic.code == "manifest.plugin.migration")
+      #expect(diagnostic.message.contains("mode: host"))
+      #expect(diagnostic.message.contains("mode: components"))
+      #expect(diagnostic.message.contains("agents manifest migrate"))
+    }
+  }
+
+  @Test func antigravityProjectTracksLiveBundleAndRetiresRegistration() async throws {
+    let fixture = try HostPluginFixture()
+    let bundle = fixture.project.appendingPathComponent("live/plugin.json")
+    let registry = fixture.project.appendingPathComponent(".agents/plugins.json")
+    let copy = fixture.project.appendingPathComponent(".agents/local-plugins/live")
+    try fixture.write("{}", at: bundle)
+    try fixture.write(#"{"entries":[{"path":"other"}]}"#, at: registry)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: live, source: '.', path: live, agents: [antigravity], enabled: false}
+      """)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    #expect(result.first?.status.drift == .current)
+    let text = try String(contentsOf: registry, encoding: .utf8)
+    #expect(text.contains("live"))
+    #expect(text.contains("exclude"))
+    #expect(!FileManager.default.fileExists(atPath: copy.path))
+    try fixture.write(#"{"changed":true}"#, at: bundle)
+    #expect(try String(contentsOf: bundle, encoding: .utf8) == #"{"changed":true}"#)
+    try fixture.declare("components: []")
+    _ = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    #expect(try !String(contentsOf: registry, encoding: .utf8).contains("live"))
+    #expect(try String(contentsOf: bundle, encoding: .utf8) == #"{"changed":true}"#)
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func vendorOnlySyncLeavesFileTargetsUntouched() async throws {
+    let fixture = try HostPluginFixture()
+    let settings = fixture.project.appendingPathComponent(".cursor/settings.json")
+    let original = "{\n  // keep user setting\n  \"other\": true\n}\n"
+    try fixture.write(original, at: settings)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: file, pluginId: file@team, agents: [cursor]}
+        - {kind: plugin, name: vendor, pluginId: vendor@team, agents: [codex]}
+      """)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      apply: true, vendorOnly: true, environment: fixture.environment, runner: runner)
+    #expect(result.map(\.status.agent) == [.codex])
+    #expect(await runner.calls == [["codex", "plugin", "add", "vendor@team", "--json"]])
+    #expect(try String(contentsOf: settings, encoding: .utf8) == original)
+  }
+
+  @Test func geminiUserExtensionRetiresWithItsDeclaration() async throws {
+    let fixture = try HostPluginFixture()
+    let source = fixture.home.appendingPathComponent(".agents/tools/gemini-extension.json")
+    let destination = fixture.home.appendingPathComponent(
+      ".gemini/extensions/tools/gemini-extension.json")
+    try fixture.write(#"{"name":"tools","version":"1.0.0"}"#, at: source)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: tools, source: '.', path: tools, agents: [gemini-cli]}
+      """, scope: .user)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let installed = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    #expect(installed.first?.status.drift == .current)
+    #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
+    try fixture.declare("components: []", scope: .user)
+    _ = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    #expect(FileManager.default.fileExists(atPath: source.path))
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func groupedHostPluginsFollowConditions() throws {
+    let fixture = try HostPluginFixture()
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: direct, pluginId: direct@team, agents: [cursor]}
+      groups:
+        active:
+          components:
+            - {kind: plugin, name: grouped, pluginId: grouped@team, agents: [cursor]}
+        inactive:
+          components:
+            - {kind: plugin, name: hidden, pluginId: hidden@team, agents: [cursor]}
+      uses:
+        - {group: active, condition: {scopes: [project]}}
+        - {group: inactive, condition: {scopes: [user]}}
+      """)
+    let entries = try HostPluginExecutor.preview(environment: fixture.environment)
+    #expect(Set(entries.map(\.status.name)) == Set(["direct", "grouped"]))
+    #expect(entries.allSatisfy { $0.status.agent == .cursor })
+  }
+
+  @Test func hostPluginIsSubjectToExecutablePolicy() throws {
+    let fixture = try HostPluginFixture()
+    let policy = fixture.root.appendingPathComponent("organization.yaml")
+    try fixture.write("enforcement: block\nexecutables: {deny_all: true}\n", at: policy)
+    try fixture.write("{}", at: fixture.project.appendingPathComponent("live/plugin.json"))
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: live, source: '.', path: live, agents: [antigravity]}
+      """)
+    var environment = fixture.environment
+    environment.userOrganizationPolicy = .init(.local(policy))
+    do {
+      _ = try UpdateOperations.preview(environment: environment)
+      Issue.record("Expected executable policy to block the host plugin")
+    } catch let failure as OrganizationPolicyFailure {
+      #expect(
+        failure.report.findings.contains { $0.rule == "executables-deny" && $0.outcome == .block })
+    }
+  }
+
+  @Test func antigravityProjectMarketplaceRequiresUserScope() async throws {
+    let fixture = try HostPluginFixture()
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: tools, pluginId: tools@team, agents: [antigravity]}
+      """)
+    let before = try FileHash.folderHash(fixture.root)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    let status = try #require(result.first?.status)
+    #expect(status.drift == .unsupported)
+    #expect(status.diagnostic?.contains("--scope user") == true)
+    #expect(try FileHash.folderHash(fixture.root) == before)
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func cursorUserMarketplaceSelectorIsUnsupported() async throws {
+    let fixture = try HostPluginFixture()
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: tools, pluginId: tools@team, agents: [cursor]}
+      """, scope: .user)
+    let before = try FileHash.folderHash(fixture.root)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    #expect(result.first?.status.drift == .unsupported)
+    #expect(try FileHash.folderHash(fixture.root) == before)
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test(arguments: [false, true])
+  func antigravityExternalCopyRetirementPreservesDrift(_ drifted: Bool) async throws {
+    let fixture = try HostPluginFixture()
+    let source = try fixture.declareExternalAntigravityBundle()
+    let destination = fixture.project.appendingPathComponent(".agents/local-plugins/review")
+    let copied = destination.appendingPathComponent("plugin.json")
+    let registry = fixture.project.appendingPathComponent(".agents/plugins.json")
+    try fixture.write(#"{"entries":[{"path":"other"}]}"#, at: registry)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let installed = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    #expect(installed.first?.status.drift == .current)
+    #expect(
+      try Data(contentsOf: copied) == Data(contentsOf: source.appendingPathComponent("plugin.json"))
+    )
+    let mode = try #require(
+      try FileManager.default.attributesOfItem(atPath: copied.path)[.posixPermissions] as? NSNumber
+    ).intValue
+    #expect(mode & 0o222 == 0)
+    if drifted {
+      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: copied.path)
+      try fixture.write(#"{"name":"user-edit"}"#, at: copied)
+    }
+    try fixture.declare("components: []")
+    let request = UpdateRequest(kinds: [.plugin], pruneObsolete: true)
+    let result = try UpdateOperations.withPreparedUpdate(request, environment: fixture.environment)
+    { try $0.apply() }
+    #expect(try !String(contentsOf: registry, encoding: .utf8).contains("review"))
+    #expect(FileManager.default.fileExists(atPath: destination.path) == drifted)
+    if drifted {
+      #expect(try String(contentsOf: copied, encoding: .utf8) == #"{"name":"user-edit"}"#)
+      #expect(result.report.driftedOrphans.contains { $0.path == destination.path })
+    } else {
+      #expect(result.report.driftedOrphans.isEmpty)
+    }
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func cursorProjectPinsGitAndRetiresOnlyItsSetting() async throws {
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let producer = fixture.root.appendingPathComponent("producer")
+    try fixture.write(
+      #"{"name":"review"}"#, at: producer.appendingPathComponent("review/plugin.json"))
+    let commit = try git.commit(producer, branch: "stable")
+    git.publish(producer, as: "https://example.invalid/team/plugins.git")
+    let settings = fixture.project.appendingPathComponent(".cursor/settings.json")
+    try fixture.write("{\n  // preserve\n  \"other\": true\n}\n", at: settings)
+    try fixture.declare(
+      """
+      sources: {remote: {url: https://example.invalid/team/plugins.git, requirement: {branch: stable}}}
+      components:
+        - {kind: plugin, mode: host, name: review, source: remote, path: review, agents: [cursor]}
+      """)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let installed = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    #expect(installed.first?.status.drift == .current)
+    let text = try String(contentsOf: settings, encoding: .utf8)
+    #expect(text.contains("// preserve"))
+    #expect(text.contains("\"other\": true"))
+    #expect(text.contains("\"gitRef\": \"" + commit + "\""))
+    #expect(!text.contains("stable"))
+    try fixture.declare("components: []")
+    _ = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    let retired = try String(contentsOf: settings, encoding: .utf8)
+    #expect(retired.contains("// preserve"))
+    #expect(retired.contains("\"other\": true"))
+    #expect(!retired.contains("review"))
+    #expect(!retired.contains(commit))
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func cursorProjectLocalBundleRequiresUserScope() async throws {
+    let fixture = try HostPluginFixture()
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: local, source: '.', path: local, agents: [cursor]}
+      """)
+    let before = try FileHash.folderHash(fixture.root)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    let status = try #require(result.first?.status)
+    #expect(status.drift == .unsupported)
+    #expect(status.diagnostic?.contains("--scope user") == true)
+    #expect(try FileHash.folderHash(fixture.root) == before)
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test(arguments: [".env", ".gemini-extension-install.json"])
+  func geminiExtensionRejectsRuntimeLocalFiles(_ filename: String) async throws {
+    let fixture = try HostPluginFixture()
+    let bundle = fixture.home.appendingPathComponent(".agents/tools")
+    try fixture.write(
+      #"{"name":"tools","version":"1.0"}"#,
+      at: bundle.appendingPathComponent("gemini-extension.json"))
+    try fixture.write("private", at: bundle.appendingPathComponent(filename))
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: tools, source: '.', path: tools, agents: [gemini-cli]}
+      """, scope: .user)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    let item = try #require(result.first)
+    #expect(item.outcome == .failed)
+    #expect(item.diagnostic?.contains("runtime-local") == true)
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: fixture.home.appendingPathComponent(".gemini/extensions/tools").path))
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test(arguments: [
+    ["bad_name", #"{"name":"bad_name","version":"1"}"#, "name"],
+    ["tools", #"{"name":"tools"}"#, "version"],
+    ["tools", #"{"name":"tools","version":""}"#, "version"],
+    ["tools", #"{"name":"tools","version":42}"#, "string"],
+  ])
+  func geminiExtensionRejectsInvalidNameAndVersion(_ testCase: [String]) async throws {
+    let fixture = try HostPluginFixture()
+    let name = testCase[0]
+    try fixture.write(
+      testCase[1], at: fixture.home.appendingPathComponent(".agents/\(name)/gemini-extension.json"))
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: \(name), source: '.', path: \(name), agents: [gemini-cli]}
+      """, scope: .user)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let result = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    let item = try #require(result.first)
+    #expect(item.outcome == .failed)
+    #expect(item.diagnostic?.contains(testCase[2]) == true)
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: fixture.home.appendingPathComponent(".gemini/extensions/\(name)").path))
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test(arguments: [false, true])
+  func cursorUserReceiptProtectsRetiredBundle(_ drifted: Bool) async throws {
+    let fixture = try HostPluginFixture()
+    let source = fixture.home.appendingPathComponent(".agents/bundle")
+    let destination = fixture.home.appendingPathComponent(".cursor/plugins/local/review")
+    let receipt = fixture.home.appendingPathComponent(".agents/cursor-host-plugins.json")
+    try fixture.write(
+      #"{"name":"review"}"#, at: source.appendingPathComponent(".cursor-plugin/plugin.json"))
+    try fixture.write("original", at: source.appendingPathComponent("content"))
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: local, source: '.', path: bundle, agents: [cursor]}
+      """, scope: .user)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let installed = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    #expect(installed.first?.status.drift == .current)
+    let originalReceipt = try Data(contentsOf: receipt)
+    let inode = try #require(
+      try FileManager.default.attributesOfItem(atPath: destination.path)[.systemFileNumber]
+        as? NSNumber)
+    #expect(try FileHash.folderHash(destination) == FileHash.folderHash(source))
+    let again = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    #expect(again.first?.outcome == .unchanged)
+    #expect(try Data(contentsOf: receipt) == originalReceipt)
+    #expect(
+      try FileManager.default.attributesOfItem(atPath: destination.path)[.systemFileNumber]
+        as? NSNumber == inode)
+    if drifted { try fixture.write("user edit", at: destination.appendingPathComponent("content")) }
+    try fixture.declare("components: []", scope: .user)
+    let request = UpdateRequest(kinds: [.plugin], pruneObsolete: true)
+    let removed = try UpdateOperations.withPreparedUpdate(
+      request, scope: .user, environment: fixture.environment
+    ) { try $0.apply() }
+    #expect(FileManager.default.fileExists(atPath: destination.path) == drifted)
+    if drifted {
+      #expect(
+        try String(contentsOf: destination.appendingPathComponent("content"), encoding: .utf8)
+          == "user edit")
+      #expect(removed.report.driftedOrphans.contains { $0.path == destination.path })
+    } else {
+      #expect(removed.report.driftedOrphans.isEmpty)
+      #expect(!FileManager.default.fileExists(atPath: receipt.path))
+    }
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func cursorCatalogRegistrationRetiresWithoutChangingOtherSettings() async throws {
+    let fixture = try HostPluginFixture()
+    let settings = fixture.project.appendingPathComponent(".cursor/settings.json")
+    try fixture.write("{\n  // retain\n  \"other\": true\n}\n", at: settings)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: tools, pluginId: tools@team, agents: [cursor]}
+      """)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let installed = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    #expect(installed.first?.status.drift == .current)
+    let text = try String(contentsOf: settings, encoding: .utf8)
+    #expect(text.contains("team/tools"))
+    #expect(text.contains("\"enabled\": true"))
+    #expect(text.contains("// retain") && text.contains("\"other\": true"))
+    try fixture.declare("components: []")
+    _ = try await HostPluginExecutor.sync(
+      apply: true, environment: fixture.environment, runner: runner)
+    let retired = try String(contentsOf: settings, encoding: .utf8)
+    #expect(!retired.contains("team/tools"))
+    #expect(retired.contains("// retain") && retired.contains("\"other\": true"))
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func antigravityProjectCopiesAndRetiresFrozenGitBundle() async throws {
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let producer = fixture.root.appendingPathComponent("producer")
+    try fixture.write(
+      #"{"name":"review"}"#, at: producer.appendingPathComponent("review/plugin.json"))
+    _ = try git.commit(producer, branch: "stable")
+    git.publish(producer, as: "https://example.invalid/team/plugins.git")
+    try fixture.declare(
+      """
+      sources: {remote: {url: https://example.invalid/team/plugins.git, requirement: {branch: stable}}}
+      components:
+        - {kind: plugin, mode: host, name: review, source: remote, path: review, agents: [antigravity]}
+      """)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
+    let destination = fixture.project.appendingPathComponent(
+      ".agents/local-plugins/review/plugin.json")
+    let registry = fixture.project.appendingPathComponent(".agents/plugins.json")
+    #expect(try String(contentsOf: destination, encoding: .utf8) == #"{"name":"review"}"#)
+    let mode = try #require(
+      try FileManager.default.attributesOfItem(atPath: destination.path)[.posixPermissions]
+        as? NSNumber
+    ).intValue
+    #expect(mode & 0o222 == 0)
+    #expect(
+      try String(contentsOf: registry, encoding: .utf8).contains(".agents/local-plugins/review"))
+    try fixture.declare("components: []")
+    _ = try UpdateOperations.withPreparedUpdate(
+      .init(kinds: [.plugin], pruneObsolete: true), environment: fixture.environment
+    ) { try $0.apply() }
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    if FileManager.default.fileExists(atPath: registry.path) {
+      #expect(try !String(contentsOf: registry, encoding: .utf8).contains("review"))
+    }
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func linkedCheckoutRestoreReconcilesChangedProjectPlugins() throws {
+    let fixture = try HostPluginFixture()
+    let project = fixture.project
+    let linked = fixture.root.appendingPathComponent("linked")
+    try FixtureGit.initialize(project, branch: "main")
+    try fixture.write(
+      ".agent/cache/\n.agents/\n.cursor/\n", at: project.appendingPathComponent(".gitignore"))
+    try fixture.write("{}", at: project.appendingPathComponent("plugins/old/plugin.json"))
+    try fixture.write("{}", at: project.appendingPathComponent("plugins/new/plugin.json"))
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: old, source: '.', path: plugins/old, agents: [antigravity]}
+        - {kind: plugin, name: old-catalog, pluginId: old@team, agents: [cursor]}
+      """)
+    _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
+    let registry = project.appendingPathComponent(".agents/plugins.json")
+    let settings = project.appendingPathComponent(".cursor/settings.json")
+    #expect(try String(contentsOf: registry, encoding: .utf8).contains("plugins/old"))
+    #expect(try String(contentsOf: settings, encoding: .utf8).contains("team/old"))
+    try FixtureGit.run(
+      project, ["add", ".gitignore", "plugins", ".agent/agents.yaml", ".agent/agents.resolved"])
+    try FixtureGit.run(project, ["commit", "-m", "initial plugins"])
+    try FixtureGit.run(project, ["worktree", "add", "-b", "change-plugins", linked.path])
+    var author = fixture.environment
+    author.projectDirectory = linked
+    let authorStore = StateStore(scope: .project, environment: author)
+    try fixture.write(
+      """
+      version: 1
+      components:
+        - {kind: plugin, mode: host, name: new, source: '.', path: plugins/new, agents: [antigravity]}
+        - {kind: plugin, name: new-catalog, pluginId: new@team, agents: [cursor]}
+      """, at: authorStore.declarationURL)
+    _ = try UpdateOperations.withPreparedUpdate(environment: author) { try $0.apply() }
+    try FixtureGit.run(linked, ["add", ".agent/agents.yaml", ".agent/agents.resolved"])
+    try FixtureGit.run(linked, ["commit", "-m", "replace plugins"])
+    try FixtureGit.run(project, ["merge", "--ff-only", "change-plugins"])
+    #expect(try String(contentsOf: registry, encoding: .utf8).contains("plugins/old"))
+    #expect(try String(contentsOf: settings, encoding: .utf8).contains("team/old"))
+    _ = try UpdateOperations.restore(environment: fixture.environment, offline: true)
+    let registrations = try String(contentsOf: registry, encoding: .utf8)
+    let preferences = try String(contentsOf: settings, encoding: .utf8)
+    #expect(registrations.contains("plugins/new") && !registrations.contains("plugins/old"))
+    #expect(preferences.contains("team/new") && !preferences.contains("team/old"))
+    #expect(
+      try !UpdateOperations.preview(.init(operation: .restore), environment: fixture.environment)
+        .hasChanges)
+  }
+
+  @Test(arguments: [
+    ["claude-code", "user", "user"], ["claude-code", "project", "project"],
+    ["claude-code", "project", "local"], ["codex", "user", ""],
+    ["codex", "project", ""], ["antigravity", "user", ""],
+  ])
+  func ordinaryUpdatesNeverInvokeVendorCommands(_ row: [String]) throws {
+    let fixture = try HostPluginFixture()
+    let scope: InstallScope = row[1] == "user" ? .user : .project
+    let bin = fixture.root.appendingPathComponent("bin")
+    let marker = fixture.root.appendingPathComponent("vendor-invoked")
+    for executable in ["claude", "codex", "agy"] {
+      let script = bin.appendingPathComponent(executable)
+      try fixture.write("#!/bin/sh\nprintf invoked > '$1'\n", at: script)
+      try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+    }
+    let claudeScope = row[2].isEmpty ? "" : ", claudeScope: " + row[2]
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: tools, pluginId: tools@team, agents: [\(row[0])]\(claudeScope)}
+      """, scope: scope)
+    var environment = fixture.environment
+    environment.environment["PATH"] = bin.path + ":/usr/bin:/bin"
+    environment.environment["VENDOR_MARKER"] = marker.path
+    for executable in ["claude", "codex", "agy"] {
+      try fixture.write(
+        "#!/bin/sh\nprintf invoked > \"$VENDOR_MARKER\"\n",
+        at: bin.appendingPathComponent(executable))
+    }
+    _ = try UpdateOperations.withPreparedUpdate(scope: scope, environment: environment) {
+      try $0.apply()
+    }
+    _ = try UpdateOperations.restore(scope: scope, environment: environment, offline: true)
+    #expect(!FileManager.default.fileExists(atPath: marker.path))
+  }
+
+  @Test(arguments: [false, true])
+  func codexProjectRemovalPreservesDisabledGlobalPlugin(_ explicit: Bool) async throws {
+    let fixture = try HostPluginFixture()
+    let id = "github@curated"
+    let userConfig = fixture.home.appendingPathComponent(".codex/config.toml")
+    let projectConfig = fixture.project.appendingPathComponent(".codex/config.toml")
+    let cache = fixture.home.appendingPathComponent(".codex/plugins/cache/curated/github/1")
+    try fixture.codexBundle("curated/github/1")
+    try fixture.write("[plugins.\"github@curated\"]\nenabled = false\n", at: userConfig)
+    let userBefore = try Data(contentsOf: userConfig)
+    let cacheBefore = try FileHash.folderHash(cache)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: github, pluginId: github@curated, enabled: false, agents: [codex]}
+      """, scope: .user)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: github, pluginId: github@curated, enabled: true, agents: [codex]}
+      """)
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let enabled = try await HostPluginExecutor.sync(
+      apply: true, vendorOnly: true, environment: fixture.environment, runner: runner)
+    #expect(enabled.first?.status.effectiveEnabled == true)
+    #expect(enabled.first?.status.explicitEnabled == true)
+    #expect(try Data(contentsOf: userConfig) == userBefore)
+    let projectBefore = try Data(contentsOf: projectConfig)
+    if explicit {
+      let removed = try await HostPluginExecutor.remove(
+        .init(target: "github", cleanup: .uninstall, apply: true), scope: .project,
+        environment: fixture.environment, runner: runner)
+      #expect(removed.ok)
+      #expect(removed.hostResults.first?.outcome == .uninstalled)
+      if FileManager.default.fileExists(atPath: projectConfig.path) {
+        #expect(try !String(contentsOf: projectConfig, encoding: .utf8).contains(id))
+      }
+    } else {
+      try fixture.declare("components: []")
+      _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) {
+        try $0.apply()
+      }
+      let retired = try await HostPluginExecutor.sync(
+        apply: true, vendorOnly: true, environment: fixture.environment, runner: runner)
+      #expect(retired.isEmpty)
+      #expect(try Data(contentsOf: projectConfig) == projectBefore)
+    }
+    #expect(try Data(contentsOf: userConfig) == userBefore)
+    #expect(try FileHash.folderHash(cache) == cacheBefore)
+    let unmanaged = try HostPluginExecutor.inspect(
+      agents: [.codex], environment: fixture.environment, includeUnmanaged: true)
+    #expect(
+      unmanaged.contains { $0.pluginId == id && $0.desiredEnabled == nil && $0.installed == true })
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test(arguments: [ClaudePluginScope.project, .local], [false, true])
+  func claudeScopedRemovalPreservesDisabledGlobalPlugin(
+    _ selection: ClaudePluginScope, _ explicit: Bool
+  ) async throws {
+    let fixture = try HostPluginFixture()
+    let locations = HostPluginLocations(environment: fixture.environment)
+    let globalSettings = locations.claudeSettings(.user)
+    let scopedSettings = locations.claudeSettings(selection)
+    let userInstall = fixture.home.appendingPathComponent(".claude/plugins/cache/work/review/user")
+    let scopedInstall = fixture.home.appendingPathComponent(
+      ".claude/plugins/cache/work/review/scoped")
+    for bundle in [userInstall, scopedInstall] {
+      try fixture.write(
+        #"{"name":"review","version":"1"}"#,
+        at: bundle.appendingPathComponent(".claude-plugin/plugin.json"))
+    }
+    let userRow = fixture.claudeRow(.user, installed: userInstall, version: "1")
+    let scopedRow = fixture.claudeRow(selection, installed: scopedInstall, version: "1")
+    try fixture.writeClaudeRows([userRow, scopedRow])
+    try fixture.write(#"{"enabledPlugins":{"review@work":false}}"#, at: globalSettings)
+    try fixture.write(#"{"enabledPlugins":{"review@work":true}}"#, at: scopedSettings)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: review, pluginId: review@work, enabled: false, agents: [claude-code], claudeScope: user}
+      """, scope: .user)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: review, pluginId: review@work, enabled: true, agents: [claude-code], claudeScope: \(selection.rawValue)}
+      """)
+    let globalBefore = try Data(contentsOf: globalSettings)
+    let cacheBefore = try FileHash.folderHash(userInstall)
+    let scopedBefore = try Data(contentsOf: scopedSettings)
+    let runner = RecordingHostRunner { argv, _ in
+      guard
+        argv == [
+          "claude", "plugin", "uninstall", "--keep-data", "review@work", "--scope",
+          selection.rawValue,
+        ]
+      else { return .failed }
+      do {
+        try fixture.writeClaudeRows([userRow])
+        try fixture.write(#"{"enabledPlugins":{}}"#, at: scopedSettings)
+        return .success
+      } catch {
+        Issue.record(error)
+        return .failed
+      }
+    }
+    let status = try #require(
+      HostPluginExecutor.preview(agents: [.claudeCode], environment: fixture.environment).first?
+        .status)
+    #expect(status.explicitEnabled == true)
+    #expect(status.effectiveEnabled == true)
+    if explicit {
+      let result = try await HostPluginExecutor.remove(
+        .init(target: "review", cleanup: .uninstall, apply: true), scope: .project,
+        environment: fixture.environment, runner: runner)
+      #expect(result.ok)
+      #expect(result.hostResults.first?.outcome == .uninstalled)
+      #expect(
+        await runner.calls == [
+          [
+            "claude", "plugin", "uninstall", "--keep-data", "review@work", "--scope",
+            selection.rawValue,
+          ]
+        ])
+      #expect(try !String(contentsOf: scopedSettings, encoding: .utf8).contains("review@work"))
+    } else {
+      try fixture.declare("components: []")
+      _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) {
+        try $0.apply()
+      }
+      let result = try await HostPluginExecutor.sync(
+        apply: true, vendorOnly: true, environment: fixture.environment, runner: runner)
+      #expect(result.isEmpty)
+      #expect(try Data(contentsOf: scopedSettings) == scopedBefore)
+      let unmanaged = try HostPluginExecutor.inspect(
+        agents: [.claudeCode], environment: fixture.environment, includeUnmanaged: true)
+      #expect(
+        unmanaged.contains {
+          $0.pluginId == "review@work" && $0.desiredEnabled == nil && $0.installed == true
+        })
+      #expect(await runner.calls.isEmpty)
+    }
+    #expect(try Data(contentsOf: globalSettings) == globalBefore)
+    #expect(try FileHash.folderHash(userInstall) == cacheBefore)
+  }
+
+  @Test func antigravityUserVendorSyncPreservesRetiredPluginAsUnmanaged() async throws {
+    let fixture = try HostPluginFixture()
+    let manifest = fixture.home.appendingPathComponent(".gemini/config/plugins/review/plugin.json")
+    let registry = fixture.home.appendingPathComponent(".gemini/config/config.json")
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: review, pluginId: review, agents: [antigravity]}
+      """, scope: .user)
+    let runner = RecordingHostRunner { argv, _ in
+      guard argv == ["agy", "plugin", "install", "review"] else { return .failed }
+      do {
+        try fixture.write(#"{"name":"review"}"#, at: manifest)
+        return .success
+      } catch {
+        Issue.record(error)
+        return .failed
+      }
+    }
+    let installed = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, vendorOnly: true, environment: fixture.environment, runner: runner)
+    #expect(installed.count == 1)
+    #expect(installed.first?.outcome == .installed)
+    #expect(installed.first?.status.installed == true)
+    #expect(await runner.calls == [["agy", "plugin", "install", "review"]])
+    let before = try FileHash.folderHash(fixture.home.appendingPathComponent(".gemini/config"))
+    let configBefore =
+      FileManager.default.fileExists(atPath: registry.path) ? try Data(contentsOf: registry) : nil
+    try fixture.declare("components: []", scope: .user)
+    _ = try UpdateOperations.withPreparedUpdate(scope: .user, environment: fixture.environment) {
+      try $0.apply()
+    }
+    let synced = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, vendorOnly: true, environment: fixture.environment, runner: runner)
+    #expect(synced.isEmpty)
+    #expect(
+      try FileHash.folderHash(fixture.home.appendingPathComponent(".gemini/config")) == before)
+    if let configBefore { #expect(try Data(contentsOf: registry) == configBefore) }
+    let unmanaged = try HostPluginExecutor.inspect(
+      scope: .user, agents: [.antigravity], environment: fixture.environment, includeUnmanaged: true
+    )
+    #expect(
+      unmanaged.contains {
+        $0.pluginId == "review" && $0.desiredEnabled == nil && $0.installed == true
+      })
+    #expect(await runner.calls == [["agy", "plugin", "install", "review"]])
+  }
+
+}
