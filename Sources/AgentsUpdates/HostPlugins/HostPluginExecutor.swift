@@ -84,7 +84,7 @@ public enum HostPluginExecutor {
     adding: Bool = false
   ) async throws -> [HostPluginSyncResult] {
     let locations = HostPluginLocations(environment: environment)
-    let previews = targets.map { plan($0, locations: locations).preview }
+    var previews = targets.map { plan($0, locations: locations).preview }
     let files = targets.indices.filter { targets[$0].fileOnly }
     let store = StateStore(scope: scope, environment: environment)
     let retired =
@@ -107,10 +107,31 @@ public enum HostPluginExecutor {
           let request = UpdateRequest(
             kinds: [.plugin], names: adding ? targets.map(\.name) : [],
             agents: agents, pruneObsolete: !adding)
-          _ = try UpdateOperations.withPreparedUpdate(
-            request, scope: scope, environment: environment
-          ) {
-            try $0.apply()
+          // A disabled bundle can be absent from both ledgers but still needs a locked read.
+          let routes = try files.compactMap { index -> NativeTargetRoute? in
+            let target = targets[index]
+            guard scope == .user, let id = target.id else { return nil }
+            switch target.agent {
+            case .cursor: return try .named(.cursorLocalPlugin, scope: scope, name: id)
+            case .geminiCLI: return try .named(.geminiExtension, scope: scope, name: id)
+            default: return nil
+            }
+          }
+          let checkpoint: (String) throws -> Void = { _ in }
+          try UpdateOperations.prepare(
+            request, scope: scope, environment: environment, checkpoint: checkpoint,
+            provider: RequiredBindingProvider(), admittedRoutes: Set(routes)
+          ) { update in
+            // Another sync may have published between preflight and scope admission.
+            for index in files {
+              let preview = plan(targets[index], locations: locations).preview
+              previews[index] = preview
+              if preview.status.drift == .unsupported {
+                failure = preview.status.diagnostic ?? "Unsupported plugin target."
+                return
+              }
+            }
+            _ = try update.apply()
           }
         } catch {
           if files.isEmpty { throw error }

@@ -3174,7 +3174,7 @@ extension HostPluginExecutorTests {
     #expect(result.outcome == .unsupported)
     #expect(
       result.diagnostic
-        == "Cursor project settings only accept catalog IDs or remote Git repositories; use user scope for local bundles."
+        == "Cursor project plugins require a Git source or pluginId. Use --scope user for local bundles."
     )
     #expect(try FileHash.folderHash(fixture.root) == before)
   }

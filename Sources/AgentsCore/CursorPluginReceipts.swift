@@ -191,11 +191,16 @@ extension HostPluginConfigurationRoute {
     distinguishReceiptDrift: Bool = false
   ) throws -> CursorBundleStatus {
     let route = try cursorBundleRoute(id: id)
-    return try store.withReadLock(footprint: [route]) {
+    func observe() throws -> CursorBundleStatus {
       try reconcileCursorBundle(
         route, source: source, enabled: enabled, store: store,
         distinguishReceiptDrift: distinguishReceiptDrift)
     }
+    if TransactionLockContext.current(store)?.writable == true {
+      try store.validateHeldScope()
+      return try observe()
+    }
+    return try store.withReadLock(footprint: [route], observe)
   }
 
   package static func syncCursorBundle(
