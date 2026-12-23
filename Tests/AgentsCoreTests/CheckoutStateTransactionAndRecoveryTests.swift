@@ -8,14 +8,12 @@ import Testing
 struct CheckoutStateTransactionAndRecoveryTests {
   @Test func checkoutJSONStructure() throws {
     var state = CheckoutState(appliedLedger: ResolvedLedger())
-    var legacy = try #require(JSONSerialization.jsonObject(with: state.encoded()) as? [String: Any])
-    for key in ["deploymentOwners", "vendorPlugins", "bundles"] { legacy.removeValue(forKey: key) }
-    legacy["version"] = 1
-    #expect(try CheckoutState.decode(JSONSerialization.data(withJSONObject: legacy)) == state)
-    legacy["version"] = true
-    #expect(throws: (any Error).self) {
-      try CheckoutState.decode(JSONSerialization.data(withJSONObject: legacy))
+    let ledger = String(decoding: try JSONEncoder().encode(state.appliedLedger), as: UTF8.self)
+    func legacy(version: String) -> Data {
+      Data(#"{"version":\#(version),"appliedLedger":\#(ledger),"driftedOrphans":[]}"#.utf8)
     }
+    #expect(try CheckoutState.decode(legacy(version: "1")) == state)
+    #expect(throws: (any Error).self) { try CheckoutState.decode(legacy(version: "true")) }
     state.vendorPlugins = [
       .init(
         agent: .codex, id: "example@team", enabled: false, previous: true,

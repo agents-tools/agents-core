@@ -1,4 +1,3 @@
-import CoreFoundation
 import Foundation
 
 public enum LayerOwner: String, Codable, Hashable, Sendable {
@@ -115,59 +114,91 @@ package struct CheckoutState: Codable, Equatable, Sendable {
 
   static func decode(_ bytes: Data) throws -> Self {
     try LedgerAdmission.check(bytes, limits: .standard)
-    guard var input = try JSONSerialization.jsonObject(with: bytes) as? [String: Any] else {
+    let decoder = JSONDecoder()
+    guard case .object(var input) = try decoder.decode(JSONValue.self, from: bytes) else {
       throw CoreError.invalidState("invalid checkout state")
     }
-    if let version = input["version"], Self.equalJSON(version, NSNumber(value: 1)) {
+    let current: Data
+    if input["version"] == .int(1) {
       guard Set(input.keys) == ["version", "appliedLedger", "driftedOrphans"],
-        let ledger = input["appliedLedger"] as? [String: Any],
-        let deployments = ledger["deployments"] as? [[String: Any]],
-        let orphans = input["driftedOrphans"] as? [[String: Any]]
+        case .object(let ledger) = input["appliedLedger"],
+        case .array(let deployments) = ledger["deployments"],
+        case .array(let orphans) = input["driftedOrphans"]
       else { throw CoreError.invalidState("invalid legacy checkout") }
-      input["version"] = 2
-      var owners = [String: [String]]()
+      input["version"] = .int(2)
+      let repository = JSONValue.array([.string(LayerOwner.repository.rawValue)])
+      var owners = [String: JSONValue]()
       for deployment in deployments {
-        if let id = deployment["id"] as? String { owners[id] = ["repository"] }
+        guard case .object(let fields) = deployment, case .string(let id) = fields["id"] else {
+          throw CoreError.invalidState("invalid legacy deployment")
+        }
+        owners[id] = repository
       }
-      input["deploymentOwners"] = owners
-      input["bundles"] = []
-      input["vendorPlugins"] = []
-      input["driftedOrphans"] = try orphans.map { orphan in
-        guard orphan["owners"] == nil else { throw CoreError.invalidState("invalid legacy owners") }
-        return orphan.merging(["owners": ["repository"]]) { _, new in new }
-      }
+      input["deploymentOwners"] = .object(owners)
+      input["bundles"] = .array([])
+      input["vendorPlugins"] = .array([])
+      input["driftedOrphans"] = .array(
+        try orphans.map { orphan in
+          guard case .object(var fields) = orphan, fields["owners"] == nil else {
+            throw CoreError.invalidState("invalid legacy owners")
+          }
+          fields["owners"] = repository
+          return .object(fields)
+        })
+      current = try JSONEncoder().encode(input)
+    } else {
+      current = bytes
     }
-    let state = try JSONDecoder().decode(
-      Self.self, from: JSONSerialization.data(withJSONObject: input))
-    let encoded = try JSONSerialization.jsonObject(with: state.encoded())
-    guard Self.equalJSON(input, encoded) else {
+    let state = try decoder.decode(Self.self, from: current)
+    guard try decoder.decode(JSONValue.self, from: state.encoded()) == .object(input) else {
       throw CoreError.invalidState("unexpected checkout state fields")
     }
     return state
   }
+}
 
-  private static func equalJSON(_ lhs: Any, _ rhs: Any) -> Bool {
-    switch (lhs, rhs) {
-    case (let a as [String: Any], let b as [String: Any]):
-      return a.count == b.count
-        && a.allSatisfy { key, value in
-          guard let other = b[key] else { return false }
-          return equalJSON(value, other)
-        }
-    case (let a as [Any], let b as [Any]):
-      guard a.count == b.count else { return false }
-      // Codable emits owner sets in arbitrary order.
-      if let owners = a as? [String], Set(owners) == ["repository", "personal"],
-        let other = b as? [String]
-      {
-        return owners.sorted() == other.sorted()
-      }
-      return zip(a, b).allSatisfy(equalJSON)
-    case (let a as NSNumber, let b as NSNumber):
-      return CFGetTypeID(a) == CFGetTypeID(b) && a == b
-    case (let a as String, let b as String): return a == b
-    case (is NSNull, is NSNull): return true
-    default: return false
+private enum JSONValue: Decodable, Equatable {
+  case object([String: Self])
+  case array([Self])
+  case string(String)
+  case int(Int64)
+  case double(Double)
+  case bool(Bool)
+  case null
+
+  init(from decoder: Decoder) throws {
+    let value = try decoder.singleValueContainer()
+    if value.decodeNil() {
+      self = .null
+    } else if let flag = try? value.decode(Bool.self) {
+      self = .bool(flag)
+    } else if let number = try? value.decode(Int64.self) {
+      self = .int(number)
+    } else if let number = try? value.decode(Double.self) {
+      self = .double(number)
+    } else if let text = try? value.decode(String.self) {
+      self = .string(text)
+    } else if let array = try? value.decode([Self].self) {
+      // Codable emits the two layer owners in either order.
+      self = .array(
+        array == [.string("repository"), .string("personal")] ? array.reversed() : array)
+    } else {
+      self = .object(try value.decode([String: Self].self))
+    }
+  }
+}
+
+extension JSONValue: Encodable {
+  func encode(to encoder: Encoder) throws {
+    var value = encoder.singleValueContainer()
+    switch self {
+    case .object(let fields): try value.encode(fields)
+    case .array(let items): try value.encode(items)
+    case .string(let text): try value.encode(text)
+    case .int(let number): try value.encode(number)
+    case .double(let number): try value.encode(number)
+    case .bool(let flag): try value.encode(flag)
+    case .null: try value.encodeNil()
     }
   }
 }
