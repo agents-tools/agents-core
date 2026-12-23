@@ -11,14 +11,14 @@ struct RequiredBindingProvider: RuntimeBindingProvider {
 
 public enum UpdateOperations {
   public static func preview(
-    _ request: UpdateRequest = UpdateRequest(), scope: InstallScope = .project,
+    _ request: ExecutionIntent = .update(), scope: InstallScope = .project,
     environment: RuntimeEnvironment = RuntimeEnvironment()
   ) throws -> CombinedUpdateReport {
     try preview(request, scope: scope, environment: environment, checkpoint: { _ in })
   }
 
   package static func preview(
-    _ request: UpdateRequest = UpdateRequest(), scope: InstallScope = .project,
+    _ request: ExecutionIntent = .update(), scope: InstallScope = .project,
     environment: RuntimeEnvironment = RuntimeEnvironment(),
     checkpoint: @escaping (String) throws -> Void
   ) throws -> CombinedUpdateReport {
@@ -35,7 +35,8 @@ public enum UpdateOperations {
     return try GitAcquisitionCaptures.withCaptures { acquisitions in
       try withReadPlan(store: store) { admitted, installations in
         try UpdatePlan.withPlan(
-          request: UpdateRequest(kinds: [.instructions]), store: store, admitted: admitted,
+          request: ExecutionIntent.update(.init(kinds: [.instructions])), store: store,
+          admitted: admitted,
           installations: installations, checkpoint: { _ in }, provider: RequiredBindingProvider(),
           organizationPolicy: organization, acquisitions: acquisitions,
           instructionPreview: { $0 },
@@ -45,7 +46,7 @@ public enum UpdateOperations {
   }
 
   static func previewWithOwnership(
-    _ request: UpdateRequest, scope: InstallScope, environment: RuntimeEnvironment,
+    _ request: ExecutionIntent, scope: InstallScope, environment: RuntimeEnvironment,
     organizationPolicy: OrganizationPolicySnapshot? = nil
   ) throws -> (
     CombinedUpdateReport, String?, Set<NativeTargetRoute>, [String: SkillInstallationTarget]
@@ -62,15 +63,15 @@ public enum UpdateOperations {
     }
   }
 
-  private static func withPreview<Result>(
-    _ request: UpdateRequest, scope: InstallScope, environment: RuntimeEnvironment,
+  static func withPreview<Result>(
+    _ request: ExecutionIntent, scope: InstallScope, environment: RuntimeEnvironment,
     checkpoint: @escaping (String) throws -> Void = { _ in },
     organizationPolicy: OrganizationPolicySnapshot? = nil,
     acquisitions: GitAcquisitionCaptures? = nil,
     _ body: (UpdatePlan, Set<NativeTargetRoute>, [String: SkillInstallationTarget]) throws -> Result
   ) throws -> Result {
     let store = StateStore(scope: scope, environment: environment)
-    try request.capturedAddition?.validate(request, in: store)
+    try request.discovery?.addition?.destination.validate(in: store)
     let organization =
       try organizationPolicy
       ?? OrganizationPolicySnapshot(
@@ -88,7 +89,7 @@ public enum UpdateOperations {
   }
 
   static func withMarketplaceLockPlan<Result>(
-    _ request: UpdateRequest, store: StateStore, organizationPolicy: OrganizationPolicySnapshot,
+    _ request: ExecutionIntent, store: StateStore, organizationPolicy: OrganizationPolicySnapshot,
     _ body: (MarketplaceLockPlan) throws -> Result
   ) throws -> Result {
     try GitAcquisitionCaptures.withCaptures { acquisitions in
@@ -105,29 +106,9 @@ public enum UpdateOperations {
     }
   }
 
-  static func withReadPlan<Result>(
-    store: StateStore,
-    _ body: (Set<NativeTargetRoute>, [String: SkillInstallationTarget]) throws -> Result
-  ) throws -> Result {
-    var admitted = Set<NativeTargetRoute>()
-    var installations: [String: SkillInstallationTarget] = [:]
-    while true {
-      do {
-        return try store.withReadLock(
-          footprint: admitted, installations: Array(installations.values)
-        ) {
-          try body(admitted, installations)
-        }
-      } catch let required as RequiredRoutes {
-        admitted.formUnion(required.routes)
-        installations.merge(required.installations, uniquingKeysWith: { _, next in next })
-      }
-    }
-  }
-
   /// Holds admitted locks and borrowed resources through this synchronous, same-thread closure.
   public static func withPreparedUpdate<Result>(
-    _ request: UpdateRequest = UpdateRequest(), scope: InstallScope = .project,
+    _ request: ExecutionIntent = .update(), scope: InstallScope = .project,
     environment: RuntimeEnvironment = RuntimeEnvironment(),
     bindingProvider: (any RuntimeBindingProvider)? = nil,
     _ body: (PreparedUpdate) throws -> Result
@@ -138,7 +119,7 @@ public enum UpdateOperations {
   }
 
   package static func withPreparedUpdate<Result>(
-    _ request: UpdateRequest = UpdateRequest(), scope: InstallScope = .project,
+    _ request: ExecutionIntent = .update(), scope: InstallScope = .project,
     environment: RuntimeEnvironment = RuntimeEnvironment(),
     checkpoint: @escaping (String) throws -> Void,
     _ body: (PreparedUpdate) throws -> Result
@@ -148,96 +129,8 @@ public enum UpdateOperations {
       provider: RequiredBindingProvider(), body)
   }
 
-  package static func prepare<Result>(
-    _ request: UpdateRequest, scope: InstallScope, environment: RuntimeEnvironment,
-    checkpoint: @escaping (String) throws -> Void, provider: any RuntimeBindingProvider,
-    completion: ((TransactionOutcome) -> Void)? = nil,
-    admittedRoutes: Set<NativeTargetRoute> = [],
-    admittedInstallations: [String: SkillInstallationTarget] = [:],
-    admittedOrganizationPolicy: OrganizationPolicySnapshot? = nil,
-    expectedFingerprint: String? = nil,
-    existingRoot: ExistingProjectRoot? = nil,
-    acquisitions: GitAcquisitionCaptures = .init(),
-    _ body: (PreparedUpdate) throws -> Result
-  ) throws -> Result {
-    let store = StateStore(scope: scope, environment: environment)
-    try request.capturedAddition?.validate(request, in: store)
-    let outcome = TransactionOutcome()
-    defer { completion?(outcome) }
-    var delivered = false
-    var returned = false
-    var admitted = admittedRoutes
-    var installations = admittedInstallations
-    let organization =
-      try admittedOrganizationPolicy
-      ?? OrganizationPolicySnapshot(
-        store: store, offline: request.restoresOffline)
-    var preflight: UpdatePlan.Admission?
-    if expectedFingerprint != nil || OrganizationPolicySnapshot.configured(store) {
-      do {
-        preflight = try withPreview(
-          request, scope: scope, environment: environment, organizationPolicy: organization,
-          acquisitions: acquisitions
-        ) { plan, routes, targets in
-          admitted.formUnion(routes)
-          installations.merge(targets, uniquingKeysWith: { _, selected in selected })
-          return plan.admission
-        }
-      } catch let error as CoreError {
-        guard case .recoveryPending = error, expectedFingerprint == nil else { throw error }
-        // The ordinary writer owns pending recovery and reports that the command must be retried.
-      }
-    }
-    if let expectedFingerprint, preflight?.fingerprint != expectedFingerprint {
-      throw CoreError.invalidState("marketplace deployment changed; refresh the preview")
-    }
-    let validatePreflight: () throws -> Void = { try preflight?.validate() }
-    while true {
-      do {
-        try validatePreflight()
-        let result = try store.withLock(
-          checkpoint: checkpoint, outcome: outcome, footprint: admitted,
-          installations: Array(installations.values), existingRoot: existingRoot,
-          beforeScopeLock: validatePreflight
-        ) {
-          try UpdatePlan.withPlan(
-            request: request, store: store, admitted: admitted, installations: installations,
-            checkpoint: checkpoint, provider: provider, organizationPolicy: organization,
-            acquisitions: acquisitions
-          ) { plan in
-            if let preflight, plan.report.displayedFingerprint != preflight.fingerprint {
-              throw CoreError.invalidState(
-                "update inputs changed after organization policy admission")
-            }
-            do {
-              try plan.requireOwnership()
-            } catch let error as InstructionError {
-              throw UpdateApplyError(outcome: outcome, underlyingError: error)
-            }
-            let update = PreparedUpdate(plan: plan, outcome: outcome)
-            defer { update.invalidate() }
-            delivered = true
-            let result = try body(update)
-            returned = true
-            return result
-          }
-        }
-        try acquisitions.cleanup()
-        return result
-      } catch let required as RequiredRoutes where !delivered {
-        admitted.formUnion(required.routes)
-        installations.merge(required.installations, uniquingKeysWith: { _, next in next })
-      } catch {
-        if returned || error is UpdateApplyError {
-          throw UpdateApplyError(outcome: outcome, underlyingError: error)
-        }
-        throw error
-      }
-    }
-  }
-
   static func withDomainUpdate<Result>(
-    _ request: UpdateRequest, scope: InstallScope, environment: RuntimeEnvironment,
+    _ request: ExecutionIntent, scope: InstallScope, environment: RuntimeEnvironment,
     checkpoint: @escaping (String) throws -> Void = { _ in },
     acquisitions: GitAcquisitionCaptures = .init(),
     _ body: (PreparedUpdate) throws -> Result
@@ -264,7 +157,7 @@ public enum UpdateOperations {
     bindingProvider: (any RuntimeBindingProvider)? = nil, offline: Bool = false
   ) throws -> UpdateApplyResult {
     try withPreparedUpdate(
-      UpdateRequest(operation: .restore, offline: offline), scope: scope, environment: environment,
+      ExecutionIntent.restore(offline: offline), scope: scope, environment: environment,
       bindingProvider: bindingProvider
     ) { try $0.apply() }
   }

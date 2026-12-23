@@ -17,10 +17,16 @@ package struct RetentionReferences: Sendable {
 
   package init() {}
 
-  package init(ledger: ResolvedLedger, roots: [String: URL]) throws {
+  package init(ledger: ResolvedLedger, roots: [String: URL], applied: ResolvedLedger? = nil) throws
+  {
+    if let applied { try include(applied, roots: roots) }
+    try include(ledger, roots: roots)
+  }
+
+  private mutating func include(_ ledger: ResolvedLedger, roots: [String: URL]) throws {
     try ledger.validate()
     if let pending = ledger.pendingDeployment {
-      self = try RetentionReferences(ledger: pending.desired(in: ledger), roots: roots)
+      try include(pending.desired(in: ledger), roots: roots)
     }
     func root(_ id: String) -> String {
       var id = id

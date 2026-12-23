@@ -209,15 +209,66 @@ def compile_schema(schema):
     return text, help_text
 
 
+def plugin_shapes(schema):
+    definitions = schema['$defs']
+    shared = definitions['component_command']['properties']
+    fields = {
+        'kind': {'const': 'plugin'},
+        'name': shared['name'],
+        'condition': shared['condition'],
+    }
+    bundle = {
+        'source': {'type': 'string', 'description': 'Source alias or . for the declaring source.'},
+        'path': {'type': 'string', 'description': 'Relative plugin directory under the selected source.'},
+    }
+    host = {
+        **fields,
+        'mode': {'const': 'host', 'description': 'Register the bundle or catalog entry with the host. A pluginId implies host mode.'},
+        'enabled': {'type': 'boolean', 'description': 'Desired host enablement. Defaults to true.'},
+        'claudeScope': {'enum': ['user', 'project', 'local']},
+    }
+    recipients = {'type': 'array', 'minItems': 1, 'maxItems': 10000,
+                  'items': {'enum': ['codex', 'claude-code', 'cursor', 'antigravity', 'gemini-cli']}}
+    def shape(fields, required):
+        return {'type': 'object', 'properties': fields, 'required': ['kind', 'name'] + required,
+                'additionalProperties': False}
+
+    choices = definitions['component']['oneOf']
+    names = [entry['$ref'].split('/')[-1] for entry in choices
+             if entry['$ref'].startswith('#/$defs/component_') and 'plugin' not in entry['$ref'].lower()]
+    for key in list(definitions):
+        if key.startswith('component_') and 'plugin' in key.lower():
+            del definitions[key]
+    definitions['component_plugin'] = shape({
+        **fields, **bundle, 'mode': {'const': 'components', 'description': 'Expand selected bundle members into managed components.'},
+        'agents': shared['agents'], 'native': shared['native'],
+        'select': {'type': 'array', 'maxItems': 10000, 'items': {
+            'enum': [name.removeprefix('component_') for name in names] + ['plugin']},
+            'description': 'Omission includes all kinds. An empty list selects none.'},
+        'exclude': {'type': 'array', 'maxItems': 10000, 'items': {'$ref': '#/$defs/componentReference'}},
+    }, ['mode', 'source', 'path'])
+    definitions['component_pluginID'] = shape({
+        **host, 'agents': {**recipients, 'maxItems': 1}, 'pluginId': {'type': 'string'},
+        'marketplace': {'type': 'string'},
+    }, ['pluginId', 'agents'])
+    definitions['component_pluginBundle'] = shape({
+        **host, **bundle, 'agents': recipients,
+    }, ['mode', 'source', 'path', 'agents'])
+    choices[:] = [{'$ref': '#/$defs/' + name} for name in
+                  names + ['component_plugin', 'component_pluginID', 'component_pluginBundle']]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     schema = json.loads((ROOT / 'Sources/AgentsManifest/Resources/agents.schema.json').read_text())
+    plugin_shapes(schema)
     text, help_text = compile_schema(schema)
     text = subprocess.run(['xcrun', 'swift-format', 'format', '--configuration', str(ROOT / '.swift-format')],
                           input=text, text=True, capture_output=True, check=True).stdout
-    outputs = {ROOT / 'Sources/AgentsManifest/ManifestSchema.swift': text,
+    outputs = {ROOT / 'Sources/AgentsManifest/Resources/agents.schema.json': json.dumps(schema, indent=2, ensure_ascii=False) + '\n',
+               ROOT / 'Sources/AgentsManifest/ManifestSchema.swift': text,
                ROOT / 'Documentation/Reference/ManifestSchema.md': help_text}
     for path, contents in outputs.items():
         if args.check:

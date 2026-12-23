@@ -194,7 +194,7 @@ public struct SourceImportInspection: Sendable {
   /// Merges selected canonical intent into the same captured full declaration. Unconverted
   /// semantics and required bindings must be resolved through supported inputs. Preserved
   /// resources requiring a binding rewrite need corrected content, even after slot resolution.
-  public func updateRequest(in inspection: ScopeInspection) throws -> UpdateRequest {
+  public func updateRequest(in inspection: ScopeInspection) throws -> ExecutionIntent {
     try preparation.validateConversion()
     var additions = Declaration()
     for source in preparation.proposal.sources {
@@ -214,7 +214,7 @@ public struct SourceImportInspection: Sendable {
     additions.components = preparation.proposal.components.map(\.declaration)
     guard
       let discovery = try UpdateOperations.captureAddition(
-        additions, in: inspection, importPreparation: preparation)
+        additions, in: inspection, source: .importing(preparation))
     else { throw CoreError.invalidState("import selection contains no new additions") }
     return discovery.updateRequest()
   }

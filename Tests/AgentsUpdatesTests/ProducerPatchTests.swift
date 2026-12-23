@@ -172,8 +172,8 @@ struct ProducerPatchTests {
   }
 
   @Test func usesRecordedOpaqueAndGeneratedPluginResourcePlacements() throws {
-    let fixture = try UpdateFixture(source: .realGit)
-    let manifest = ".claude-plugin/plugin.json"
+    let fixture = try UpdateFixture(scope: .user, source: .realGit)
+    let manifest = ".cursor-plugin/plugin.json"
     let resource = "skills/helper/SKILL.md"
     let skillHeader = "---\nname: helper\ndescription: Help\n---\n"
     for name in ["opaque", "composed"] {
@@ -190,12 +190,16 @@ struct ProducerPatchTests {
         sources: ["producer": remote],
         components: [
           .plugin(
-            name: "opaque", path: "plugins/opaque", source: "producer", mode: .native,
-            agents: [.claudeCode]),
+            .host(
+              .init(
+                name: "opaque", selector: .bundle(source: "producer", path: "plugins/opaque"),
+                agents: [.cursor]))),
           .plugin(
-            name: "composed", path: "plugins/composed", source: "producer", agents: [.claudeCode]),
+            .components(
+              .init(
+                name: "composed", path: "plugins/composed", source: "producer", agents: [.cursor]))),
         ]), in: fixture)
-    let state = try UpdateOperations.inspect(environment: fixture.environment)
+    let state = try UpdateOperations.inspect(scope: .user, environment: fixture.environment)
     let opaque = try #require(state.deployments.first { $0.location.lastPathComponent == "opaque" })
     let composed = try #require(
       state.deployments.first { $0.location.lastPathComponent == "composed" })
@@ -205,7 +209,8 @@ struct ProducerPatchTests {
       skillHeader + "Edited\n", to: composed.location.appendingPathComponent(resource))
     try fixture.write(
       "changed generated output\n", to: composed.location.appendingPathComponent(manifest))
-    let report = try UpdateOperations.previewProducerPatches(environment: fixture.environment)
+    let report = try UpdateOperations.previewProducerPatches(
+      scope: .user, environment: fixture.environment)
     #expect(
       report.patches.flatMap(\.paths).sorted()
         == ["plugins/composed/" + resource, "plugins/opaque/" + resource])
@@ -330,7 +335,7 @@ struct ProducerPatchTests {
           select: .names(["demo"]), path: "payload/skills/demo", agents: [.claudeCode], mode: .copy)
       ))
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .declaration(declaration)), environment: consumer.environment
+      .edit(.declaration(declaration)), environment: consumer.environment
     ) { try $0.apply() }
     let copy = consumer.target(.claudeCode)
     try consumer.write("edited\n", to: copy.appendingPathComponent("run.sh"))

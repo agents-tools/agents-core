@@ -153,9 +153,35 @@ public enum IgnorePurposeDeclaration: String, Equatable, Sendable {
   case indexing
 }
 
-public enum PluginModeDeclaration: String, Equatable, Sendable {
-  case native
-  case components
+public enum PluginMode: Equatable, Sendable {
+  case host(HostPluginSpec)
+  case components(ComponentsPluginSpec)
+}
+
+public struct ComponentsPluginSpec: Equatable, Sendable {
+  public var name: String
+  public var path: String
+  public var source: String
+  public var select: [DeclaredComponentKind]?
+  public var exclude: [ComponentReferenceDeclaration]
+  public var agents: [AgentID]?
+  public var condition: DeclarationCondition?
+  public var native: NativeConfiguration
+
+  public init(
+    name: String, path: String, source: String, select: [DeclaredComponentKind]? = nil,
+    exclude: [ComponentReferenceDeclaration] = [], agents: [AgentID]? = nil,
+    condition: DeclarationCondition? = nil, native: NativeConfiguration = [:]
+  ) {
+    self.name = name
+    self.path = path
+    self.source = source
+    self.select = select
+    self.exclude = exclude
+    self.agents = agents
+    self.condition = condition
+    self.native = native
+  }
 }
 
 public enum ClaudePluginScope: String, Codable, Equatable, Sendable {
@@ -167,28 +193,37 @@ public enum HostPluginSelector: Equatable, Sendable {
   case bundle(source: String, path: String)
 }
 
-public struct HostPluginDeclaration: Equatable, Sendable {
+public struct HostPluginSpec: Equatable, Sendable {
   public var name: String
+  public static func usesFileTransaction(agent: AgentID, scope: InstallScope) -> Bool {
+    switch (agent, scope) {
+    case (.cursor, _), (.geminiCLI, .user), (.antigravity, .project): true
+    default: false
+    }
+  }
+
   public var selector: HostPluginSelector
   public var agents: [AgentID]
   public var enabled: Bool
   public var claudeScope: ClaudePluginScope?
+  public var condition: DeclarationCondition?
 
   public init(
     name: String, selector: HostPluginSelector, agents: [AgentID], enabled: Bool = true,
-    claudeScope: ClaudePluginScope? = nil
+    claudeScope: ClaudePluginScope? = nil, condition: DeclarationCondition? = nil
   ) {
     self.name = name
     self.selector = selector
     self.agents = agents
     self.enabled = enabled
     self.claudeScope = claudeScope
+    self.condition = condition
   }
 }
 
 public enum DeclaredComponentKind: String, CaseIterable, Codable, Hashable, Sendable {
   case skills, instructions, mcpServer, hook, subagent, command, lspServer, permissions, ignore,
-    plugin, hostPlugin
+    plugin
 }
 
 public enum ComponentReferenceDeclaration: Equatable, Sendable {
@@ -345,17 +380,11 @@ public enum ComponentDeclaration: Equatable, Sendable {
     name: String, patterns: [String], purpose: IgnorePurposeDeclaration = .context,
     agents: [AgentID]? = nil, condition: DeclarationCondition? = nil,
     native: NativeConfiguration = [:])
-  case plugin(
-    name: String, path: String, source: String, mode: PluginModeDeclaration = .components,
-    select: [DeclaredComponentKind]? = nil, exclude: [ComponentReferenceDeclaration] = [],
-    agents: [AgentID]? = nil, condition: DeclarationCondition? = nil,
-    native: NativeConfiguration = [:])
-
-  case hostPlugin(HostPluginDeclaration)
+  case plugin(PluginMode)
 
   func referencesSource(_ alias: String) -> Bool {
     switch self {
-    case .skills(let source, _), .plugin(_, _, let source, _, _, _, _, _, _):
+    case .skills(let source, _):
       return source == alias
     case .instructions(let instructions):
       return instructions.sectionReferences.contains { $0.source == alias }
@@ -368,7 +397,8 @@ public enum ComponentDeclaration: Equatable, Sendable {
     case .subagent(_, _, let prompt, _, _, _, _, _), .command(_, _, let prompt, _, _, _, _):
       if case .file(let resource) = prompt { return resource.source == alias }
       return false
-    case .hostPlugin(let plugin):
+    case .plugin(.components(let plugin)): return plugin.source == alias
+    case .plugin(.host(let plugin)):
       if case .bundle(let source, _) = plugin.selector { return source == alias }
       return false
     case .mcpServer, .permissions, .ignore:
@@ -388,7 +418,6 @@ public enum ComponentDeclaration: Equatable, Sendable {
     case .permissions: .permissions
     case .ignore: .ignore
     case .plugin: .plugin
-    case .hostPlugin: .hostPlugin
     }
   }
 }

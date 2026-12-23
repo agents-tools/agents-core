@@ -54,7 +54,7 @@ struct GitAcquisitionTests {
       #expect(try Data(contentsOf: fixture.skill(second)) == originalBytes)
 
       let advanced = try fixture.release("version-two")
-      try UpdateOperations.withPreparedUpdate(.init(operation: .update), environment: first) {
+      try UpdateOperations.withPreparedUpdate(.update(), environment: first) {
         _ = try $0.apply()
       }
       #expect(try acquisition.observedRevision("refs/heads/main") == advanced)
@@ -73,7 +73,7 @@ struct GitAcquisitionTests {
       _ = try UpdateOperations.restore(environment: first, offline: true)
       #expect(try Data(contentsOf: fixture.skill(first)) == firstBytes)
       #expect(throws: (any Error).self) {
-        try UpdateOperations.preview(.init(operation: .update), environment: first)
+        try UpdateOperations.preview(.update(), environment: first)
       }
       do {
         _ = try UpdateOperations.restore(environment: naked, offline: true)
@@ -191,7 +191,7 @@ struct GitAcquisitionTests {
       agents: [.codex], sources: ["fixture": .init(kind: .local, location: producer.path)],
       skills: ["fixture": .init(select: .names(["fixture"]), mode: .edit)])
     try UpdateOperations.withPreparedUpdate(
-      .init(operation: .declaration(intent)), environment: environment
+      .edit(.declaration(intent)), environment: environment
     ) { _ = try $0.apply() }
     let cache = AcquisitionCache(environment: environment)
     #expect(try cache.apply(cache.preview(.clean)).isComplete)
@@ -287,7 +287,7 @@ struct GitAcquisitionTests {
           return .init(status: 200, body: archive)
         },
         operation: {
-          try UpdateOperations.withPreparedUpdate(.init(operation: .update), environment: proxied) {
+          try UpdateOperations.withPreparedUpdate(.update(), environment: proxied) {
             _ = try $0.apply()
           }
         })
@@ -307,9 +307,9 @@ struct GitAcquisitionTests {
     #expect(requests.allSatisfy { $0.contains("/org/private.git/") })
   }
 
-  private func request(_ source: SourceDeclaration) -> UpdateRequest {
-    UpdateRequest(
-      operation: .declaration(
+  private func request(_ source: SourceDeclaration) -> ExecutionIntent {
+    ExecutionIntent.edit(
+      .declaration(
         Declaration(
           agents: [.codex], sources: ["fixture": source],
           skills: ["fixture": .init(select: .names(["fixture"]), mode: .link)])))

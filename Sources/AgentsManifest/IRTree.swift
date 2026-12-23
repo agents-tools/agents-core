@@ -155,6 +155,10 @@ struct IRDiff {
     where a.kind == "package" && b.kind == "package"
       && (a["version"] == nil) != (b["version"] == nil):
       edits.append(.set(pointer, new))
+    case (.record(let a), .record(let b))
+    where a.kind == "plugin" && b.kind == "plugin"
+      && (a["mode"] != b["mode"] || (a["pluginId"] == nil) != (b["pluginId"] == nil)):
+      edits.append(.set(pointer, new))
     case (.record(let a), .record(let b)) where a.kind == b.kind:
       try fields(a.fields, b.fields, at: pointer)
     case (.dictionary(let a), .dictionary(let b)): try fields(a, b, at: pointer)

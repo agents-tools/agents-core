@@ -241,7 +241,7 @@ struct ComponentInventoryTests {
       generation: "locked", sources: sources, components: components, groups: [],
       marketplacePackages: releases, marketplaceGraph: nil, marketplaceIssue: nil,
       pendingMarketplaceDeployment: nil,
-      resources: resources, deployments: [],
+      resources: resources, deployments: [], orphanedDeployments: [],
       watch: nil, recovery: .init(pending: false, requiresOwner: false, diagnostic: nil),
       readLocations: [URL(fileURLWithPath: localPath)])
   }

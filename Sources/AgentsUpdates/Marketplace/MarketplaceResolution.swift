@@ -78,7 +78,7 @@ extension MarketplaceOperations {
   ) throws -> MarketplaceResolutionPreview {
     let store = StateStore(scope: scope, environment: environment)
     let plan = try MarketplacePreparation(request, store: store, hostedAccess: hostedAccess)
-    return try plan.withUpdateRequest(store: store, replace: replace) { update in
+    return try plan.withExecutionIntent(store: store, replace: replace) { update in
       let (report, conflict, routes, installations) = try UpdateOperations.previewWithOwnership(
         update, scope: scope, environment: environment, organizationPolicy: plan.organizationPolicy)
       return MarketplaceResolutionPreview(
@@ -195,7 +195,7 @@ extension MarketplaceOperations {
     guard plan.solution.observationDigest == preview.observationDigest else {
       throw CoreError.invalidState("marketplace catalog changed; refresh the preview")
     }
-    return try plan.withUpdateRequest(store: store, replace: preview.replace) { update in
+    return try plan.withExecutionIntent(store: store, replace: preview.replace) { update in
       try UpdateOperations.prepare(
         update, scope: scope, environment: environment, checkpoint: checkpoint,
         provider: bindingProvider ?? RequiredBindingProvider(), completion: completion,
@@ -378,8 +378,8 @@ struct MarketplacePreparation: Sendable {
       })
   }
 
-  func withUpdateRequest<T>(
-    store: StateStore, replace: Bool, _ body: (UpdateRequest) throws -> T
+  func withExecutionIntent<T>(
+    store: StateStore, replace: Bool, _ body: (ExecutionIntent) throws -> T
   ) throws -> T {
     if usesHostedCatalog {
       _ = try MarketplaceGraphChange.admitHostedRegistrations(
@@ -445,16 +445,16 @@ struct MarketplacePreparation: Sendable {
         }
         return next
       }
-      var request = UpdateRequest(replace: replace)
-      request.bundleInstallation = installation
-      request.marketplaceGraphChange = MarketplaceGraphChange(
+      let change = MarketplaceGraphChange(
         graph: graph.roots.isEmpty ? nil : graph, stateDigest: stateDigest,
         policyFingerprint: policyFingerprint, directoryInputs: solution.directoryInputs,
         promotedLegacy: solution.promotedLegacy, hostedArchives: solution.hostedArchives,
         hostedGeneration: usesHostedCatalog ? generation : [])
       return try withFrozenProducers(for: graph, store: store) { retained in
-        request.marketplaceFrozenProducers = retained
-        return try body(request)
+        return try body(
+          .marketplace(
+            .init(action: .graph(change, installation: installation, frozenProducers: retained)),
+            options: .init(replace: replace)))
       }
     }
   }

@@ -75,7 +75,8 @@ struct LifecycleInvocation: Sendable {
       if requireInstallPreview {
         do {
           let (_, conflict, _, _) = try UpdateOperations.previewWithOwnership(
-            UpdateRequest(), scope: context.store.scope, environment: context.store.environment,
+            ExecutionIntent.update(), scope: context.store.scope,
+            environment: context.store.environment,
             organizationPolicy: current)
           if conflict != nil { return Policy(snapshot: current, withheld: .packageAdmission) }
         } catch CoreError.recoveryPending {
@@ -324,7 +325,7 @@ extension LifecycleOperations {
 extension UpdateOperations {
   /// Read-only package and lifecycle preparation with an explicit operation intent.
   public static func previewLifecycle(
-    _ request: UpdateRequest = UpdateRequest(), intent: LifecycleOperationIntent,
+    _ request: ExecutionIntent = .update(), intent: LifecycleOperationIntent,
     scope: InstallScope = .project, environment: RuntimeEnvironment = RuntimeEnvironment()
   ) throws -> LifecyclePackageReview<CombinedUpdateReport, UpdateApplyResult> {
     let context = LifecycleContext(scope: scope, environment: environment)
@@ -412,7 +413,7 @@ extension InstructionOperations {
     environment: RuntimeEnvironment = RuntimeEnvironment(), replace: Bool = false
   ) throws -> LifecyclePackageReview<CombinedUpdateReport, UpdateApplyResult> {
     try UpdateOperations.previewLifecycle(
-      installedUpdateRequest(
+      installedUpdateIntent(
         scope: scope, agents: agents, environment: environment, replace: replace),
       intent: .compile, scope: scope, environment: environment)
   }

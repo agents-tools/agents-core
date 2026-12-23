@@ -44,8 +44,9 @@ struct OrganizationWorkspaceInspection: PreparedEvidence {
     if checkDrift {
       for deployment in ledger.deployments {
         try Task.checkCancellation()
-        let observed = try ArtifactAggregation.inspectDeployment(
-          deployment, ledger: ledger, store: store, roots: roots, permitReplay: false)
+        let observed = try ReconcileCoordinator.inspectDeployment(
+          deployment, ledger: ledger, store: store, roots: roots, applied: ledger,
+          permitReplay: false)
         if observed.status != "current" {
           drift.append((deployment.target.path, observed.diagnostic ?? observed.status))
         }

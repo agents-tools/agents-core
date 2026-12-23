@@ -18,18 +18,18 @@ struct HostPluginRemoval: Sendable {
   struct Plan {
     let preview: HostPluginPreview
     var nativeEdit = false
-    var cursorCopy = false
+    var settingsBytes: Data?
     var bundleRemoval: HostPluginConfigurationRoute.AntigravityBundleRemoval?
 
     var hasWork: Bool {
-      !preview.commands.isEmpty || nativeEdit || cursorCopy || bundleRemoval != nil
+      !preview.commands.isEmpty || nativeEdit || !preview.fileChanges.isEmpty
     }
   }
 
   private func report(
     _ drift: HostPluginDrift, _ diagnostic: String? = nil, observed: ObservedHostPlugin? = nil,
     command: [String]? = nil, changes: [HostPluginConfigurationChange] = [],
-    files: [HostPluginFileChange] = [], nativeEdit: Bool = false, cursorCopy: Bool = false,
+    files: [HostPluginFileChange] = [], nativeEdit: Bool = false, settingsBytes: Data? = nil,
     bundleRemoval: HostPluginConfigurationRoute.AntigravityBundleRemoval? = nil
   ) -> Plan {
     let status = HostPluginStatus(
@@ -42,7 +42,7 @@ struct HostPluginRemoval: Sendable {
       preview: .init(
         status: status, commands: command.map { [$0] } ?? [], configurationChanges: changes,
         fileChanges: files),
-      nativeEdit: nativeEdit, cursorCopy: cursorCopy, bundleRemoval: bundleRemoval)
+      nativeEdit: nativeEdit, settingsBytes: settingsBytes, bundleRemoval: bundleRemoval)
   }
 
   private var cursorUnmanageCommand: String {
@@ -117,6 +117,16 @@ struct HostPluginRemoval: Sendable {
       case (.claudeCode, _): return try planClaude(id)
       case (.antigravity, .user): return try planAntigravityUser(id)
       case (.antigravity, .project): return try planAntigravityProject(id)
+      case (.geminiCLI, .user):
+        let route = try NativeTargetRoute.named(.geminiExtension, scope: .user, name: id)
+        let url = try store.nativeTarget(for: route).url
+        let present = try TargetPrecondition(url).isDirectory
+        return report(
+          present ? .enablement : .current,
+          observed: .init(
+            id: id, name: id, installed: present, effective: present,
+            locations: present ? [url] : []),
+          files: present ? [.init(action: .remove, destination: url)] : [])
       case (.cursor, .user): return try planCursorUser(id)
       case (.cursor, .project): return try planCursorProject(id)
       default: return report(.unsupported, "This host does not support plugin cleanup.")
@@ -300,11 +310,12 @@ struct HostPluginRemoval: Sendable {
     }
     let document = try HostPluginDocuments.read(locations.antigravityProject)
     let settings = try antigravitySettings(document, id: id, bundle: bundle)
-    _ = try settings.bytes(in: document)
+    let bytes = try settings.bytes(in: document)
     let changed = !settings.changes.isEmpty || removal != nil
     return report(
       changed ? (disabling ? .enablement : .content) : .current, observed: observed,
-      changes: settings.changes, files: files, nativeEdit: changed, bundleRemoval: removal)
+      changes: settings.changes, files: files, nativeEdit: changed, settingsBytes: bytes,
+      bundleRemoval: removal)
   }
 
   private func planCursorUser(_ id: String) throws -> Plan {
@@ -322,7 +333,7 @@ struct HostPluginRemoval: Sendable {
         removesCopy ? (disabling ? .enablement : .content) : .current,
         observed: observed,
         files: removesCopy ? [.init(action: .remove, destination: state.destination)] : [],
-        cursorCopy: state.change != nil)
+        nativeEdit: state.change != nil)
     } catch let error as HostPluginConfigurationRoute.CursorBundleReceiptDrift {
       return report(.unsupported, cursorRemedy(error.reason, ownedID: id))
     } catch CoreError.notFound {
@@ -338,13 +349,13 @@ struct HostPluginRemoval: Sendable {
     let document = try HostPluginDocuments.read(
       locations.cursorSettings, format: HostPluginLocations.cursorSettingsFormat)
     let settings = try cursorSettings(document, id: id)
-    _ = try settings.bytes(in: document)
+    let bytes = try settings.bytes(in: document)
     let changed = !settings.changes.isEmpty
     return report(
       changed ? (disabling ? .enablement : .content) : .current,
       observed: .init(
         id: id, name: id, explicit: settings.explicit, effective: settings.explicit),
-      changes: settings.changes, nativeEdit: changed)
+      changes: settings.changes, nativeEdit: changed, settingsBytes: bytes)
   }
 }
 
@@ -451,7 +462,7 @@ extension HostPluginRemoval {
       let root = PathSafety.realPath(locations.project.path)
     else { throw CoreError.unsupported("The Antigravity project or plugin bundle is unavailable.") }
     let source = URL(fileURLWithPath: physical, isDirectory: true)
-    let external = !PathSafety.isContained(physical, in: root)
+    let external = target.externalBundle || !PathSafety.isContained(physical, in: root)
     let destination =
       external
       ? try HostPluginConfigurationRoute.plannedAntigravityBundleURL(id: id, store: store)
@@ -527,46 +538,77 @@ extension HostPluginRemoval {
     return settings
   }
 
-  private func edit(_ plan: Plan, id: String, evidence: TargetPrecondition) throws {
-    let route: HostPluginConfigurationRoute
-    let format: NativeDocumentFormat
-    switch target.agent {
-    case .codex: (route, format) = (.codex, .toml)
-    case .cursor: (route, format) = (.cursorProject, HostPluginLocations.cursorSettingsFormat)
-    default: (route, format) = (.antigravityProject, .json)
+  // Explicit project cleanup also covers registrations made before a checkout was recorded.
+  func stageProjectCleanup(in transaction: FileTransaction) throws {
+    let route: HostPluginConfigurationRoute =
+      target.agent == .cursor ? .cursorProject : .antigravityProject
+    try route.checkAdmittedReceipt(store: store, forMutation: true)
+    let settings = try store.nativeTarget(
+      for: target.agent == .cursor ? .cursorSettingsProject : .antigravityPluginsProject)
+    let before = try TargetPrecondition(settings.url)
+    let current = try plan()
+    let status = current.preview.status
+    guard status.drift != .unsupported, status.drift != .unverified else {
+      throw CoreError.unsupported(status.diagnostic ?? "Cannot verify plugin ownership.")
     }
-    try route.edit(
-      store: store, maximumFileBytes: HostPluginDocuments.maximumBytes,
-      antigravityRemoval: plan.bundleRemoval, declarationEvidence: evidence
-    ) { bytes in
-      let document = try HostPluginDocuments.parse(
-        bytes ?? Data((format == .toml ? "" : "{}\n").utf8), format: format)
-      let settings: SettingsEdits
-      switch route {
-      case .codex:
-        if disabling || target.scope == .user {
-          let (inventory, observed) = try observe(id)
-          if disabling, observed.installed != true, !observed.hasCodexConfigEntry { return nil }
-          if !disabling, locations.codexRemovalCache(for: id) != .absent {
-            throw CoreError.unsupported("The Codex plugin cache is still present or unverifiable.")
-          }
-          if observed.hasCodexConfigEntry || disabling { try verifyMarketplace(inventory) }
-        }
-        settings = try codexSettings(document, id: id)
-      case .cursorProject:
-        settings = try cursorSettings(document, id: id)
-      case .antigravityProject:
-        let (inventory, observed) = try observe(id)
-        let bundle = try antigravityProjectBundle(id, observed: observed)
-        if disabling,
-          inventory.exclusions.contains(id) || observed.installed != true
-            || observed.effective == false
-        {
-          return nil
-        }
-        settings = try antigravitySettings(document, id: id, bundle: bundle)
+    if let removal = current.bundleRemoval {
+      let url = try HostPluginConfigurationRoute.plannedAntigravityBundleURL(
+        id: removal.id, store: store)
+      let evidence = try removal.evidence(at: url, store: store)
+      if let source = evidence.source {
+        try transaction.delete(url, expecting: evidence.bundle)
+        // The pin plan validates the entire materialization and can retire it in this commit.
+        if target.revision == nil { transaction.requireUnchanged(since: source) }
       }
-      return try settings.bytes(in: document)
+    }
+    if let bytes = current.settingsBytes {
+      try transaction.replace(settings.url, with: .data(bytes), expecting: before)
+    } else {
+      transaction.requireUnchanged(since: before)
+    }
+  }
+
+  func fileResult(after preview: HostPluginPreview) throws -> HostPluginSyncResult {
+    let status: HostPluginStatus
+    if let route = try target.userBundleRoute() {
+      let url = try store.nativeTarget(for: route).url
+      let installed = try TargetPrecondition(url).exists
+      status =
+        report(
+          installed ? .content : .current,
+          observed: .init(
+            id: route.basename, name: target.name, installed: installed,
+            effective: installed, locations: installed ? [url] : [])
+        ).preview.status
+    } else if target.agent == .antigravity, let id = target.id {
+      // The transaction may have retired the source pin along with its managed copy.
+      let (_, observed) = try observe(id)
+      status = report(.current, observed: observed).preview.status
+    } else {
+      status = try plan().preview.status
+    }
+    let outcome: HostPluginOutcome =
+      preview.status.drift == .current ? .unchanged : (disabling ? .disabled : .uninstalled)
+    return .init(
+      preview: preview, status: status, outcome: status.drift == .current ? outcome : .failed,
+      commandsRun: [], diagnostic: status.diagnostic)
+  }
+
+  private func editCodex(id: String, evidence: TargetPrecondition) throws {
+    try HostPluginConfigurationRoute.codex.edit(
+      store: store, maximumFileBytes: HostPluginDocuments.maximumBytes,
+      declarationEvidence: evidence
+    ) { bytes in
+      let document = try HostPluginDocuments.parse(bytes ?? Data(), format: .toml)
+      if disabling || target.scope == .user {
+        let (inventory, observed) = try observe(id)
+        if disabling, observed.installed != true, !observed.hasCodexConfigEntry { return nil }
+        if !disabling, locations.codexRemovalCache(for: id) != .absent {
+          throw CoreError.unsupported("The Codex plugin cache is still present or unverifiable.")
+        }
+        if observed.hasCodexConfigEntry || disabling { try verifyMarketplace(inventory) }
+      }
+      return try codexSettings(document, id: id).bytes(in: document)
     }
   }
 
@@ -653,16 +695,10 @@ extension HostPluginRemoval {
         if !current.preview.commands.isEmpty { return finish(.failed, unexpected) }
       }
 
-      if current.nativeEdit || current.cursorCopy {
+      if current.nativeEdit {
         try requireCurrentDeclaration(evidence)
-        if current.cursorCopy, let bundle = target.bundle {
-          let change = try HostPluginConfigurationRoute.syncCursorBundle(
-            id: id, source: bundle, enabled: false, store: store, declarationEvidence: evidence)
-          changed = change == .remove
-        } else {
-          try edit(current, id: id, evidence: evidence)
-          changed = true
-        }
+        try editCodex(id: id, evidence: evidence)
+        changed = true
         current = try await readbackPlan()
       }
       if Task.isCancelled { return finish(.failed, cancelled) }

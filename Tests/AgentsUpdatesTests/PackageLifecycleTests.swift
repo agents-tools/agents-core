@@ -144,7 +144,7 @@ struct PackageLifecycleTests {
             - {type: command, bash: 'test -f .agent/agents.resolved && printf "%s\\n" post >> count'}
         """)
       _ = try await fixture.enable()
-      let request = UpdateRequest(operation: .edit([.setDefaultAgents([.codex])]))
+      let request = ExecutionIntent.edit(.edits([.setDefaultAgents([.codex])]))
       let review = try UpdateOperations.previewLifecycle(
         request, intent: .install, environment: fixture.environment)
       #expect(!fixture.exists(fixture.counter))
@@ -413,7 +413,7 @@ struct PackageLifecycleTests {
             post-install: [{type: command, run: 'printf "%s\\n" post >> count', timeout: 120}]
           """
         try Data(source.utf8).write(to: store.declarationURL)
-        let request = UpdateRequest(operation: .edit([.setDefaultAgents([.codex])]))
+        let request = ExecutionIntent.edit(.edits([.setDefaultAgents([.codex])]))
         let review = try UpdateOperations.previewLifecycle(
           request, intent: .install, scope: .user, environment: fixture.environment)
         let result = try fixture.completed(await UpdateOperations.perform(review))
@@ -592,7 +592,7 @@ struct PackageLifecycleTests {
           post-install: [{type: command, run: 'touch count'}]
         """)
       _ = try await fixture.enable()
-      let request = UpdateRequest(operation: .edit([.setDefaultAgents([.codex])]))
+      let request = ExecutionIntent.edit(.edits([.setDefaultAgents([.codex])]))
       let review = try UpdateOperations.previewLifecycle(
         request, intent: .install, environment: fixture.environment)
       let failAt = TransactionCheckpoint.progress(0, .applied).name

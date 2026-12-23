@@ -52,14 +52,15 @@ struct SourceAliasRootTests {
   }
 
   static let references = [
-    "hostPlugin":
-      "components: [{kind: hostPlugin, name: review, source: shared, path: review, agents: [codex]}]",
+    "host":
+      "components: [{kind: plugin, mode: host, name: review, source: shared, path: review, agents: [codex]}]",
     "skills": "components: [{kind: skills, source: shared, select: [demo]}]",
     "instructions": "components: [{kind: instructions, sections: [{name: rules, source: shared}]}]",
     "chatgpt":
       "components: [{kind: instructions, chatgpt: {review: {sections: [{name: rules, source: shared}]}}}]",
     "watch": "watch: [shared]",
-    "plugin": "components: [{kind: plugin, name: review, source: shared, path: review}]",
+    "plugin":
+      "components: [{kind: plugin, mode: components, name: review, source: shared, path: review}]",
     "executable":
       "components: [{kind: mcpServer, name: server, transport: {kind: stdio, executable: ./server, executableSource: shared}}]",
     "workingDirectory":
@@ -91,7 +92,7 @@ struct SourceAliasRootTests {
     #expect(try fixture.snapshot() == before)
   }
 
-  @Test(arguments: Operation.allCases, ["hostPlugin", "skills", "instructions", "watch"])
+  @Test(arguments: Operation.allCases, ["host", "skills", "instructions", "watch"])
   func pathSelectorRejectsChangesToReferencedAliases(_ operation: Operation, _ reference: String)
     throws
   {
@@ -107,7 +108,7 @@ struct SourceAliasRootTests {
     #expect(try fixture.snapshot() == before)
   }
 
-  @Test(arguments: Operation.allCases, [nil, "hostPlugin", "skills", "instructions", "watch"])
+  @Test(arguments: Operation.allCases, [nil, "host", "skills", "instructions", "watch"])
   func aliasOptionRejectsARootCollision(_ operation: Operation, _ reference: String?) throws {
     let fixture = try sourceFixture(reference: reference)
     let before = try fixture.snapshot()
@@ -129,7 +130,8 @@ struct SourceAliasRootTests {
 
   @Test(arguments: Operation.allCases, [nil, ".", "./"] as [String?])
   func equivalentRootsPreserveTheAuthoredPath(_ operation: Operation, _ priorPath: String?) throws {
-    let fixture = try sourceFixture(reference: "hostPlugin", priorPath: priorPath)
+    let fixture = try sourceFixture(reference: "host", priorPath: priorPath)
+    _ = try fixture.apply()
     let original = try fixture.store.loadDeclaration().sources
     try operation.add("shared@path:./", in: fixture)
     #expect(try fixture.store.loadDeclaration().sources == original)
@@ -137,7 +139,8 @@ struct SourceAliasRootTests {
 
   @Test(arguments: Operation.allCases)
   func aSeparateAliasKeepsTheHostPluginRoot(_ operation: Operation) throws {
-    let fixture = try sourceFixture(reference: "hostPlugin")
+    let fixture = try sourceFixture(reference: "host")
+    _ = try fixture.apply()
     let original = try fixture.store.loadDeclaration()
     try operation.add("shared@path:nested", alias: "nested", in: fixture)
     let declaration = try fixture.store.loadDeclaration()
@@ -156,7 +159,7 @@ struct SourceAliasRootTests {
   }
 
   @Test func skillListingCanInspectAnotherRootWithoutChangingTheAlias() throws {
-    let fixture = try sourceFixture(reference: "hostPlugin")
+    let fixture = try sourceFixture(reference: "host")
     let before = try fixture.snapshot()
     let result = try SkillOperations.add(
       .init(
@@ -168,7 +171,7 @@ struct SourceAliasRootTests {
   }
 
   @Test func instructionListingCanInspectAnotherRootWithoutChangingTheAlias() throws {
-    let fixture = try sourceFixture(reference: "hostPlugin")
+    let fixture = try sourceFixture(reference: "host")
     let before = try fixture.snapshot()
     let result = try InstructionOperations.add(
       .init(
@@ -221,7 +224,7 @@ struct SourceAliasRootTests {
 
   @Test(arguments: Operation.allCases)
   func unselectedSourcesWithMultipleItemsReturnChoices(_ operation: Operation) throws {
-    let fixture = try sourceFixture(reference: "hostPlugin")
+    let fixture = try sourceFixture(reference: "host")
     try fixture.write(
       "---\nname: extra\ndescription: Another skill\n---\n\nAnother skill\n",
       to: fixture.repo.appendingPathComponent("nested/skills/extra/SKILL.md"))
@@ -238,7 +241,7 @@ struct SourceAliasRootTests {
   func singleItemAdditionsRejectChangesToTheReferencedAlias(_ operation: Operation, all: Bool)
     throws
   {
-    let fixture = try sourceFixture(reference: "hostPlugin")
+    let fixture = try sourceFixture(reference: "host")
     let before = try fixture.snapshot()
     #expect(
       throws: CoreError.invalidSource(
@@ -276,6 +279,7 @@ struct SourceAliasRootTests {
     try fixture.write(
       "---\ndescription: Nested rules\n---\n# Rules\n\nNested rules\n",
       to: fixture.repo.appendingPathComponent("nested/instructions/rules.md"))
+    try fixture.write("{}", to: fixture.repo.appendingPathComponent("review/plugin.json"))
     let subpath = priorPath.map { ", subpath: \"\($0)\"" } ?? ""
     let referenceYAML = try reference.map { name in try #require(Self.references[name]) } ?? ""
     try fixture.write(

@@ -8,6 +8,26 @@ import Testing
 
 @Suite("Host plugin mutations", .functionalFileSystem)
 struct HostPluginMutationTests {
+  @Test func geminiExtensionFollowsCheckoutOnAddAndRemove() async throws {
+    let fixture = try HostPluginFixture()
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let source = fixture.home.appendingPathComponent(".agents/tools/gemini-extension.json")
+    try fixture.write(#"{"name":"tools","version":"1.0.0"}"#, at: source)
+    let added = try await HostPluginExecutor.add(
+      .init(selector: .bundle(source: ".", path: "tools"), agents: [.geminiCLI]),
+      scope: .user, environment: fixture.environment, runner: runner)
+    #expect(added.ok)
+    let destination = fixture.home.appendingPathComponent(
+      ".gemini/extensions/tools/gemini-extension.json")
+    #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
+    let removed = try await HostPluginExecutor.remove(
+      .init(target: "tools", cleanup: .uninstall), scope: .user, environment: fixture.environment,
+      runner: runner)
+    #expect(removed.ok)
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    #expect(await runner.calls.isEmpty)
+  }
+
   @Test func marketplaceLifecycleAndDryRun() async throws {
     let fixture = try HostPluginFixture()
     let environment = fixture.environment
@@ -131,7 +151,7 @@ extension HostPluginMutationTests {
     let fixture = try HostPluginFixture()
     try fixture.multiHostBundle()
     let component =
-      "{kind: hostPlugin, name: existing, source: pack, path: review, agents: [codex]}"
+      "{kind: plugin, mode: host, name: existing, source: pack, path: review, agents: [codex]}"
     if exported {
       try fixture.declare(
         """
@@ -145,7 +165,7 @@ extension HostPluginMutationTests {
         groups:
           shared:
             components:
-              - {kind: hostPlugin, name: existing, source: ".", path: review, agents: [codex]}
+              - {kind: plugin, mode: host, name: existing, source: ".", path: review, agents: [codex]}
         """, at: fixture.project.appendingPathComponent("pack/.agent/agents.yaml"))
     } else {
       try fixture.declare("sources: {pack: {path: ./pack}}\ncomponents:\n  - \(component)\n")
@@ -214,9 +234,10 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: first, pluginId: demo, agents: [cursor]}
+        - {kind: plugin, mode: host, name: first, pluginId: demo, agents: [cursor]}
         # Keep this with the second plugin.
-        - kind: hostPlugin
+        - kind: plugin
+          mode: host
           name: second
           pluginId: demo
           agents: [antigravity] # Keep this too.
@@ -253,7 +274,8 @@ extension HostPluginMutationTests {
       text.contains(
         """
           # Keep this with the second plugin.
-          - kind: hostPlugin
+          - kind: plugin
+            mode: host
             name: second
             pluginId: demo
             agents: [antigravity] # Keep this too.
@@ -279,12 +301,12 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: first, pluginId: review@work, agents: [claude-code]}
+        - {kind: plugin, mode: host, name: first, pluginId: review@work, agents: [claude-code]}
       uses: [{group: shared}]
       groups:
         shared:
           components:
-            - {kind: hostPlugin, name: sibling, pluginId: review@work, agents: [claude-code]}
+            - {kind: plugin, mode: host, name: sibling, pluginId: review@work, agents: [claude-code]}
       """, scope: .user)
     for cleanup in [HostPluginRemoveCleanup.disable, .uninstall] {
       let preview = try await HostPluginExecutor.remove(
@@ -303,10 +325,10 @@ extension HostPluginMutationTests {
 
 extension HostPluginFixture {
   fileprivate func declaredPlugins(_ scope: InstallScope = .project) throws
-    -> [HostPluginDeclaration]
+    -> [HostPluginSpec]
   {
     try StateStore(scope: scope, environment: environment).loadDeclaration().components.compactMap {
-      if case .hostPlugin(let plugin) = $0 { return plugin }
+      if case .plugin(.host(let plugin)) = $0 { return plugin }
       return nil
     }
   }
@@ -498,7 +520,7 @@ extension HostPluginMutationTests {
   @Test func dedicatedDisableDoesNotInstallOrRegisterMissingPlugins() async throws {
     let fixture = try HostPluginFixture()
     try fixture.declare(
-      "sources: {pack: {path: ./pack}}\ncomponents:\n  - {kind: hostPlugin, name: review, source: pack, path: review, agents: [claude-code, antigravity]}\n"
+      "sources: {pack: {path: ./pack}}\ncomponents:\n  - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [claude-code, antigravity]}\n"
     )
     try fixture.multiHostBundle()
     let runner = RecordingHostRunner { _, _ in .failed }
@@ -516,7 +538,7 @@ extension HostPluginMutationTests {
     try fixture.write(exclusions, at: settings)
     let repeated = try await HostPluginExecutor.remove(
       .init(target: "review", cleanup: .disable), environment: fixture.environment, runner: runner)
-    #expect(repeated.ok && repeated.hostResults.first?.outcome == .unchanged)
+    #expect(!repeated.ok && repeated.hostResults.first?.outcome == .unsupported)
     #expect(try String(contentsOf: settings, encoding: .utf8) == exclusions)
   }
 }
@@ -529,7 +551,7 @@ extension HostPluginFixture {
     try declare(
       """
       components:
-        - {kind: hostPlugin, name: review, pluginId: \(id), agents: [\(agent.rawValue)]\(extra)}
+        - {kind: plugin, mode: host, name: review, pluginId: \(id), agents: [\(agent.rawValue)]\(extra)}
       """, scope: scope)
   }
 }
@@ -562,7 +584,7 @@ extension HostPluginMutationTests {
         """
         sources: {pack: {path: "\(bundle.deletingLastPathComponent().path)"}}
         components:
-          - {kind: hostPlugin, name: review, source: pack, path: review, agents: [antigravity]}
+          - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [antigravity]}
         """, scope: .user)
     }
     let runner = RecordingHostRunner { _, _ in
@@ -649,7 +671,7 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: review, source: ".", path: pack/review, agents: [antigravity]}
+        - {kind: plugin, mode: host, name: review, source: ".", path: pack/review, agents: [antigravity]}
       """)
     let settings = fixture.project.appendingPathComponent(".agents/plugins.json")
     try fixture.write(
@@ -672,7 +694,7 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: review, source: ".", path: wanted/review, agents: [antigravity]}
+        - {kind: plugin, mode: host, name: review, source: ".", path: wanted/review, agents: [antigravity]}
       """)
     let file = fixture.project.appendingPathComponent(".agents/plugins.json")
     let settings = #"{"entries":[{"path":"wrong/review"}]}"#
@@ -695,7 +717,7 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: review, source: ".", path: bundle, agents: [cursor]}
+        - {kind: plugin, mode: host, name: review, source: ".", path: bundle, agents: [cursor]}
       """, scope: .user)
     try fixture.write(
       #"{"name":"review"}"#, at: source.appendingPathComponent(".cursor-plugin/plugin.json"))
@@ -735,12 +757,17 @@ extension HostPluginMutationTests {
   }
 
   @Test func cursorProjectCleanupVerifiesGitAndPreservesUnrelatedJSONC() async throws {
-    let fixture = try HostPluginFixture()
+    let git = FakeGitSourceBackend()
+    let fixture = try HostPluginFixture(git: git)
+    let producer = fixture.root.appendingPathComponent("producer")
+    try fixture.write("{}", at: producer.appendingPathComponent("tools/review/plugin.json"))
+    let sha = try git.commit(producer, branch: "release")
+    git.publish(producer, as: "https://example.invalid/team/pack.git")
     try fixture.declare(
       """
       sources: {pack: {url: https://example.invalid/team/pack.git, requirement: {branch: release}}}
       components:
-        - {kind: hostPlugin, name: review, source: pack, path: tools/review, agents: [cursor]}
+        - {kind: plugin, mode: host, name: review, source: pack, path: tools/review, agents: [cursor]}
       """)
     let file = fixture.project.appendingPathComponent(".cursor/settings.json")
     let foreign = """
@@ -761,7 +788,7 @@ extension HostPluginMutationTests {
     }
     let declared = try Data(
       contentsOf: StateStore(scope: .project, environment: fixture.environment).declarationURL)
-    let corrected = foreign.replacingOccurrences(of: "foreign", with: "release")
+    let corrected = foreign.replacingOccurrences(of: "foreign", with: sha)
     try fixture.write(corrected, at: file)
     let disabled = try await HostPluginExecutor.remove(
       .init(target: "review", cleanup: .disable), environment: fixture.environment)
@@ -844,7 +871,7 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: review, pluginId: review@work, agents: [codex]}
+        - {kind: plugin, mode: host, name: review, pluginId: review@work, agents: [codex]}
         - kind: mcpServer
           name: service
           agents: [codex]
@@ -880,7 +907,7 @@ extension HostPluginMutationTests {
       """
       sources: {pack: {path: ./pack}}
       components:
-        - {kind: hostPlugin, name: review, source: pack, path: review, agents: [\(agents)]}
+        - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [\(agents)]}
       """)
     let store = StateStore(scope: .project, environment: fixture.environment)
     let original = try String(contentsOf: store.declarationURL, encoding: .utf8)
@@ -998,7 +1025,7 @@ extension HostPluginMutationTests {
       groups:
         shared:
           components:
-            - {kind: hostPlugin, name: producer, pluginId: review@work, agents: [codex]}
+            - {kind: plugin, mode: host, name: producer, pluginId: review@work, agents: [codex]}
       """, at: manifest)
     let marker = try BundleStoredSource(
       package: .init(name: "stored", version: "1.0.0"), componentID: "fixture",
@@ -1021,7 +1048,7 @@ extension HostPluginMutationTests {
       sources: {pack: {path: "\(source.path)"}}
       uses: [{group: shared, source: pack}]
       components:
-        - {kind: hostPlugin, name: review, pluginId: review@work, agents: [codex]}
+        - {kind: plugin, mode: host, name: review, pluginId: review@work, agents: [codex]}
       """)
     let before = try FileHash.folderHash(fixture.root)
     let runner = RecordingHostRunner { _, _ in .failed }
@@ -1031,8 +1058,7 @@ extension HostPluginMutationTests {
     #expect(!remove.ok && remove.hostResults.first?.status.drift == .unsupported)
     let loaded = try HostPluginTarget.load(
       declaration: StateStore(scope: .project, environment: fixture.environment).loadDeclaration(),
-      scope: .project, agents: nil, environment: fixture.environment,
-      allowTemporaryStoredReads: false)
+      scope: .project, agents: nil, environment: fixture.environment)
     let exported = try #require(loaded.first(where: { $0.originComponentIndex == nil }))
     if tampered {
       #expect(exported.issue?.0 == .unsupported)
@@ -1043,7 +1069,7 @@ extension HostPluginMutationTests {
     #expect(await runner.calls.isEmpty)
   }
 
-  @Test func antigravityProjectMarketplaceUninstallClearsOnlyItsExclusion() async throws {
+  @Test func antigravityProjectMarketplaceUninstallRequiresUserScope() async throws {
     let fixture = try HostPluginFixture()
     try fixture.marketplace(.antigravity)
     let userBundle = fixture.home.appendingPathComponent(
@@ -1055,12 +1081,12 @@ extension HostPluginMutationTests {
     let result = try await HostPluginExecutor.remove(
       .init(target: "review", cleanup: .uninstall), environment: fixture.environment, runner: runner
     )
-    #expect(result.ok && result.hostResults.first?.outcome == .uninstalled)
+    #expect(!result.ok && result.hostResults.first?.diagnostic?.contains("--scope user") == true)
     #expect(FileManager.default.fileExists(atPath: userBundle.path))
     let remaining = try String(contentsOf: local, encoding: .utf8)
     #expect(
       remaining.contains(#""path":"other""#) && remaining.contains("keep")
-        && !remaining.contains("review"))
+        && remaining.contains("review"))
     #expect(await runner.calls.isEmpty)
   }
 }
@@ -1094,8 +1120,10 @@ extension HostPluginMutationTests {
   func codexUninstallRefusesDifferentlySpelledCacheDirectories(_ sibling: String) async throws {
     let fixture = try HostPluginFixture()
     let pluginAlias = sibling == "work/Review"
-    let declaration = "{kind: hostPlugin, name: review, pluginId: review@work, agents: [codex]}"
-    let upperPlugin = "{kind: hostPlugin, name: Review, pluginId: Review@work, agents: [codex]}"
+    let declaration =
+      "{kind: plugin, mode: host, name: review, pluginId: review@work, agents: [codex]}"
+    let upperPlugin =
+      "{kind: plugin, mode: host, name: Review, pluginId: Review@work, agents: [codex]}"
     try fixture.declare(
       "components:\n  - \(declaration)\n" + (pluginAlias ? "  - \(upperPlugin)\n" : ""),
       scope: .user)
@@ -1309,8 +1337,10 @@ extension HostPluginMutationTests {
   @Test(arguments: [false, true])
   func addRejectsEverySameNameConflictInEitherOrder(_ equivalentFirst: Bool) async throws {
     let fixture = try HostPluginFixture()
-    let equivalent = "{kind: hostPlugin, name: review, pluginId: review@work, agents: [codex]}"
-    let conflict = "{kind: hostPlugin, name: review, pluginId: second@work, agents: [codex]}"
+    let equivalent =
+      "{kind: plugin, mode: host, name: review, pluginId: review@work, agents: [codex]}"
+    let conflict =
+      "{kind: plugin, mode: host, name: review, pluginId: second@work, agents: [codex]}"
     let entries = equivalentFirst ? [equivalent, conflict] : [conflict, equivalent]
     try fixture.declare("components:\n" + entries.map { "  - \($0)\n" }.joined())
     let declaration = StateStore(scope: .project, environment: fixture.environment).declarationURL
@@ -1342,7 +1372,7 @@ extension HostPluginMutationTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: "\(name)", source: ".", path: bundle, agents: [cursor]}
+        - {kind: plugin, mode: host, name: "\(name)", source: ".", path: bundle, agents: [cursor]}
       """, scope: .user)
     try fixture.write(#"{"name":"review"}"#, at: manifest)
     try fixture.write("untouched", at: destination.appendingPathComponent("unowned"))

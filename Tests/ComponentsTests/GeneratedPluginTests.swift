@@ -81,7 +81,7 @@ struct GeneratedPluginTests {
       """
       version: 1
       components:
-        - {kind: plugin, name: selected, source: ".", path: bundle, agents: ["claude-code"]}
+        - {kind: plugin, mode: components, name: selected, source: ".", path: bundle, agents: ["claude-code"]}
         - {kind: command, name: review, description: Independent, prompt: Direct body, agents: ["claude-code"]}
       """)
     var ledger = frozen.ledger
@@ -173,7 +173,7 @@ struct GeneratedPluginTests {
       """
       version: 1
       components:
-        - {kind: plugin, name: empty, source: ".", path: bundle, select: [], agents: ["claude-code"]}
+        - {kind: plugin, mode: components, name: empty, source: ".", path: bundle, select: [], agents: ["claude-code"]}
       """)
     var ledger = frozen.ledger
     ledger.lowerings = [try lower(components, frozen)]
@@ -211,7 +211,7 @@ struct GeneratedPluginTests {
       """
       version: 1
       components:
-        - {kind: plugin, name: selected, source: ".", path: bundle, agents: [cursor]}
+        - {kind: plugin, mode: components, name: selected, source: ".", path: bundle, agents: [cursor]}
       """, scope: .user)
     var ledger = frozen.ledger
     ledger.lowerings = [try lower(components, frozen, surface: .cursorEditor, scope: .user)]
@@ -244,8 +244,8 @@ struct GeneratedPluginTests {
       """
       version: 1
       components:
-        - {kind: plugin, name: first, source: ".", path: bundle, agents: ["claude-code"]}
-        - {kind: plugin, name: second, source: ".", path: bundle, agents: ["claude-code"]}
+        - {kind: plugin, mode: components, name: first, source: ".", path: bundle, agents: ["claude-code"]}
+        - {kind: plugin, mode: components, name: second, source: ".", path: bundle, agents: ["claude-code"]}
       """)
     let parents = components.filter { $0.key.kind == .plugin }
     var ledger = frozen.ledger
@@ -313,6 +313,7 @@ struct GeneratedPluginTests {
       version: 1
       components:
         - kind: plugin
+          mode: components
           name: selected
           source: "."
           path: extension
@@ -363,7 +364,7 @@ struct GeneratedPluginTests {
     let declaration = """
       version: 1
       components:
-        - {kind: plugin, name: selected, source: ".", path: extension, select: [], agents: [gemini-cli]}
+        - {kind: plugin, mode: components, name: selected, source: ".", path: extension, select: [], agents: [gemini-cli]}
       """
     for field in ["", ", \"version\": \"\"", ", \"version\": 7"] {
       try fixture.write(
@@ -417,7 +418,7 @@ struct GeneratedPluginTests {
       version: 1
       sources: {p: {url: "file://localhost\(repository.path)", requirement: {exact: "1.0.0"}}}
       components:
-        - {kind: plugin, name: consumer, source: p, path: chosen, select: [], agents: [gemini-cli]}
+        - {kind: plugin, mode: components, name: consumer, source: p, path: chosen, select: [], agents: [gemini-cli]}
       """)
     let parent = try #require(frozen.ledger.components.values.first { $0.kind == "plugin" })
     #expect(

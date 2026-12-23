@@ -106,12 +106,14 @@ extension InstructionOperations {
         return item
       }
     guard !selected.isEmpty else { throw CoreError.notFound("source provides no instructions") }
-    var request = UpdateRequest(
-      operation: .declaration(initial), kinds: [.instructions], replace: options.replace,
-      expectedDeclarationDigest: digest)
-    request.instructionAddition = InstructionAddition(
+    let addition = InstructionAddition(
       source: id == "." ? "local:" + store.environment.projectDirectory.path : id,
       units: selected, alias: alias, agents: options.agents)
+    let request = ExecutionIntent.edit(
+      .init(
+        payload: .instructions(initial, digest: digest, addition),
+        filter: .init(kinds: [.instructions])),
+      options: .init(replace: options.replace))
     var delivered = false
     do {
       return try UpdateOperations.withDomainUpdate(
@@ -239,7 +241,7 @@ extension InstructionOperations {
     replace: Bool = false,
     beforeApply: ((InstructionUpdateReport) throws -> Void)? = nil
   ) throws -> InstructionUpdateReport {
-    let request = try installedUpdateRequest(
+    let request = try installedUpdateIntent(
       scope: scope, agents: agents, environment: environment, replace: replace)
     if !apply {
       return try UpdateOperations.preview(request, scope: scope, environment: environment)
@@ -252,10 +254,10 @@ extension InstructionOperations {
     }
   }
 
-  static func installedUpdateRequest(
+  static func installedUpdateIntent(
     scope: InstallScope, agents: [AgentID]?, environment: RuntimeEnvironment, replace: Bool
-  ) throws -> UpdateRequest {
-    var request = UpdateRequest(kinds: [.instructions], replace: replace)
+  ) throws -> ExecutionIntent {
+    let options = UpdateOptions(replace: replace)
     if let agents {
       var declaration = try StateStore(scope: scope, environment: environment).loadDeclaration()
       declaration.components = declaration.components.map { component in
@@ -265,16 +267,17 @@ extension InstructionOperations {
         }
         return component
       }
-      request.operation = .declaration(declaration)
+      return .edit(
+        .declaration(declaration, filter: .init(kinds: [.instructions])), options: options)
     }
-    return request
+    return .update(.init(kinds: [.instructions]), options: options)
   }
 
   public static func installResolvedReport(
     scope: InstallScope = .project, environment: RuntimeEnvironment = RuntimeEnvironment()
   ) throws -> InstructionUpdateReport {
     try UpdateOperations.withDomainUpdate(
-      UpdateRequest(operation: .restore, kinds: [.instructions]), scope: scope,
+      ExecutionIntent.restore(.init(kinds: [.instructions])), scope: scope,
       environment: environment
     ) { try $0.apply().report.instructions }
   }
@@ -286,7 +289,7 @@ extension InstructionOperations {
     beforeApply: ((InstructionUpdateReport) throws -> Void)? = nil
   ) throws -> InstructionUpdateReport {
     try UpdateOperations.withDomainUpdate(
-      UpdateRequest(operation: .remove, kinds: [.instructions], names: names, agents: agents),
+      ExecutionIntent.remove(.init(kinds: [.instructions], names: names, agents: agents)),
       scope: scope, environment: environment
     ) { prepared in
       try beforeApply?(prepared.report.instructions)

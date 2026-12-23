@@ -34,7 +34,7 @@ extension FullDeclarationTests {
       sources: {s: {path: missing}}
       components:
         - {kind: instructions, sections: [{name: guide, source: s}]}
-        - {kind: plugin, name: bundle, path: plugins/bundle, source: s}
+        - {kind: plugin, mode: components, name: bundle, path: plugins/bundle, source: s}
         - {kind: hook, name: run, event: sessionStart, run: {executable: tool, workingDirectory: {path: dir, source: s}}}
       groups:
         unused:

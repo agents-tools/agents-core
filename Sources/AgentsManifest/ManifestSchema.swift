@@ -247,39 +247,11 @@ enum ManifestSchema {
         "name": .string, "patterns": .array(.string, maximum: 10000),
         "purpose": .enumeration(["context", "indexing"]),
       ], required: ["kind", "name", "patterns"], maximum: nil),
-    "component_plugin": .object(
-      [
-        "kind": .constant("plugin"), "agents": .array(.named("agent"), maximum: 10000),
-        "condition": .named("condition"),
-        "native": .dictionary(.dictionary(.native, maximum: 10000), maximum: 10000),
-        "name": .string, "source": .string, "path": .string,
-        "mode": .enumeration(["native", "components"]),
-        "select": .array(
-          .enumeration([
-            "skills", "instructions", "mcpServer", "hook", "subagent", "command", "lspServer",
-            "permissions", "ignore", "plugin",
-          ]), maximum: 10000), "exclude": .array(.named("componentReference"), maximum: 10000),
-      ], required: ["kind", "name", "source", "path"], maximum: nil),
-    "component_hostPluginID": .object(
-      [
-        "kind": .constant("hostPlugin"), "name": .string,
-        "agents": .array(.named("agent"), minimum: 1, maximum: 1), "enabled": .boolean,
-        "claudeScope": .enumeration(["user", "project", "local"]), "pluginId": .string,
-        "marketplace": .string,
-      ], required: ["kind", "name", "agents", "pluginId"], maximum: nil),
-    "component_hostPluginBundle": .object(
-      [
-        "kind": .constant("hostPlugin"), "name": .string,
-        "agents": .array(.named("agent"), minimum: 1, maximum: 10000), "enabled": .boolean,
-        "claudeScope": .enumeration(["user", "project", "local"]), "source": .string,
-        "path": .string,
-      ], required: ["kind", "name", "agents", "source", "path"], maximum: nil),
     "component": .oneOf([
       .named("component_skills"), .named("component_instructions"), .named("component_mcpServer"),
       .named("component_hook"), .named("component_subagent"), .named("component_command"),
       .named("component_lspServer"), .named("component_permissions"), .named("component_ignore"),
-      .named("component_plugin"), .named("component_hostPluginID"),
-      .named("component_hostPluginBundle"),
+      .named("component_plugin"), .named("component_pluginID"), .named("component_pluginBundle"),
     ]),
     "use": .object(
       ["group": .string, "source": .string, "condition": .named("condition")], required: ["group"],
@@ -289,5 +261,36 @@ enum ManifestSchema {
         "components": .array(.named("component"), maximum: 10000),
         "uses": .array(.named("use"), maximum: 10000), "condition": .named("condition"),
       ], required: [], maximum: nil),
+    "component_plugin": .object(
+      [
+        "kind": .constant("plugin"), "name": .string, "condition": .named("condition"),
+        "source": .string, "path": .string, "mode": .constant("components"),
+        "agents": .array(.named("agent"), maximum: 10000),
+        "native": .dictionary(.dictionary(.native, maximum: 10000), maximum: 10000),
+        "select": .array(
+          .enumeration([
+            "skills", "instructions", "mcpServer", "hook", "subagent", "command", "lspServer",
+            "permissions", "ignore", "plugin",
+          ]), maximum: 10000), "exclude": .array(.named("componentReference"), maximum: 10000),
+      ], required: ["kind", "name", "mode", "source", "path"], maximum: nil),
+    "component_pluginID": .object(
+      [
+        "kind": .constant("plugin"), "name": .string, "condition": .named("condition"),
+        "mode": .constant("host"), "enabled": .boolean,
+        "claudeScope": .enumeration(["user", "project", "local"]),
+        "agents": .array(
+          .enumeration(["codex", "claude-code", "cursor", "antigravity", "gemini-cli"]), minimum: 1,
+          maximum: 1), "pluginId": .string, "marketplace": .string,
+      ], required: ["kind", "name", "pluginId", "agents"], maximum: nil),
+    "component_pluginBundle": .object(
+      [
+        "kind": .constant("plugin"), "name": .string, "condition": .named("condition"),
+        "mode": .constant("host"), "enabled": .boolean,
+        "claudeScope": .enumeration(["user", "project", "local"]), "source": .string,
+        "path": .string,
+        "agents": .array(
+          .enumeration(["codex", "claude-code", "cursor", "antigravity", "gemini-cli"]), minimum: 1,
+          maximum: 10000),
+      ], required: ["kind", "name", "mode", "source", "path", "agents"], maximum: nil),
   ]
 }

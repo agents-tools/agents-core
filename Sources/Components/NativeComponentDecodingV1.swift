@@ -16,6 +16,11 @@ extension NativeComponentLayoutsV1 {
       let component = lowering.inputs.first, ledger.components[component]?.payload.object != nil
     else { throw CoreError.invalidState("unsealed or mismatched native component lowering") }
     let input = try input(lowering, ledger: ledger, limits: limits)
+    if input.record.kind == "plugin", input.request.scope == .project,
+      [.antigravity, .cursorEditor].contains(input.request.surface)
+    {
+      return try HostPluginLayout.projectContribution(lowering, input, artifacts: artifacts)
+    }
     let decoder = NativeComponentDecoderV1(input: input)
     try decoder.admit(lowering.layout)
     if ["hook", "lspServer"].contains(input.record.kind) {
@@ -176,6 +181,51 @@ private struct NativeComponentDecoderV1 {
     if selection != "cursorHook", fields["rootRequirements"] != nil { throw invalid() }
     let content: NativeComponentOutput.Content
     switch selection {
+    case "generatedPlugin":
+      guard kind == .lspServer, input.request.surface == .claudeCode,
+        route == .claudeSkillPlugin, path == input.record.name, keys.isEmpty,
+        Set(value.object?.keys.map { $0 } ?? []) == [".claude-plugin/plugin.json"]
+      else { throw invalid() }
+      _ = try input.filename()
+      content = .generatedLSPPlugin(
+        directory: input.record.name, manifestPath: ".claude-plugin/plugin.json",
+        manifest: try template(envelope, selection: selection))
+    case "nativePlugin":
+      guard kind == .plugin, ["host", "native"].contains(input.fields["mode"]?.text ?? ""),
+        path == (input.bundleID ?? input.record.name), keys.isEmpty,
+        input.record.resources.count == 1,
+        let resource = input.record.resources.first,
+        let frozen = input.ledger.resources[resource],
+        input.record.recipients.contains(input.request.surface.agent)
+      else { throw invalid() }
+      let manifest: String
+      switch (input.request.surface, input.request.scope, route) {
+      case (.claudeCode, _, .claudeSkillPlugin): manifest = ".claude-plugin/plugin.json"
+      case (.cursorEditor, .user, .cursorLocalPlugin):
+        manifest = try HostPluginLayout.cursorManifest(frozen)
+      case (.geminiCLI, .user, .geminiExtension): manifest = "gemini-extension.json"
+      default: throw invalid(["route"])
+      }
+      guard frozen.entries.contains(where: { $0.path == manifest && $0.kind == .file }),
+        value == .init(object: ["resource": .init(resource), "manifest": .init(manifest)])
+      else { throw invalid(["resources"]) }
+      _ = try input.filename()
+      content = .nativePlugin(
+        directory: input.bundleID ?? input.record.name, resource: resource, manifest: manifest)
+    default:
+      content = try componentContent(
+        envelope, selection: selection, kind: kind, route: route,
+        path: path, keys: keys, value: value, index: index)
+    }
+    return .init(route: route, content: content)
+  }
+
+  private func componentContent(
+    _ envelope: LedgerValue, selection: String, kind: DeclaredComponentKind,
+    route: NativeComponentRoute, path: String?, keys: [String], value: LedgerValue, index: Int
+  ) throws -> NativeComponentOutput.Content {
+    let content: NativeComponentOutput.Content
+    switch selection {
     case "file":
       guard keys.isEmpty, let path, [.command, .subagent].contains(kind), index == 0,
         value.kind == .string
@@ -274,7 +324,8 @@ private struct NativeComponentDecoderV1 {
         throw invalid(["route"])
       }
       if selection == "cursorHook" {
-        guard fields["rootRequirements"] == .init(object: ["version": .init(integer: 1)]) else {
+        guard envelope.object?["rootRequirements"] == .init(object: ["version": .init(integer: 1)])
+        else {
           throw invalid()
         }
       }
@@ -313,37 +364,9 @@ private struct NativeComponentDecoderV1 {
         value == LedgerPayload.strings(try NativeIgnoreLayoutV1.patterns(input))
       else { throw invalid() }
       content = .ignore(try strings(value))
-    case "generatedPlugin":
-      guard kind == .lspServer, input.request.surface == .claudeCode,
-        route == .claudeSkillPlugin, path == input.record.name, keys.isEmpty,
-        Set(value.object?.keys.map { $0 } ?? []) == [".claude-plugin/plugin.json"]
-      else { throw invalid() }
-      _ = try input.filename()
-      content = .generatedLSPPlugin(
-        directory: input.record.name, manifestPath: ".claude-plugin/plugin.json",
-        manifest: try template(envelope, selection: selection))
-    case "nativePlugin":
-      guard kind == .plugin, input.fields["mode"] == .init("native"),
-        path == input.record.name, keys.isEmpty, input.record.resources.count == 1,
-        let resource = input.record.resources.first,
-        let frozen = input.ledger.resources[resource],
-        input.record.recipients == [input.request.surface.agent]
-      else { throw invalid() }
-      let manifest: String
-      switch (input.request.surface, input.request.scope, route) {
-      case (.claudeCode, _, .claudeSkillPlugin): manifest = ".claude-plugin/plugin.json"
-      case (.cursorEditor, .user, .cursorLocalPlugin): manifest = ".cursor-plugin/plugin.json"
-      case (.geminiCLI, .user, .geminiExtension): manifest = "gemini-extension.json"
-      default: throw invalid(["route"])
-      }
-      guard frozen.entries.contains(where: { $0.path == manifest && $0.kind == .file }),
-        value == .init(object: ["resource": .init(resource), "manifest": .init(manifest)])
-      else { throw invalid(["resources"]) }
-      _ = try input.filename()
-      content = .nativePlugin(directory: input.record.name, resource: resource, manifest: manifest)
     default: throw invalid(["selection"])
     }
-    return .init(route: route, content: content)
+    return content
   }
 
   func template(_ envelope: LedgerValue, selection: String) throws -> NativeComponentValue {

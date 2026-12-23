@@ -95,7 +95,8 @@ package enum LedgerAdmission {
             contentObjects: (depth == 0 || pendingLedger) && key == "contentObjects",
             object: contentObjects, treeEntries: key == "entries" || key == "support",
             pendingDeployment: depth == 0 && key == "pendingMarketplaceDeployment",
-            pendingLedger: pendingDeployment && key == "ledger")
+            pendingLedger: (pendingDeployment && key == "ledger")
+              || (depth == 0 && key == "appliedLedger"))
           space()
           if byte == 125 {
             index += 1

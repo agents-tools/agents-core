@@ -100,9 +100,12 @@ extension StateStore {
   }
 
   /// Ref cleanup consumes the committed closure after physical journal recovery.
-  func retentionReferences() throws -> RetentionReferences {
-    guard let bytes = try ledgerBytes(limits: .standard) else { return RetentionReferences() }
-    let committed = try ResolvedLedgerCodec.decode(bytes, limits: .standard)
-    return try RetentionReferences(ledger: committed, roots: ledgerRoots(recordedIn: committed))
+  func retentionReferences(applied: ResolvedLedger?) throws -> RetentionReferences {
+    let committed = try readLedger()
+    let roots = ledgerRoots(recordedIn: committed).merging(
+      ledgerRoots(recordedIn: applied), uniquingKeysWith: { first, _ in first })
+    var retained = try RetentionReferences(ledger: committed, roots: roots, applied: applied)
+    try retained.include(watch: readWatch())
+    return retained
   }
 }

@@ -307,7 +307,7 @@ extension UpdateTransactionTests {
     ])
     var reached = false
     let completion = UpdateOperations.perform(
-      .init(operation: .declaration(next)), environment: fixture.environment,
+      .edit(.declaration(next)), environment: fixture.environment,
       checkpoint: { step in
         if step == TransactionCheckpoint.progress(0, .applied).name {
           reached = true

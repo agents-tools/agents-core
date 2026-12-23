@@ -11,237 +11,284 @@ extension InstructionOperations {
     codexConfiguration: CodexInstructionConfiguration? = nil
   ) throws -> InstructionDoctorReport {
     let store = StateStore(scope: scope, environment: environment)
-    let other = StateStore(scope: scope == .project ? .user : .project, environment: environment)
-    func pendingRecovery(_ store: StateStore) -> InstructionDiagnostic {
-      let recovery = FileTransaction.recoveryDiagnostic(store: store)
-      return InstructionDiagnostic(
-        kind: recovery.requiresOwner ? .unresolvedTransaction : .pendingRecovery,
-        message: recovery.message,
-        path: store.directory)
-    }
-    let (otherSections, otherDiagnostics): ([LockedSection]?, [InstructionDiagnostic]) =
-      try other.withReadLock(
-        onPendingRecovery: { (nil, [pendingRecovery(other)]) },
-        {
-          _ = try other.readDeclaration()
-          return (try other.readResolved().instructions.sections, [])
-        })
-    let root = scope == .project ? environment.projectDirectory : environment.homeDirectory
+    let other = try otherScope(for: store)
     return try store.withReadLock(
       onPendingRecovery: {
-        InstructionDoctorReport(
-          root: root, diagnostics: otherDiagnostics + [pendingRecovery(store)])
+        recoveryReport(
+          store: store, recovery: FileTransaction.recoveryDiagnostic(store: store), other: other)
       },
       {
-        let declaration = try store.readDeclaration()
-        let ledger = try store.readLedger()
-        let roots = store.ledgerRoots(recordedIn: ledger)
-        let lock = try ledger.domainProjection(roots: roots)
-        let deployments = try Dictionary(
-          ledger.deployments.filter { InstructionLocations.isInstructionFormat($0.route) }.map {
-            (try ledger.instructionTargetKey($0.target, roots: roots), $0)
-          }, uniquingKeysWith: { _, latest in latest })
-        var diagnostics = otherDiagnostics
-        func report(_ kind: InstructionDiagnostic.Kind, _ message: String, _ path: URL? = nil) {
-          diagnostics.append(InstructionDiagnostic(kind: kind, message: message, path: path))
+        try doctor(
+          store: store, declaration: store.readDeclaration(), ledger: store.readLedger(),
+          checkout: store.readCheckoutState(), hasLock: store.ledgerBytes(limits: .standard) != nil,
+          other: other, codexConfiguration: codexConfiguration)
+      })
+  }
+
+  package struct OtherScope {
+    let sections: [LockedSection]?
+    let diagnostics: [InstructionDiagnostic]
+  }
+
+  private static func pendingRecovery(
+    _ store: StateStore, _ recovery: TransactionRecoveryDiagnostic
+  ) -> InstructionDiagnostic {
+    InstructionDiagnostic(
+      kind: recovery.requiresOwner ? .unresolvedTransaction : .pendingRecovery,
+      message: recovery.message, path: store.directory)
+  }
+
+  package static func otherScope(for store: StateStore) throws -> OtherScope {
+    let other = StateStore(
+      scope: store.scope == .project ? .user : .project, environment: store.environment)
+    return try other.withReadLock(
+      onPendingRecovery: {
+        OtherScope(
+          sections: nil,
+          diagnostics: [pendingRecovery(other, FileTransaction.recoveryDiagnostic(store: other))])
+      },
+      {
+        _ = try other.readDeclaration()
+        return OtherScope(sections: try other.readResolved().instructions.sections, diagnostics: [])
+      })
+  }
+
+  package static func recoveryReport(
+    store: StateStore, recovery: TransactionRecoveryDiagnostic, other: OtherScope
+  ) -> InstructionDoctorReport {
+    InstructionDoctorReport(
+      root: store.scope == .project
+        ? store.environment.projectDirectory : store.environment.homeDirectory,
+      diagnostics: other.diagnostics + [pendingRecovery(store, recovery)])
+  }
+
+  package static func doctor(
+    store: StateStore, declaration: Declaration, ledger: ResolvedLedger,
+    checkout: CheckoutState?, hasLock: Bool, other: OtherScope,
+    codexConfiguration: CodexInstructionConfiguration? = nil
+  ) throws -> InstructionDoctorReport {
+    let scope = store.scope
+    let environment = store.environment
+    let root = scope == .project ? environment.projectDirectory : environment.homeDirectory
+    let otherSections = other.sections
+    let roots = store.ledgerRoots(recordedIn: ledger)
+    let lock = try ledger.domainProjection(roots: roots)
+    let deployments = try Dictionary(
+      ledger.deployments.filter { InstructionLocations.isInstructionFormat($0.route) }.map {
+        (try ledger.instructionTargetKey($0.target, roots: roots), $0)
+      }, uniquingKeysWith: { _, latest in latest })
+    var diagnostics = other.diagnostics
+    func report(_ kind: InstructionDiagnostic.Kind, _ message: String, _ path: URL? = nil) {
+      diagnostics.append(InstructionDiagnostic(kind: kind, message: message, path: path))
+    }
+    if !hasLock,
+      declaration.components.contains(where: {
+        if case .instructions(let s) = $0 {
+          !s.sectionReferences.isEmpty || !s.prompts.isEmpty
+        } else {
+          false
         }
-        if !FileManager.default.fileExists(atPath: store.resolvedURL.path),
-          declaration.components.contains(where: {
-            if case .instructions(let s) = $0 {
-              !s.sectionReferences.isEmpty || !s.prompts.isEmpty
-            } else {
-              false
+      })
+    {
+      report(
+        .missingLock, "Instruction declaration has no lock; update can reconstruct it.",
+        store.resolvedURL)
+    }
+    if hasLock, let checkout {
+      let applied = checkout.appliedLedger
+      let appliedRoots = store.ledgerRoots(recordedIn: applied)
+      for prior in applied.deployments
+      where InstructionLocations.isInstructionFormat(prior.route) {
+        let key = try applied.instructionTargetKey(prior.target, roots: appliedRoots)
+        guard deployments[key] == nil else { continue }
+        let file = InstructionLocations.physical(try prior.target.resolve(roots: appliedRoots))
+        if let code = InstructionCompatibility.retiredStatus(prior, at: file, state: checkout) {
+          report(.drift, code, file)
+        }
+      }
+    }
+    let targets = InstructionTargets(store: store)
+    let policy = try SourcePolicySnapshot(store: store)
+    let inputs = try InstructionDoctor.auditInputs(
+      ledger, roots: roots, store: store, sourcePolicy: policy.effective)
+    diagnostics += inputs.diagnostics
+    var changedOwnPaths = Set<String>()
+    if scope == .project {
+      let project = environment.projectDirectory.resolvingSymlinksInPath()
+      let records =
+        lock.instructions.sections + lock.instructions.chatgpt.values.flatMap(\.sections)
+      var seen = Set<String>()
+      for record in records
+      where record.source == InstructionSources.own && seen.insert(record.path).inserted {
+        let file = project.appendingPathComponent(record.path)
+        let current = try FileSystem.readUnlessDenied(at: file)
+        if current.map(Instructions.hash) != record.hash {
+          changedOwnPaths.insert(record.path)
+          report(
+            .ownChanged,
+            "Own instructions file changed since the lock; run 'agents update': \(record.name)",
+            file)
+        }
+      }
+    }
+    // Targets already reported as unreadable; the Codex chain must not report them again.
+    var unreadableTargets = Set<String>()
+    for (key, target) in lock.instructions.targets.sorted(by: { $0.key < $1.key }) {
+      do {
+        let file = try InstructionLocations.file(for: key, store: store)
+        let deployment = deployments[key]
+        if let rule = deployment.flatMap({ InstructionLocations.Rule(rawValue: $0.route) }) {
+          let agent = rule.agent.displayName
+          if let bytes = try InstructionTargets.read(file) {
+            if !InstructionCompatibility.ownsRule(
+              rule, bytes, leaf: file.lastPathComponent, scope: store.scope)
+            {
+              report(.foreignTarget, "\(agent) rule has lost its ownership marker.", file)
+            } else if Instructions.hash(bytes) != target.blockHash {
+              report(.drift, "\(agent) rule differs from its lock.", file)
             }
-          })
+          } else {
+            report(.missingTarget, "Managed \(agent) rule is missing.", file)
+          }
+          continue
+        }
+        let bytes: Data?
+        do {
+          bytes = try InstructionTargets.read(file)
+        } catch {
+          unreadableTargets.insert(file.resolvingSymlinksInPath().path)
+          throw error
+        }
+        if target.import != nil {
+          switch try Instructions.detectDrift(
+            in: bytes ?? Data(), lockedBlockHash: target.blockHash)
+          {
+          case .clean: break
+          case .missing: report(.missingTarget, "Claude import block is missing.", file)
+          case .drifted: report(.drift, "Claude import block differs from its lock.", file)
+          }
+          continue
+        }
+        if let bytes, !Instructions.isOwned(bytes) {
+          report(.foreignTarget, "Target file was not generated by agents.", file)
+        } else if let bytes, Instructions.hash(bytes) != target.blockHash {
+          report(.drift, "Generated instructions differ from their lock.", file)
+        } else if bytes == nil {
+          report(.missingTarget, "Generated instructions file is missing.", file)
+        }
+        if let deployment, deployment.route == "agents/instructions@1" {
+          let components = deployment.owners.compactMap { ledger.components[$0] }
+          let healthy = components.allSatisfy { component in
+            component.resources.allSatisfy { inputs.bytes[$0] != nil }
+              && !component.resources.contains { id in
+                guard let resource = ledger.resources[id],
+                  let source = ledger.sources[resource.source]
+                else { return false }
+                return source.revision == "live" && source.location?.root == "project"
+                  && changedOwnPaths.contains(resource.path)
+              }
+          }
+          if healthy {
+            var seen = Set<String>()
+            let sections = try components.compactMap { component -> InstructionSection? in
+              guard let id = component.resources.first, seen.insert(id).inserted,
+                let bytes = inputs.bytes[id], let resource = ledger.resources[id]
+              else { return nil }
+              return try Instructions.validateSource(
+                bytes, id: resource.path, allowRestrictions: true)
+            }
+            if !sections.isEmpty {
+              let text = try Instructions.render(sections)
+              for problem in targets.linkProblems(in: text, file: file, key: key) {
+                report(.invalidLink, "Link '\(problem.destination)' \(problem.reason).", file)
+              }
+            }
+          }
+        }
+      } catch {
+        report(.invalidTarget, "\(key): \(error)")
+      }
+    }
+    if let otherSections {
+      let duplicates = Instructions.sectionsInBothScopes(
+        user: (scope == .user ? lock.instructions.sections : otherSections).map(
+          InstructionSources.identity),
+        project: (scope == .project ? lock.instructions.sections : otherSections).map(
+          InstructionSources.identity))
+      for id in duplicates {
+        report(.duplicateScope, "Section is installed at both scopes: \(id)")
+      }
+    }
+    let selections = declaration.components.compactMap {
+      component -> InstructionsDeclaration? in
+      if case .instructions(let selection) = component { selection } else { nil }
+    }
+    let declaredAgents =
+      selections.isEmpty
+      ? declaration.defaultAgents
+      : selections.flatMap { $0.agents ?? declaration.defaultAgents }
+    let agents = Set(lock.instructions.targets.values.flatMap(\.agents)).union(declaredAgents)
+    let claudeTargets = lock.instructions.targets.filter {
+      $0.value.import == nil && $0.value.agents.contains(.claudeCode)
+    }.keys.sorted()
+    if scope == .project, !claudeTargets.isEmpty {
+      do {
+        let rootFiles = try targets.claudeFiles()
+        if claudeTargets.contains("AGENTS.md"),
+          case .needsImport(let path) = try ClaudeForwarding.classify(rootFiles)
         {
           report(
-            .missingLock, "Instruction declaration has no lock; update can reconstruct it.",
-            store.resolvedURL)
+            .claudeForwarding, "Claude file does not forward to the project's AGENTS.md.",
+            environment.projectDirectory.appendingPathComponent(path.rawValue))
         }
-        let targets = InstructionTargets(store: store)
-        let policy = try SourcePolicySnapshot(store: store)
-        let inputs = try InstructionDoctor.auditInputs(
-          ledger, roots: roots, store: store, sourcePolicy: policy.effective)
-        diagnostics += inputs.diagnostics
-        var changedOwnPaths = Set<String>()
-        if scope == .project {
-          let project = environment.projectDirectory.resolvingSymlinksInPath()
-          let records =
-            lock.instructions.sections + lock.instructions.chatgpt.values.flatMap(\.sections)
-          var seen = Set<String>()
-          for record in records
-          where record.source == InstructionSources.own && seen.insert(record.path).inserted {
-            let file = project.appendingPathComponent(record.path)
-            let current = try FileSystem.readUnlessDenied(at: file)
-            if current.map(Instructions.hash) != record.hash {
-              changedOwnPaths.insert(record.path)
-              report(
-                .ownChanged,
-                "Own instructions file changed since the lock; run 'agents update': \(record.name)",
-                file)
-            }
+        // Claude Code reads a nested AGENTS.md only while no Claude file exists at the project
+        // root or in its own directory, unless that directory's Claude file imports it.
+        for key in claudeTargets where key != "AGENTS.md" {
+          let directory = (key as NSString).deletingLastPathComponent
+          let folder = environment.projectDirectory.appendingPathComponent(directory)
+          let files = try targets.claudeFiles(in: folder)
+          if case .needsImport(let path) = try ClaudeForwarding.classify(files) {
+            report(
+              .claudeForwarding,
+              "Claude Code reads this file instead of \(key); import AGENTS.md from it.",
+              folder.appendingPathComponent(path.rawValue))
+          } else if files.isEmpty, let hiding = rootFiles.first {
+            report(
+              .claudeForwarding,
+              "Claude Code does not read \(key) while \(hiding.path.rawValue) exists at the project root; add a Claude file in \(directory) that imports AGENTS.md.",
+              folder.appendingPathComponent("AGENTS.md"))
           }
         }
-        // Targets already reported as unreadable; the Codex chain must not report them again.
-        var unreadableTargets = Set<String>()
-        for (key, target) in lock.instructions.targets.sorted(by: { $0.key < $1.key }) {
-          do {
-            let file = try InstructionLocations.file(for: key, store: store)
-            let deployment = deployments[key]
-            if let rule = deployment.flatMap({ InstructionLocations.Rule(rawValue: $0.route) }) {
-              let agent = rule.agent.displayName
-              if let bytes = try InstructionTargets.read(file) {
-                if !InstructionCompatibility.ownsRule(
-                  rule, bytes, leaf: file.lastPathComponent, scope: store.scope)
-                {
-                  report(.foreignTarget, "\(agent) rule has lost its ownership marker.", file)
-                } else if Instructions.hash(bytes) != target.blockHash {
-                  report(.drift, "\(agent) rule differs from its lock.", file)
-                }
-              } else {
-                report(.missingTarget, "Managed \(agent) rule is missing.", file)
-              }
-              continue
-            }
-            let bytes: Data?
-            do {
-              bytes = try InstructionTargets.read(file)
-            } catch {
-              unreadableTargets.insert(file.resolvingSymlinksInPath().path)
-              throw error
-            }
-            if target.import != nil {
-              switch try Instructions.detectDrift(
-                in: bytes ?? Data(), lockedBlockHash: target.blockHash)
-              {
-              case .clean: break
-              case .missing: report(.missingTarget, "Claude import block is missing.", file)
-              case .drifted: report(.drift, "Claude import block differs from its lock.", file)
-              }
-              continue
-            }
-            if let bytes, !Instructions.isOwned(bytes) {
-              report(.foreignTarget, "Target file was not generated by agents.", file)
-            } else if let bytes, Instructions.hash(bytes) != target.blockHash {
-              report(.drift, "Generated instructions differ from their lock.", file)
-            } else if bytes == nil {
-              report(.missingTarget, "Generated instructions file is missing.", file)
-            }
-            if let deployment, deployment.route == "agents/instructions@1" {
-              let components = deployment.owners.compactMap { ledger.components[$0] }
-              let healthy = components.allSatisfy { component in
-                component.resources.allSatisfy { inputs.bytes[$0] != nil }
-                  && !component.resources.contains { id in
-                    guard let resource = ledger.resources[id],
-                      let source = ledger.sources[resource.source]
-                    else { return false }
-                    return source.revision == "live" && source.location?.root == "project"
-                      && changedOwnPaths.contains(resource.path)
-                  }
-              }
-              if healthy {
-                var seen = Set<String>()
-                let sections = try components.compactMap { component -> InstructionSection? in
-                  guard let id = component.resources.first, seen.insert(id).inserted,
-                    let bytes = inputs.bytes[id], let resource = ledger.resources[id]
-                  else { return nil }
-                  return try Instructions.validateSource(
-                    bytes, id: resource.path, allowRestrictions: true)
-                }
-                if !sections.isEmpty {
-                  let text = try Instructions.render(sections)
-                  for problem in targets.linkProblems(in: text, file: file, key: key) {
-                    report(.invalidLink, "Link '\(problem.destination)' \(problem.reason).", file)
-                  }
-                }
-              }
-            }
-          } catch {
-            report(.invalidTarget, "\(key): \(error)")
+      } catch { report(.claudeForwarding, "Cannot inspect Claude forwarding: \(error)") }
+      let userClaude = InstructionLocations.file(
+        for: .claudeCode, scope: .user, environment: environment)?.resolvingSymlinksInPath()
+      for directory in InstructionDoctor.ancestors(of: environment.projectDirectory)
+      where otherSections != nil {
+        for path in ClaudeInstructionPath.allCases {
+          let file = directory.appendingPathComponent(path.rawValue)
+          if file.resolvingSymlinksInPath() != userClaude,
+            FileManager.default.fileExists(atPath: file.path)
+          {
+            report(
+              .claudeAncestor,
+              "Ancestor Claude file can hide project AGENTS.md; it is outside this scope.", file
+            )
           }
         }
-        if let otherSections {
-          let duplicates = Instructions.sectionsInBothScopes(
-            user: (scope == .user ? lock.instructions.sections : otherSections).map(
-              InstructionSources.identity),
-            project: (scope == .project ? lock.instructions.sections : otherSections).map(
-              InstructionSources.identity))
-          for id in duplicates {
-            report(.duplicateScope, "Section is installed at both scopes: \(id)")
-          }
-        }
-        let selections = declaration.components.compactMap {
-          component -> InstructionsDeclaration? in
-          if case .instructions(let selection) = component { selection } else { nil }
-        }
-        let declaredAgents =
-          selections.isEmpty
-          ? declaration.defaultAgents
-          : selections.flatMap { $0.agents ?? declaration.defaultAgents }
-        let agents = Set(lock.instructions.targets.values.flatMap(\.agents)).union(declaredAgents)
-        let claudeTargets = lock.instructions.targets.filter {
-          $0.value.import == nil && $0.value.agents.contains(.claudeCode)
-        }.keys.sorted()
-        if scope == .project, !claudeTargets.isEmpty {
-          do {
-            let targets = InstructionTargets(store: store)
-            let rootFiles = try targets.claudeFiles()
-            if claudeTargets.contains("AGENTS.md"),
-              case .needsImport(let path) = try ClaudeForwarding.classify(rootFiles)
-            {
-              report(
-                .claudeForwarding, "Claude file does not forward to the project's AGENTS.md.",
-                environment.projectDirectory.appendingPathComponent(path.rawValue))
-            }
-            // Claude Code reads a nested AGENTS.md only while no Claude file exists at the project
-            // root or in its own directory, unless that directory's Claude file imports it.
-            for key in claudeTargets where key != "AGENTS.md" {
-              let directory = (key as NSString).deletingLastPathComponent
-              let folder = environment.projectDirectory.appendingPathComponent(directory)
-              let files = try targets.claudeFiles(in: folder)
-              if case .needsImport(let path) = try ClaudeForwarding.classify(files) {
-                report(
-                  .claudeForwarding,
-                  "Claude Code reads this file instead of \(key); import AGENTS.md from it.",
-                  folder.appendingPathComponent(path.rawValue))
-              } else if files.isEmpty, let hiding = rootFiles.first {
-                report(
-                  .claudeForwarding,
-                  "Claude Code does not read \(key) while \(hiding.path.rawValue) exists at the project root; add a Claude file in \(directory) that imports AGENTS.md.",
-                  folder.appendingPathComponent("AGENTS.md"))
-              }
-            }
-          } catch { report(.claudeForwarding, "Cannot inspect Claude forwarding: \(error)") }
-          let userClaude = InstructionLocations.file(
-            for: .claudeCode, scope: .user, environment: environment)?.resolvingSymlinksInPath()
-          for directory in InstructionDoctor.ancestors(of: environment.projectDirectory)
-          where otherSections != nil {
-            for path in ClaudeInstructionPath.allCases {
-              let file = directory.appendingPathComponent(path.rawValue)
-              if file.resolvingSymlinksInPath() != userClaude,
-                FileManager.default.fileExists(atPath: file.path)
-              {
-                report(
-                  .claudeAncestor,
-                  "Ancestor Claude file can hide project AGENTS.md; it is outside this scope.", file
-                )
-              }
-            }
-          }
-        }
-        if agents.contains(.codex), scope == .user || otherSections != nil {
-          diagnostics += InstructionDoctor.codex(
-            scope: scope, environment: environment, lock: lock, configuration: codexConfiguration,
-            reportedUnreadable: unreadableTargets)
-        }
-        diagnostics += InstructionSourceDiagnostics.inspect(
-          store: store, declaration: declaration, ledger: ledger, roots: roots,
-          sourcePolicy: policy.effective,
-          bundledSources: try ledger.bundledSourceIdentities(in: store, roots: roots))
-        return InstructionDoctorReport(
-          root: root,
-          diagnostics: diagnostics)
-      })
+      }
+    }
+    if agents.contains(.codex), scope == .user || otherSections != nil {
+      diagnostics += InstructionDoctor.codex(
+        scope: scope, environment: environment, lock: lock, configuration: codexConfiguration,
+        reportedUnreadable: unreadableTargets)
+    }
+    diagnostics += InstructionSourceDiagnostics.inspect(
+      store: store, declaration: declaration, ledger: ledger, roots: roots,
+      sourcePolicy: policy.effective,
+      bundledSources: try ledger.bundledSourceIdentities(in: store, roots: roots))
+    return InstructionDoctorReport(
+      root: root,
+      diagnostics: diagnostics)
   }
 
   /// Audits explicit project roots independently. An unreadable scope becomes a diagnostic;

@@ -108,8 +108,8 @@ struct OrganizationPolicyTests {
     let remote = SourceDeclaration(
       kind: .git, location: "https://never-contact.invalid/example/repo",
       requirement: .branch("main"))
-    let moving = UpdateRequest(
-      operation: .declaration(
+    let moving = ExecutionIntent.edit(
+      .declaration(
         Declaration(
           sources: ["remote": remote], skills: ["remote": .init(select: .names(["demo"]))])))
     let initial = try FileHash.folderHash(early.root)
@@ -176,7 +176,7 @@ struct OrganizationPolicyTests {
         require: [inline/tools]
         transport: {allow: [stdio]}
       """)
-    let intentOnly = UpdateRequest(operation: .declaration(absent))
+    let intentOnly = ExecutionIntent.edit(.declaration(absent))
     do {
       _ = try UpdateOperations.preview(intentOnly, environment: environment)
       Issue.record("A server outside the selected scope satisfied deployment.")
@@ -402,8 +402,8 @@ struct OrganizationPolicyTests {
         require_explicit_includes: true
         content_types: {allow: [skills]}
       """)
-    let request = UpdateRequest(
-      operation: .declaration(
+    let request = ExecutionIntent.edit(
+      .declaration(
         .init(
           sources: ["demo": .init(kind: .local, location: fixture.repo.path)],
           skills: ["demo": .init(select: .all, agents: [.codex], mode: .copy)])))
@@ -442,9 +442,9 @@ struct OrganizationPolicyTests {
     return environment
   }
 
-  private func request(_ fixture: UpdateFixture) -> UpdateRequest {
-    .init(
-      operation: .declaration(
+  private func request(_ fixture: UpdateFixture) -> ExecutionIntent {
+    .edit(
+      .declaration(
         .init(
           sources: ["demo": .init(kind: .local, location: fixture.repo.path)],
           skills: ["demo": .init(select: .names(["demo"]), agents: [.codex], mode: .copy)])))

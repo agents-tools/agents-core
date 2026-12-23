@@ -4,6 +4,31 @@ import AgentsSkills
 import Components
 import Foundation
 
+public struct PrunedDeployment: Codable, Sendable, Equatable {
+  public let path: String
+  public let kind: String
+  public let name: String
+  public let region: String?
+}
+
+public struct DriftedOrphan: Codable, Sendable, Equatable {
+  public let path: String
+  public let kind: String
+  public let component: String
+  public let name: String
+  public let reason: String
+  public let region: String?
+
+  init(_ record: DriftedOrphanRecord) {
+    path = record.path
+    kind = record.kind.rawValue
+    component = record.component
+    name = record.name
+    reason = record.reason
+    region = record.region
+  }
+}
+
 public struct CombinedUpdateReport: Codable, Sendable, Equatable {
   public let scope: InstallScope
   public let skills: [UpdateResult]
@@ -21,6 +46,8 @@ public struct CombinedUpdateReport: Codable, Sendable, Equatable {
   /// Durable inputs and absent leaves used to invalidate this exact preview.
   public let readLocations: [URL]
   public let components: [ComponentUpdateChange]
+  public internal(set) var pruned: [PrunedDeployment] = []
+  public internal(set) var driftedOrphans: [DriftedOrphan] = []
 }
 
 public struct SourceArchiveRepresentationChange: Codable, Sendable, Equatable {
@@ -174,6 +201,6 @@ public struct ComponentMemberPermissionChange: Codable, Sendable, Equatable {
 // Public preview text uses the inspection projection, never the ledger wire representation.
 extension UpdateOperations {
   static func symbolicConfigurationText(_ value: LedgerValue) throws -> String {
-    try ArtifactAggregation.configurationPreview(symbolicValue(value))
+    try DeploymentIR.configurationPreview(symbolicValue(value))
   }
 }

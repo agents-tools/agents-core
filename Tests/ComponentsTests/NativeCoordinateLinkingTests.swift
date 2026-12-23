@@ -21,7 +21,7 @@ struct NativeCoordinateLinkingTests {
       """
       version: 1
       sources: {producer: {path: "\(producer.path)"}}
-      components: [{kind: plugin, name: p, path: "\(container)", source: producer, agents: [gemini-cli]}]
+      components: [{kind: plugin, mode: components, name: p, path: "\(container)", source: producer, agents: [gemini-cli]}]
       """)
     let member = try #require(graph.components.first { $0.key.kind == .mcpServer })
     guard case .declaration(.mcpServer(_, .stdio(let run), _, _, _, _)) = member.payload else {
@@ -50,7 +50,7 @@ struct NativeCoordinateLinkingTests {
       """
       version: 1
       sources: {producer: {path: "\(producer.path)"}}
-      components: [{kind: plugin, name: p, path: "\(nested ? "bundle" : ".")", source: producer, agents: [claude-code]}]
+      components: [{kind: plugin, mode: components, name: p, path: "\(nested ? "bundle" : ".")", source: producer, agents: [claude-code]}]
       """)
     let members = graph.components.filter { [.hook, .lspServer].contains($0.key.kind) }
     #expect(members.count == 2)

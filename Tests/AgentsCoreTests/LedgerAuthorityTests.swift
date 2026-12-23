@@ -46,6 +46,24 @@ struct LedgerAuthorityTests {
     try ResolvedLedgerCodec.encode(ledger, limits: .standard)
   }
 
+  @Test func retainedRegionsRequireCompatibleContainersAtEveryPrefix() {
+    func region(_ step: LedgerNativePathStep) -> LedgerNativeOwnedRegion {
+      .init(deployments: ["owner"], path: [.key("settings"), .key("hooks"), step])
+    }
+    let object = region(.key("run"))
+    let sibling = region(.key("stop"))
+    let other = LedgerNativeOwnedRegion(
+      deployments: ["other"], path: [.key("settings"), .key("other"), .key("run")])
+    for array in [
+      region(.position(index: 0, evidence: semantic)),
+      region(.stableID(key: "id", value: "hook")),
+    ] {
+      #expect(LedgerNativeOwnedRegion.retaining([object, other], alongside: [array]) == [other])
+      #expect(LedgerNativeOwnedRegion.retaining([array], alongside: [object]).isEmpty)
+    }
+    #expect(LedgerNativeOwnedRegion.retaining([object], alongside: [sibling]) == [object])
+  }
+
   @Test func publicAndPrivateEvidenceRoundTripWithoutRewriting() throws {
     for evidence in [semantic, .privateArray(token: UUID())] {
       var ledger = fixture()

@@ -152,6 +152,17 @@ versions in that root's reachable graph. `remove` uses the committed graph
 and drops only the removed root's contribution. Frozen `UpdateOperations.restore`
 uses the recorded graph and embedded producer material.
 
+## Plugins
+
+Use `kind: plugin` with a name and one of the following
+[declaration shapes](ManifestSchema.md#component_plugin).
+
+- `mode: components` expands members from a bundle identified by `source` and
+  `path`. Use `select` for component kinds and `exclude` for individual members.
+- `mode: host` registers a bundle with explicit `agents`. A `pluginId` selects
+  a catalog entry for one agent and implies host mode. Claude Code supports
+  `claudeScope: local` for project-local settings.
+
 ## Instruction recipients
 
 Set `recipients` on an ordered instruction section to select exactly where it

@@ -33,7 +33,7 @@ extension SourceCatalog {
         }
         use.condition = restriction
         result.uses.append(use)
-      case .nativePlugin(let declaration), .componentsPlugin(let declaration):
+      case .hostPlugin(let declaration), .componentsPlugin(let declaration):
         try addPlugin(declaration, member: nil)
       case .pluginMember(let declaration, let selector):
         try addPlugin(declaration, member: selector)
@@ -42,15 +42,14 @@ extension SourceCatalog {
       }
     }
     for (_, declaration, members) in plugins {
-      guard
-        case .plugin(
-          let name, let path, let source, let strategy, _, _, let defaults, _, let native) =
-          declaration
-      else { continue }
-      let recipients = agents ?? defaults
-      if strategy == .native, recipients?.count != 1 {
-        throw CoreError.invalidState("native registration requires exactly one recipient")
+      if case .plugin(.host(var spec)) = declaration {
+        spec.agents = agents ?? spec.agents
+        spec.condition = condition
+        result.components.append(.plugin(.host(spec)))
+        continue
       }
+      guard case .plugin(.components(var spec)) = declaration else { continue }
+      let (path, source, defaults) = (spec.path, spec.source, spec.agents)
       var kinds: [DeclaredComponentKind]? = nil
       var exclusions: [ComponentReferenceDeclaration] = []
       if let members {
@@ -64,42 +63,44 @@ extension SourceCatalog {
         }
         kinds = []
         for (recipe, selector) in recipes {
-          guard case .plugin(_, let p, let s, _, let select, _, let a, _, _) = recipe,
-            try containerIdentity(path: p, source: s, agents: a)
+          guard case .plugin(.components(let member)) = recipe,
+            try containerIdentity(path: member.path, source: member.source, agents: member.agents)
               == containerIdentity(path: path, source: source, agents: defaults)
           else { continue }
           if try identities.contains(Self.referenceIdentity(selector)) {
-            for kind in select ?? [] where !kinds!.contains(kind) { kinds!.append(kind) }
+            for kind in member.select ?? [] where !kinds!.contains(kind) { kinds!.append(kind) }
           }
         }
         for (recipe, selector) in recipes {
-          guard case .plugin(_, let p, let s, _, let select, _, let a, _, _) = recipe,
-            try containerIdentity(path: p, source: s, agents: a)
+          guard case .plugin(.components(let member)) = recipe,
+            try containerIdentity(path: member.path, source: member.source, agents: member.agents)
               == containerIdentity(path: path, source: source, agents: defaults),
-            select?.contains(where: { kinds!.contains($0) }) == true,
+            member.select?.contains(where: { kinds!.contains($0) }) == true,
             try !identities.contains(Self.referenceIdentity(selector))
           else { continue }
           exclusions.append(selector)
         }
       }
-      result.components.append(
-        .plugin(
-          name: name, path: path, source: source, mode: strategy,
-          select: kinds, exclude: exclusions, agents: recipients, condition: condition,
-          native: native))
+      spec.select = kinds
+      spec.exclude = exclusions
+      spec.agents = agents ?? defaults
+      spec.condition = condition
+      result.components.append(.plugin(.components(spec)))
     }
     return result
 
     func addPlugin(_ declaration: ComponentDeclaration, member: ComponentReferenceDeclaration?)
       throws
     {
-      guard
-        case .plugin(_, let path, let source, let strategy, _, _, let agents, _, _) = declaration
-      else { return }
-      let key = try containerIdentity(path: path, source: source, agents: agents)
+      guard let resource = declaration.resources.first, let source = resource.source else { return }
+      let key = try containerIdentity(
+        path: resource.path, source: source, agents: declaration.agents)
       if let index = plugins.firstIndex(where: { $0.0 == key }) {
-        guard case .plugin(_, _, _, let existing, _, _, _, _, _) = plugins[index].1,
-          existing == strategy
+        func host(_ value: ComponentDeclaration) -> Bool {
+          if case .plugin(.host) = value { return true }
+          return false
+        }
+        guard host(plugins[index].1) == host(declaration)
         else { throw CoreError.invalidState("incompatible plugin strategies") }
         if let member, plugins[index].2 != nil {
           plugins[index].2!.append(member)

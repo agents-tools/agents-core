@@ -186,7 +186,9 @@ extension CapabilityRegistry {
     guard ![.skills, .instructions, .mcpServer].contains(kind) else {
       throw issue("kind", .invalid, "component belongs to its existing domain renderer")
     }
-    if request.surface == .antigravity && (kind != .hook || inPlugin) {
+    if request.surface == .antigravity
+      && (kind != .hook && !(kind == .plugin && request.scope == .project) || inPlugin)
+    {
       throw issue("kind", .unsupported, "only standalone hooks use this native component profile")
     }
     guard request.surface != .cursorCloud || (kind == .hook && request.scope == .project) else {

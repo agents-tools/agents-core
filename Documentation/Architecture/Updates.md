@@ -7,10 +7,15 @@ Consumers own command parsing, presentation and completion output.
 
 ## Requests and Reports
 
-`UpdateRequest.operation` selects source update, locked restore, typed YAML edits,
-a complete declaration replacement, or removal. `kinds` restricts the component
-domains and `names` restricts members. A restricted operation protects the other
-recorded components' pins, payloads, resources and effective recipients. A change
+`ExecutionIntent` selects a source update, locked restore, declaration edit,
+removal or a prepared marketplace operation. For example, use `.update()` for
+a full update and `.restore(offline: true)` to replay the lock offline.
+Only full updates and restores prune obsolete deployments by default.
+`intent.options` controls replacement, permission changes and explicit pruning.
+
+`kinds` restricts the component domains and `names` restricts members.
+A restricted operation protects other components’ recorded pins, payloads,
+resources and effective recipients. A change
 that requires a wider operation reports `requiresCombinedUpdate` before publishing.
 Producer-owned children cannot be edited as consumer declarations; their diagnostic
 identifies the producer and group reference. Root occurrence edits use
@@ -49,6 +54,13 @@ preimage digests. Repeated preparation of the same candidate and environment has
 the same fingerprint. This is a presentation comparison, not an authorization token.
 
 ## Preparation and Application
+
+The stages in `AgentsUpdates/Stages/` consume an `ExecutionIntent`.
+`ScopeAdmission` captures the scope and coordinates physical targets.
+`GraphLinkStage` links and freezes declarations or replays pinned resources.
+`ReconcilePlanStage` uses the [checkout state](State.md#checkout-state) and
+the reconcilers in `Components/Reconcilers/` to plan owned changes, prunes
+and drifted orphans. `TransactionCommitStage` publishes the plan on apply.
 
 `withPreparedUpdate(_:scope:environment:_:)` acquires the request and pending-journal
 footprint before the scope writer lock. Source linking can discover a larger
@@ -198,6 +210,22 @@ after the closure returns.
 
 ## Public Inspection and Interactive Consumers
 
+`ScopeAuditOperations.audit` returns a `ScopeAudit` for one scope. Its
+`inspection`, `skills` and `instructions` share one admitted read generation.
+`inspection.orphanedDeployments` describes retired files and regions.
+Skill diagnostics also identify unmanaged broken links. The `agents` filter
+selects skill recipients and host inventories. Instruction diagnostics compare
+sections with a separate read of the other scope. `pendingRecovery` includes
+recovery reported by that comparison.
+
+Set `includeHostPlugins` to include local host observations. Set
+`includeUnmanagedHostPlugins` to false for declared targets only.
+`ScopeAuditOperations.inspectHostPlugins` projects just the host inventory
+and accepts `includeUnmanaged`. Both distinguish Claude Code project and local
+settings. Pending recovery in the selected scope yields an audit with recovery
+diagnostics and empty host inventory. The inventory-only call throws
+`CoreError.recoveryPending`.
+
 `UpdateOperations.inspect` captures the Manifest document (including typed values,
 source maps and NodeIDs), complete declaration, v2 source/component/occurrence/group
 and resource descriptions, deployments, watch state and recovery diagnostics under
@@ -229,10 +257,11 @@ type with the host and repository path. A subpath is included where the lock
 identifies one package root. Origins exclude authentication and local filesystem
 locations.
 
-Pass a component's `selection` in `UpdateRequest.selections` to update or remove
-that logical component. An occurrence selects that contribution when it is the
-sole contribution; a coalesced component requires complete-component selection or
-a typed declaration-reference edit. The captured document/ledger generation is
+Use `.update(.init(selections: [component.selection]))` or
+`.remove(.init(selections: [component.selection]))` for one logical component.
+An occurrence selects that contribution when it is the sole contribution. A
+coalesced component requires complete-component selection or a typed
+declaration-reference edit. The captured document/ledger generation is
 revalidated before linking. Bare names that match multiple logical components
 report ambiguity. Unselected components keep their recorded projection and pins.
 
@@ -355,9 +384,11 @@ input freshness evidence and conversion/binding diagnostics.
 
 A consumer presenting authored YAML occurrences can use the captured document's
 `node(at:)`, verify `editability(of:)`, and submit a typed `ManifestEdit` through
-`UpdateRequest.operation.edit`, with `expectedDeclarationDigest`. This addresses
-the selected authored node; it does not infer a producer child's ownership from a
-recorded occurrence index. The node and expected digest reject stale reuse.
+`.edit(.edits([edit], expectedDeclarationDigest: document.digest))`.
+The node and expected digest reject stale reuse. Use
+`.edit(.yaml(bytes, expectedDeclarationDigest: digest))` to preserve exact UTF-8
+bytes or `.edit(.declaration(value, expectedDeclarationDigest: digest))` for
+a typed replacement. The digest for an absent document is `"absent"`.
 
 
 ## Package-manager Lifecycle

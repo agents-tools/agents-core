@@ -97,6 +97,41 @@ extension ResolvedLedger {
     return file.path
   }
 
+  package func resourceDestination(
+    _ id: String, store: StateStore, roots: [String: URL]
+  ) throws -> URL {
+    guard let resource = resources[id] else {
+      throw CoreError.invalidState("missing deployment resource")
+    }
+    if let location = resource.location {
+      if let artifact = resource.artifact {
+        return try SourceCache(store: store).artifactContentURL(digest: artifact.digest)
+      }
+      return try location.resolve(roots: roots)
+    }
+    if resource.kind == .archive {
+      let source = try rootSource(resource.source)
+      guard let evidence = source.archive, let transport = source.transport else {
+        throw SourceAccessError.invalidArchive
+      }
+      let root = SourceCache(store: store).archiveTree(transport: transport, evidence: evidence)
+      return resource.path == "." ? root : root.appendingPathComponent(resource.path)
+    }
+    if resource.kind == .git {
+      var sourceID = resource.source
+      while let parent = sources[sourceID]?.container { sourceID = parent }
+      guard let source = sources[sourceID] else {
+        throw CoreError.invalidState("missing resource source")
+      }
+      let root = SourceCache(store: store).materializedURL(
+        sourceID: try sourceIdentity(sourceID, roots: roots), revision: source.revision)
+      return resource.path == "." ? root : root.appendingPathComponent(resource.path)
+    }
+    let base = store.cacheDirectory.appendingPathComponent(
+      "artifact-content/" + String(id.dropFirst(7)))
+    return base.appendingPathComponent(resource.support.isEmpty ? "payload" : resource.path)
+  }
+
   package func rootSource(_ id: String) throws -> LedgerSource {
     guard var source = sources[id] else { throw CoreError.invalidState("missing source authority") }
     var visited = Set<String>()

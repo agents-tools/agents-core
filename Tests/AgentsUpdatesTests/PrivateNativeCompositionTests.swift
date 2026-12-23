@@ -83,7 +83,7 @@ struct PrivateNativeCompositionTests {
       name: "review", description: "Review", prompt: .literal("Interrupted"), agents: [.claudeCode])
     var interrupted = false
     let failed = UpdateOperations.perform(
-      .init(operation: .declaration(failedDeclaration)), environment: f.environment,
+      .edit(.declaration(failedDeclaration)), environment: f.environment,
       bindingProvider: provider,
       checkpoint: { _ in
         if !interrupted, (try? Data(contentsOf: manifest)) != bytes {
@@ -101,7 +101,7 @@ struct PrivateNativeCompositionTests {
     var declaration = try f.store.loadDeclaration()
     declaration.components[1] = .command(
       name: "review", description: "Review", prompt: .literal("After"), agents: [.claudeCode])
-    let request = UpdateRequest(operation: .declaration(declaration), kinds: [.command])
+    let request = ExecutionIntent.edit(.declaration(declaration, filter: .init(kinds: [.command])))
     let edit = try UpdateOperations.preview(request, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(
       request, environment: f.environment, bindingProvider: RefuseNativeBindings()
@@ -119,7 +119,7 @@ struct PrivateNativeCompositionTests {
     try Data("invalid: [".utf8).write(to: coldStore.declarationURL)
     try FileManager.default.removeItem(at: tree)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .restore), environment: coldEnvironment, bindingProvider: provider
+      .restore(), environment: coldEnvironment, bindingProvider: provider
     ) { try $0.apply() }
     #expect(try Data(contentsOf: coldStore.resolvedURL) == locked)
     try Data(contentsOf: f.store.declarationURL).write(to: coldStore.declarationURL)
@@ -132,7 +132,7 @@ struct PrivateNativeCompositionTests {
       try Data(contentsOf: restored.appendingPathComponent(".claude-plugin/plugin.json")) == bytes)
     #expect(try Data(contentsOf: coldStore.resolvedURL) == locked)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [restoredRecord.selection]),
+      .remove(.init(selections: [restoredRecord.selection])),
       environment: coldEnvironment,
       bindingProvider: RefuseNativeBindings()
     ) { try $0.apply() }
@@ -145,14 +145,14 @@ extension PrivateNativeCompositionTests {
   func opaqueFrozenTreeRetainsPrivateClassificationWithoutProviderReplay(_ separateProducer: Bool)
     throws
   {
-    let f = try UpdateFixture()
+    let f = try UpdateFixture(scope: .user)
     let source = separateProducer ? f.root.appendingPathComponent("native-source") : f.root
     let tree = source.appendingPathComponent("demo-plugin")
     let manifest = Data("{\"name\":\"demo-plugin\",\"version\":\"1.0.0\"}".utf8)
     let executable = Data("#!/bin/sh\n# Not executed.\n".utf8)
     try f.write(
       String(decoding: manifest, as: UTF8.self),
-      to: tree.appendingPathComponent(".claude-plugin/plugin.json"))
+      to: tree.appendingPathComponent("gemini-extension.json"))
     try f.write(
       String(decoding: executable, as: UTF8.self), to: tree.appendingPathComponent("bin/check"))
     try FileManager.default.setAttributes(
@@ -164,15 +164,17 @@ extension PrivateNativeCompositionTests {
         sources: ["producer": .init(kind: .local, location: source.path)],
         components: [
           .plugin(
-            name: "demo-plugin", path: "demo-plugin", source: "producer", mode: .native,
-            agents: [.claudeCode])
+            .host(
+              .init(
+                name: "demo-plugin", selector: .bundle(source: "producer", path: "demo-plugin"),
+                agents: [.geminiCLI])))
         ]), ledger: ResolvedLedger())
     _ = try f.apply()
-    let installed = try UpdateOperations.inspect(environment: f.environment)
+    let installed = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     let location = try #require(installed.deployments.first?.location)
     // A real previously materialized private generation is the input to this E continuity case.
     let route = try NativeTargetRoute.named(
-      .claudeSkillPlugin, scope: .project, name: "demo-plugin")
+      .geminiExtension, scope: .user, name: "demo-plugin")
     try f.store.withLock(footprint: [route]) {
       let target = try f.store.nativeTarget(for: route)
       let prepared = try f.store.preparePrivateMaterialization(target, changingAccess: true)
@@ -180,8 +182,7 @@ extension PrivateNativeCompositionTests {
       try transaction.replacePrivateTree(
         prepared,
         entries: [
-          .init(".claude-plugin", content: .directory),
-          .init(".claude-plugin/plugin.json", content: .file(manifest)),
+          .init("gemini-extension.json", content: .file(manifest)),
           .init("bin", content: .directory),
           .init("bin/check", content: .file(executable, executable: true)),
           .init("current", content: .symlink("bin/check")),
@@ -192,10 +193,10 @@ extension PrivateNativeCompositionTests {
     let report = try f.preview()
     #expect(report.components.first?.privateMaterialization == true)
     _ = try UpdateOperations.withPreparedUpdate(
-      environment: f.environment, bindingProvider: RefuseNativeBindings()
+      scope: .user, environment: f.environment, bindingProvider: RefuseNativeBindings()
     ) { try $0.apply(ifUnchangedFrom: report.displayedFingerprint) }
     #expect(try FileHash.folderHash(location) == bytes)
-    let current = try UpdateOperations.inspect(environment: f.environment)
+    let current = try UpdateOperations.inspect(scope: .user, environment: f.environment)
     #expect(current.deployments.first?.privateMaterialization == true)
     #expect(current.deployments.first?.status == .current)
     let mode =
@@ -209,14 +210,15 @@ extension PrivateNativeCompositionTests {
     try FileManager.default.removeItem(at: tree)
     try FileManager.default.removeItem(at: location)
     _ = try UpdateOperations.restore(
-      environment: f.environment, bindingProvider: RefuseNativeBindings())
+      scope: .user, environment: f.environment, bindingProvider: RefuseNativeBindings())
     #expect(try FileHash.folderHash(location) == bytes)
     #expect(
-      try UpdateOperations.inspect(environment: f.environment).deployments.first?.status == .current
+      try UpdateOperations.inspect(scope: .user, environment: f.environment).deployments.first?
+        .status == .current
     )
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: [try #require(current.components.first?.selection)]),
-      environment: f.environment, bindingProvider: RefuseNativeBindings()
+      .remove(.init(selections: [try #require(current.components.first?.selection)])),
+      scope: .user, environment: f.environment, bindingProvider: RefuseNativeBindings()
     ) { try $0.apply() }
     #expect(!FileManager.default.fileExists(atPath: location.path))
   }
@@ -242,11 +244,11 @@ extension PrivateNativeCompositionTests {
       name: "language",
       run: .init(executable: "fixture-server", environment: ["TOKEN": .secret("token")]),
       languages: [".swift": "swift"], agents: [.claudeCode])
-    var request = UpdateRequest(operation: .declaration(declaration))
+    var request = ExecutionIntent.edit(.declaration(declaration))
     #expect(throws: (any Error).self) {
       try UpdateOperations.preview(request, environment: f.environment)
     }
-    request.changingAccess = true
+    request.options.changingAccess = true
     let before = try FileHash.folderHash(f.root)
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     let access = try #require(preview.components.first?.permissionChange)
@@ -486,7 +488,7 @@ extension PrivateNativeCompositionTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: github, pluginId: github@curated, agents: [codex]}
+        - {kind: plugin, mode: host, name: github, pluginId: github@curated, agents: [codex]}
       """)
     let config = fixture.home.appendingPathComponent(".codex/config.toml")
     let vendor = fixture.root.appendingPathComponent("bin/codex")
@@ -614,7 +616,7 @@ extension PrivateNativeCompositionTests {
             executable: fixture-mcp
             arguments: [\(mcpArgument)]
             environment: {TOKEN: {secret: token}}
-        - {kind: hostPlugin, name: github, pluginId: github@curated, enabled: \(pluginEnabled), agents: [codex]}
+        - {kind: plugin, mode: host, name: github, pluginId: github@curated, enabled: \(pluginEnabled), agents: [codex]}
       """, scope: .user)
   }
 }

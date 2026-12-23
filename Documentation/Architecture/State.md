@@ -206,6 +206,21 @@ and newly serialized requirement fields.
 State transactions compare semantic state before choosing any serialization and
 never rewrite records on read.
 
+## Checkout state
+
+Each scope keeps `CheckoutState` in `cache/installed.json`. Its self-contained
+`appliedLedger` records the graph deployed in this checkout, including
+`nativeAuthorities` for owned regions. The portable `agents.resolved` records
+the wanted graph and pins. Switching branches can change that graph while
+the applied ledger and physical targets stay in place.
+
+Reconciliation compares the wanted graph, applied graph and live targets.
+A missing checkout record permits bootstrap from the resolved ledger.
+An invalid record fails admission. A missing lock gives no authority to retire
+deployments. An empty lock explicitly selects an empty graph. Retirement
+preserves edited targets and records them in `driftedOrphans`. Publication
+stages checkout state in the same transaction as the corresponding edits.
+
 ## Resolved ledger
 
 `agents.resolved` is a version 2 JSON ledger. It records exact sources and source
@@ -654,6 +669,11 @@ F supplies exact owned-region edits and route semantics. These Core registration
 do not claim native parser, adapter or real-client acceptance.
 
 ### Read-only access
+
+`ScopeAuditOperations` admits native routes and skill installation targets
+from both graphs. Once admitted, the projections share one captured declaration,
+lock and checkout record. The read validates that generation before returning.
+Pending recovery selects a diagnostic result before parsing scope files.
 
 Configuration preview additionally keeps all source acquisition temporary and never
 creates persistent cache or shared coordination locks, retains content or invokes

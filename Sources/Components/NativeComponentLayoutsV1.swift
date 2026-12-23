@@ -42,7 +42,7 @@ package enum NativeComponentLayoutsV1 {
     guard format(declared) == format(surface) else {
       throw CoreError.invalidState("invalid version 1 native component renderer")
     }
-    if record.kind == "plugin" { return try NativePluginLayoutV1.render(lowering, input) }
+    if record.kind == "plugin" { return try HostPluginLayout.render(lowering, input) }
     switch declared {
     case .antigravity: return try AntigravityAdapter.components(lowering, input)
     case .geminiCLI: return try GeminiAdapter.components(lowering, input)
@@ -60,7 +60,9 @@ package enum NativeComponentLayoutsV1 {
   ) throws -> ComponentRenderInput {
     func invalid() -> CoreError { .invalidState("invalid version 1 native component layout") }
     guard lowering.layout.kind == .object, let layout = lowering.layout.object,
-      Set(layout.keys).subtracting(["inPlugin"]) == ["surface", "scope", "occurrences"],
+      Set(layout.keys).subtracting(["inPlugin", "bundleID"]) == [
+        "surface", "scope", "occurrences",
+      ],
       layout["inPlugin"] == nil || layout["inPlugin"] == .init(boolean: true),
       layout["surface"]?.kind == .string,
       let declared = layout["surface"]?.text.flatMap(NativeClientSurface.init(rawValue:)),
@@ -93,13 +95,17 @@ package enum NativeComponentLayoutsV1 {
     {
       throw invalid()
     }
-    let input = ComponentRenderInput(
+    var input = ComponentRenderInput(
       record: record, component: component,
       request: .init(surface: declared, scope: scope), occurrences: occurrences,
       resources: resources ?? [:], ledger: ledger, limits: limits,
       inPlugin: layout["inPlugin"] != nil)
     if let resources, !record.resources.allSatisfy({ resources[$0] != nil }) {
       throw invalid()
+    }
+    if let id = layout["bundleID"] {
+      guard record.kind == "plugin", scope == .user, let name = id.text else { throw invalid() }
+      input.bundleID = name
     }
     try input.validateProfile()
     return input

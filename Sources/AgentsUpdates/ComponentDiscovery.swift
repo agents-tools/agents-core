@@ -5,26 +5,17 @@ import Foundation
 
 /// A linked authored graph or finite addition resolved in a temporary source session before deployment.
 public struct ComponentDiscovery: Sendable {
-  package var catalogPreparation: CatalogPreparation? = nil
   public let components: [ComponentInspection]
   public let sourceRevisions: [String: [String]]
   public let fingerprint: String
   public let readLocations: [URL]
-  private let declaration: Declaration
-  private let declarationDigest: String
-  private let addition: CapturedAddition?
+  let declaration: Declaration
+  let declarationDigest: String
+  let addition: CapturedAddition?
 
   /// Carries the captured declaration and exact discovered content into ordinary preparation.
-  public func updateRequest() -> UpdateRequest {
-    var request = UpdateRequest(
-      operation: .declaration(declaration),
-      expectedDeclarationDigest: declarationDigest)
-    request.expectedDiscoveryFingerprint = fingerprint
-    request.catalogPreparation = catalogPreparation
-    request.capturedAddition = addition
-    request.selectedIdentities = addition?.selectedIdentities
-    request.importPreparation = addition?.importPreparation
-    return request
+  public func updateRequest() -> ExecutionIntent {
+    .edit(.init(payload: .discovery(self), filter: .init()))
   }
 
   init(
@@ -50,19 +41,18 @@ extension UpdateOperations {
     environment: RuntimeEnvironment = RuntimeEnvironment()
   ) throws -> ComponentDiscovery {
     let store = StateStore(scope: scope, environment: environment)
-    return try discover(declaration, store: store, destination: nil, importPreparation: nil)
+    return try discover(declaration, store: store, destination: nil, source: .direct)
   }
 
   private static func discover(
     _ declaration: Declaration, store: StateStore, destination: AdditionDestination?,
-    importPreparation: ImportPreparation?, allowNewIdentities: Bool = true,
-    catalogExpectation: CatalogCompositionExpectation? = nil
+    source: AdditionSource, allowNewIdentities: Bool = true
   ) throws -> ComponentDiscovery {
     return try store.withReadLock {
       try destination?.validate(in: store)
       let policy = try SourcePolicySnapshot(store: store)
-      try importPreparation?.requireSourcePolicy(policy.effective)
-      _ = try importPreparation?.capture()
+      try source.imported?.requireSourcePolicy(policy.effective)
+      _ = try source.imported?.capture()
       let baseline = try StatePrecondition(store: store)
       let previous = try store.readDeclaration(prepared: baseline)
       let previousLedger = try store.readLedger(prepared: baseline)
@@ -96,11 +86,13 @@ extension UpdateOperations {
         organization: organization.evaluator,
         admitOrganization: admitOrganization
       ) { linked, session in
-        try catalogExpectation?.validate(linked)
+        if case .catalog(let preparation) = source {
+          try preparation.compositionExpectation.validate(linked)
+        }
         let frozen = try LedgerFreeze.freezeWithSources(
           linked, session: session,
           locations: .init(
-            sources: UpdatePlan.sourceLocations(linked, declaration: declaration, store: store)),
+            sources: GraphLinkStage.sourceLocations(linked, declaration: declaration, store: store)),
           limits: .standard)
         let ledger = frozen.ledger
         try organization.validate()
@@ -141,8 +133,7 @@ extension UpdateOperations {
           declaration: declaration, declarationDigest: original?.digest ?? "absent",
           addition: destination.map {
             CapturedAddition(
-              destination: $0, declaration: declaration, fingerprint: fingerprint,
-              selectedIdentities: selected, importPreparation: importPreparation)
+              destination: $0, selectedIdentities: selected, source: source)
           })
       }
     }
@@ -187,21 +178,20 @@ package final class AdditionDestination: @unchecked Sendable, CustomReflectable 
   }
 }
 
-package struct CapturedAddition: Sendable {
+struct CapturedAddition: Sendable {
   let destination: AdditionDestination
-  let declaration: Declaration
-  let fingerprint: String
   let selectedIdentities: Set<String>
-  let importPreparation: ImportPreparation?
+  let source: AdditionSource
+}
 
-  func validate(_ request: UpdateRequest, in store: StateStore) throws {
-    try destination.validate(in: store)
-    guard case .declaration(let candidate) = request.operation, candidate == declaration,
-      request.kinds == nil, request.names.isEmpty, request.selections.isEmpty,
-      request.agents == nil,
-      request.selectedIdentities == selectedIdentities,
-      request.expectedDiscoveryFingerprint == fingerprint
-    else { throw CoreError.invalidState("captured addition was modified; refresh selection") }
+package enum AdditionSource: Sendable {
+  case direct
+  case catalog(CatalogPreparation)
+  case importing(ImportPreparation)
+
+  var imported: ImportPreparation? {
+    if case .importing(let value) = self { return value }
+    return nil
   }
 }
 
@@ -210,8 +200,7 @@ extension UpdateOperations {
   /// return nil, including a source-only selection, and never initialize destination state.
   package static func captureAddition(
     _ additions: Declaration, in inspection: ScopeInspection,
-    importPreparation: ImportPreparation? = nil,
-    catalogExpectation: CatalogCompositionExpectation? = nil
+    source: AdditionSource = .direct
   ) throws -> ComponentDiscovery? {
     guard !additions.components.isEmpty || !additions.groups.isEmpty || !additions.uses.isEmpty
     else { return nil }
@@ -226,7 +215,7 @@ extension UpdateOperations {
     // authoring changes merely because they happen to appear in the composed graph.
     _ = try discover(
       destination.declaration, store: destination.store, destination: destination,
-      importPreparation: nil, allowNewIdentities: false)
+      source: .direct, allowNewIdentities: false)
     var candidate = destination.declaration
     for entry in additions.sourceDeclarations {
       if let existing = candidate.sources[entry.name] {
@@ -256,6 +245,6 @@ extension UpdateOperations {
     for use in additions.uses where !candidate.uses.contains(use) { candidate.uses.append(use) }
     return try discover(
       candidate, store: destination.store, destination: destination,
-      importPreparation: importPreparation, catalogExpectation: catalogExpectation)
+      source: source)
   }
 }

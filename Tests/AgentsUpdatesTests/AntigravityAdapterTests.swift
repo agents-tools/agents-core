@@ -102,7 +102,7 @@ struct AntigravityAdapterTests {
     #expect(try f.bytes(mcp) == installedMCP)
     #expect(try f.bytes(f.store.resolvedURL) == locked)
     _ = try UpdateOperations.withPreparedUpdate(
-      .init(operation: .remove, selections: installed.components.map(\.selection)),
+      .remove(.init(selections: installed.components.map(\.selection))),
       scope: scope, environment: f.environment
     ) { try $0.apply() }
     let remainingHooks = try f.bytes(hooks)

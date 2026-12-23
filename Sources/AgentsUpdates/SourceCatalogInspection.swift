@@ -15,7 +15,7 @@ public struct SourceCatalogInputID: Hashable, Sendable {
 }
 
 public enum SourceCatalogUnit: Sendable {
-  case skill, instruction, group, nativePlugin, componentsPlugin
+  case skill, instruction, group, hostPlugin, componentsPlugin
   case pluginMember(ComponentReferenceDeclaration)
   case importer
 }
@@ -136,12 +136,8 @@ public struct SourceCatalogInspection: Sendable, CustomReflectable {
     let preparation = CatalogPreparation(
       capture: capture, choices: choices.map(\.index), options: options, inputs: inputs)
     let additions = try preparation.additions()
-    guard
-      var discovery = try UpdateOperations.captureAddition(
-        additions, in: capture.destination, catalogExpectation: preparation.compositionExpectation)
-    else { return nil }
-    discovery.catalogPreparation = preparation
-    return discovery
+    return try UpdateOperations.captureAddition(
+      additions, in: capture.destination, source: .catalog(preparation))
   }
 
   fileprivate init(capture: CatalogCapture) {
@@ -156,7 +152,7 @@ public struct SourceCatalogInspection: Sendable, CustomReflectable {
       case .skill: unit = .skill
       case .instruction: unit = .instruction
       case .group: unit = .group
-      case .nativePlugin: unit = .nativePlugin
+      case .hostPlugin: unit = .hostPlugin
       case .componentsPlugin: unit = .componentsPlugin
       case .pluginMember(_, let selector): unit = .pluginMember(selector)
       case .importer: unit = .importer
@@ -380,7 +376,7 @@ package final class CatalogPreparation: @unchecked Sendable, CustomReflectable {
     }
     return try conversion().0
   }
-  fileprivate var compositionExpectation: CatalogCompositionExpectation {
+  var compositionExpectation: CatalogCompositionExpectation {
     .init(
       choices: choices.map { capture.catalog.choices[$0] }, skillMode: options.skillMode)
   }

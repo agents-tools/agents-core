@@ -25,7 +25,7 @@ struct ImplicitReadFootprintTests {
         .mcpServer(name: "tool", transport: .stdio(.init(executable: "./bin/tool"))),
         .command(name: "body", description: "Body", prompt: .file(.init(path: "prompts/body.md"))),
       ])
-    let request = UpdateRequest(operation: .declaration(declaration))
+    let request = ExecutionIntent.edit(.declaration(declaration))
     let report = try UpdateOperations.preview(request, scope: scope, environment: f.environment)
     let discovery = try UpdateOperations.discover(
       declaration, scope: scope, environment: f.environment)
@@ -87,15 +87,15 @@ struct ImplicitReadFootprintTests {
     let declaration = Declaration(
       agents: [.claudeCode],
       components: [
-        .plugin(name: "empty", path: "plugins/empty", source: ".", agents: [])
+        .plugin(.components(.init(name: "empty", path: "plugins/empty", source: ".", agents: [])))
       ])
     let report = try UpdateOperations.preview(
-      .init(operation: .declaration(declaration)), scope: .user, environment: f.environment)
+      .edit(.declaration(declaration)), scope: .user, environment: f.environment)
     #expect(report.readLocations.map(\.path).contains(plugin.path))
     #expect(!report.readLocations.map(\.path).contains(f.store.directory.path))
     let ownSkills = Declaration(components: [.skills(source: ".", .init(select: .all))])
     let ownReport = try UpdateOperations.preview(
-      .init(operation: .declaration(ownSkills)), scope: .user, environment: f.environment)
+      .edit(.declaration(ownSkills)), scope: .user, environment: f.environment)
     #expect(ownReport.readLocations.map(\.path).contains(f.store.directory.path))
   }
 
@@ -138,7 +138,7 @@ struct ImplicitReadFootprintTests {
       components: [
         .mcpServer(name: "supported", transport: .stdio(.init(executable: "bin/tool")))
       ])
-    let request = UpdateRequest(operation: .declaration(declaration))
+    let request = ExecutionIntent.edit(.declaration(declaration))
     let first = try UpdateOperations.preview(request, scope: .user, environment: f.environment)
     let paths = first.readLocations
     #expect(Set(paths.map(\.path)).isSuperset(of: [selected.path, support.path]))

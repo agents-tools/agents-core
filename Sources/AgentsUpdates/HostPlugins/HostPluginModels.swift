@@ -148,7 +148,7 @@ public struct HostPluginAddRequest: Equatable, Sendable {
 }
 
 public struct HostPluginAddResult: Equatable, Sendable {
-  public let declaration: HostPluginDeclaration
+  public let declaration: HostPluginSpec
   public let declarationAction: HostPluginDeclarationAction
   public let applied: Bool
   public let synced: Bool
@@ -157,7 +157,7 @@ public struct HostPluginAddResult: Equatable, Sendable {
   public let diagnostic: String?
 
   public init(
-    declaration: HostPluginDeclaration, declarationAction: HostPluginDeclarationAction,
+    declaration: HostPluginSpec, declarationAction: HostPluginDeclarationAction,
     applied: Bool, synced: Bool, expectedTargetCount: Int, syncResults: [HostPluginSyncResult],
     diagnostic: String?
   ) {
@@ -197,9 +197,9 @@ public struct HostPluginRemoveRequest: Equatable, Sendable {
 }
 
 public struct HostPluginRemoveResult: Equatable, Sendable {
-  public let declaration: HostPluginDeclaration
+  public let declaration: HostPluginSpec
   public let removedAgents: [AgentID]
-  public let remainingDeclaration: HostPluginDeclaration?
+  public let remainingDeclaration: HostPluginSpec?
   public let declarationAction: HostPluginDeclarationAction
   public let cleanup: HostPluginRemoveCleanup
   public let applied: Bool
@@ -208,8 +208,8 @@ public struct HostPluginRemoveResult: Equatable, Sendable {
   public let diagnostic: String?
 
   public init(
-    declaration: HostPluginDeclaration, removedAgents: [AgentID],
-    remainingDeclaration: HostPluginDeclaration?, declarationAction: HostPluginDeclarationAction,
+    declaration: HostPluginSpec, removedAgents: [AgentID],
+    remainingDeclaration: HostPluginSpec?, declarationAction: HostPluginDeclarationAction,
     cleanup: HostPluginRemoveCleanup, applied: Bool, expectedTargetCount: Int,
     hostResults: [HostPluginSyncResult], diagnostic: String?
   ) {

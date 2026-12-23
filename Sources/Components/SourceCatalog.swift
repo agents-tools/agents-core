@@ -28,7 +28,7 @@ package struct SourceCatalog: Sendable {
     case skill(String)
     case instruction(String)
     case group(GroupUseDeclaration)
-    case nativePlugin(ComponentDeclaration)
+    case hostPlugin(ComponentDeclaration)
     case componentsPlugin(ComponentDeclaration)
     /// One member is representable through typed kind selection and sibling exclusions.
     case pluginMember(ComponentDeclaration, ComponentReferenceDeclaration)
@@ -300,21 +300,24 @@ package struct SourceCatalog: Sendable {
           .init(profile: profile, root: view.root, document: document))
         let nativeName = proposal.packageMetadata?.name
         let native = ComponentDeclaration.plugin(
-          name: nativeName ?? alias, path: ".", source: alias, mode: .native, agents: [agent])
+          .host(
+            .init(
+              name: nativeName ?? alias, selector: .bundle(source: alias, path: "."),
+              agents: [agent])))
         if profile != .agentPluginV1 {
           try resolved(
-            .nativePlugin(native), component: native,
-            label: "Native \(agent.rawValue) registration",
+            .hostPlugin(native), component: native,
+            label: "Host \(agent.rawValue) registration",
             origin: proposal.packageMetadata?.nameLocation
               ?? .init(document: document, pointer: ""),
             unavailable: nativeName == nil
-              ? "native registration requires adapter-issued container name metadata" : nil)
+              ? "host registration requires adapter-issued container name metadata" : nil)
         }
         nativeBindings += proposal.bindings
         nativeInputs += proposal.requiredInputs
         nativeSelections += proposal.selections
         let whole = ComponentDeclaration.plugin(
-          name: alias, path: ".", source: alias, mode: .components, agents: [agent])
+          .components(.init(name: alias, path: ".", source: alias, agents: [agent])))
         try resolved(
           .componentsPlugin(whole), component: whole,
           label: "Components \(agent.rawValue) container",
@@ -330,8 +333,10 @@ package struct SourceCatalog: Sendable {
             try ResolvedLedgerCodec.bytes(LedgerPayload.reference($0)) != identity
           }
           let component = ComponentDeclaration.plugin(
-            name: alias, path: ".", source: alias, mode: .components,
-            select: [member.declaration.kind], exclude: exclusions, agents: [agent])
+            .components(
+              .init(
+                name: alias, path: ".", source: alias,
+                select: [member.declaration.kind], exclude: exclusions, agents: [agent])))
           try resolved(
             .pluginMember(component, selector), component: component,
             label: label(member.declaration.kind.rawValue, member.declaration.name ?? "member"),

@@ -387,7 +387,26 @@ package final class FileTransaction {
   package func stageResolvedLedger(
     expecting original: TargetPrecondition, producing replacement: @escaping () throws -> Data?
   ) throws {
-    let (path, evidence, security) = try request(store.resolvedURL, expecting: original)
+    try stageState(store.resolvedURL, expecting: original, producing: replacement)
+  }
+
+  package func stageCheckoutState(_ state: CheckoutState, expecting original: TargetPrecondition)
+    throws
+  {
+    try replace(store.installedStateURL, with: .data(state.encoded()), expecting: original)
+  }
+
+  package func stageCheckoutState(
+    expecting original: TargetPrecondition, producing replacement: @escaping () throws -> Data?
+  ) throws {
+    try stageState(store.installedStateURL, expecting: original, producing: replacement)
+  }
+
+  private func stageState(
+    _ url: URL, expecting original: TargetPrecondition,
+    producing replacement: @escaping () throws -> Data?
+  ) throws {
+    let (path, evidence, security) = try request(url, expecting: original)
     guard !security.isPrivate else { throw CoreError.invalidState("invalid ledger access") }
     requests.append(
       .init(
@@ -396,22 +415,28 @@ package final class FileTransaction {
   }
 
   /// The sidecar names the sealed directory inode, not the source inode or a later path lookup.
-  func stageCursorPluginReceipt(
-    at receipt: TargetPrecondition, for bundle: MaterializationTarget,
-    producing bytes: @escaping (FileObjectIdentity, String) throws -> Data
+  func stageCursorPluginReceipts(
+    at receipt: TargetPrecondition, for bundles: [MaterializationTarget],
+    producing bytes: @escaping ([FileSnapshot]) throws -> Data
   ) throws {
     let (path, evidence, security) = try request(receipt.url, expecting: receipt)
-    guard !security.isPrivate,
-      let index = requests.firstIndex(where: { $0.path == bundle.path && $0.installs })
-    else { throw CoreError.invalidState("Cursor plugin receipt requires its staged bundle") }
+    let indices = bundles.compactMap { bundle in
+      requests.firstIndex(where: { $0.path == bundle.path && $0.installs })
+    }
+    guard !security.isPrivate, indices.count == bundles.count else {
+      throw CoreError.invalidState("Cursor plugin receipt requires its staged bundle")
+    }
     requests.append(
       .init(
         path: path, evidence: evidence, source: nil, expectation: .init(),
         security: security, privateData: nil,
         deferredData: { session in
-          guard let staged = session.journal.entries[index].staged, staged.identity.isDirectory
-          else { throw CoreError.invalidState("Cursor plugin directory was not staged") }
-          return try bytes(staged.identity, staged.digest)
+          try bytes(
+            indices.map { index in
+              guard let staged = session.journal.entries[index].staged, staged.identity.isDirectory
+              else { throw CoreError.invalidState("Cursor plugin directory was not staged") }
+              return staged
+            })
         }))
   }
 
@@ -570,7 +595,8 @@ package final class FileTransaction {
       try session.checkCapabilities()
       // Capability probing may only touch missing ancestry, journal and private containers.
       if session.journal.entries.contains(where: {
-        ["state/agents.watch", "state/agents.resolved"].contains($0.path)
+        ["state/agents.watch", "state/agents.resolved", "state/cache/installed.json"].contains(
+          $0.path)
       }) {
         try SourceCache(store: store, checkpoint: checkpoint).beginWatchReferenceUpdate()
       }

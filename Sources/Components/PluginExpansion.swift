@@ -2,19 +2,102 @@ import AgentsCore
 import Foundation
 import NativeDocuments
 
+/// Borrowed producer coordinates for host inventory, valid inside the linker's read session.
+package struct HostPluginContext: Sendable, Equatable {
+  package let root: URL
+  package let sources: [String: SourceDeclaration]
+  package let snapshotRoot: URL?
+  package let gitOrigin: String?
+}
+
 extension Expansion {
   func plugin(
     _ declaration: ComponentDeclaration, context: LinkingDocument, group: String?,
     condition: DeclarationCondition, chain: [SourceSpan], position: SourceMapEntry?,
     dependencies: [SourceSnapshotID]
   ) throws {
-    guard
-      case .plugin(
-        let name, let path, let alias, let mode, let select, let exclude,
-        let agents, let authoredCondition, let authoredNative) = declaration
-    else { return }
     try linking.budget.enterReference(active: active.count + pluginDepth)
-    let componentKey = key(name, kind: .plugin, context: context, group: group)
+    let recipients = condition.recipients(
+      requested: declaration.agents ?? context.declaration.defaultAgents,
+      scope: linking.store.scope, platform: linking.platform)
+    let componentKey = key(declaration.name!, kind: .plugin, context: context, group: group)
+    if case .plugin(.host(let spec)) = declaration {
+      var view = context.view
+      var resources: [LinkedResource] = []
+      if case .bundle(let alias, let path) = spec.selector {
+        let live =
+          alias == "." && !context.producer && linking.store.scope == .project
+          && recipients.isSubset(of: [.antigravity])
+        let localInspection =
+          linking.inspectingHostPlugins
+          && (alias == "." || context.declaration.sources[alias]?.kind == .local)
+          && context.view.pin == nil
+        if !live && !localInspection {
+          let address = try linking.address(alias, in: context, chain: chain)
+          let pinKey = spec.agents.map(componentKey.forHost).first { linking.directPins[$0] != nil }
+          if pinKey == nil,
+            let selected = try linking.view(address, pin: choices[address.id])
+          {
+            view = selected
+          } else {
+            view = try selectedView(address, key: pinKey)
+          }
+          resources = [try resource(path, in: view, chain: chain)]
+        }
+      }
+      try append(
+        key: componentKey, snapshot: view.snapshot, pin: view.pin,
+        payload: .declaration(declaration), context: context, group: group,
+        condition: condition, recipients: recipients, chatGPT: false,
+        resources: resources, chain: chain, position: position,
+        dependencies: dependencies + resources.map(\.snapshot))
+      if !linking.inspectingHostPlugins, case .bundle(_, let path) = spec.selector {
+        let bundle = try PathSafety.resolvedChild(
+          base: view.directory(requiringContents: false), subpath: path)
+        for agent in recipients
+        where HostPluginSpec.usesFileTransaction(agent: agent, scope: linking.store.scope) {
+          if agent == .cursor && linking.store.scope == .project { continue }
+          let names = PluginManifestSelection.hostManifests(for: agent)
+          guard
+            let manifest = names.map({ bundle.appendingPathComponent($0) }).first(where: {
+              FileManager.default.fileExists(atPath: $0.path)
+            }), let real = PathSafety.realPath(manifest.path),
+            let root = PathSafety.realPath(view.root.path),
+            PathSafety.isContained(real, in: root),
+            let data = try TargetPrecondition.readingFile(
+              URL(fileURLWithPath: real), maximumFileBytes: LedgerLimits.standard.resourceBytes
+            ).bytes,
+            let object = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+          else {
+            throw LinkError.invalid("Missing or invalid \(agent.rawValue) plugin manifest", chain)
+          }
+          if agent == .antigravity {
+            if spec.enabled && object["disabled"] as? Bool == true {
+              throw LinkError.invalid("Antigravity manifest disables this plugin", chain)
+            }
+          } else if let id = object["name"] as? String {
+            components[components.count - 1].hostBundleIDs[agent] = id
+          }
+        }
+      }
+      if linking.inspectingHostPlugins {
+        let root = (context.view.liveRoot ?? context.view.root).appendingPathComponent(
+          context.view.discoveryPath
+        ).standardizedFileURL
+        let origin = linking.session.sourceEvidence(for: [view.snapshot]).first?.source?.url
+        if view.pin != nil {
+          for manifest in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"] {
+            _ = try view.resource(manifest, recursive: false, optional: true)
+          }
+        }
+        components[components.count - 1].hostContext = .init(
+          root: root, sources: context.declaration.sources,
+          snapshotRoot: view.pin == nil ? nil : view.root, gitOrigin: origin)
+      }
+      return
+    }
+    guard case .plugin(.components(var spec)) = declaration else { return }
+    let (path, alias, select, exclude) = (spec.path, spec.source, spec.select, spec.exclude)
     let address = try linking.address(alias, in: context, chain: chain)
     let view: SourceSnapshot
     if linking.directPins[componentKey] == nil,
@@ -26,21 +109,6 @@ extension Expansion {
     }
     let container = try view.relativePath(
       PathSafety.resolvedChild(base: view.directory(requiringContents: false), subpath: path))
-    let recipients = condition.recipients(
-      requested: agents ?? context.declaration.defaultAgents,
-      scope: linking.store.scope, platform: linking.platform)
-    if mode == .native {
-      guard recipients.count == 1, select == nil, exclude.isEmpty else {
-        throw LinkError.invalid("native plugin requires one recipient and no filters", chain)
-      }
-      try append(
-        key: componentKey, snapshot: view.snapshot, pin: view.pin,
-        payload: .declaration(declaration), context: context, group: group,
-        condition: condition, recipients: recipients, chatGPT: false,
-        resources: [resource(path, in: view, chain: chain)], chain: chain, position: position,
-        dependencies: dependencies + [view.snapshot])
-      return
-    }
     let entries = try PluginManifestSelection.entries(in: view, container: container)
     guard entries.count == 1, let (profile, document) = entries.first else {
       throw LinkError.invalid("plugin requires one supported native container manifest", chain)
@@ -66,12 +134,9 @@ extension Expansion {
       else {
         throw LinkError.invalid("native package metadata has different producer coordinates", chain)
       }
-      if authoredNative[AgentID.geminiCLI.rawValue]?["version"] == nil {
-        var native = authoredNative
-        native[AgentID.geminiCLI.rawValue, default: [:]]["version"] = .string(version)
-        effective = .plugin(
-          name: name, path: path, source: alias, mode: mode, select: select, exclude: exclude,
-          agents: agents, condition: authoredCondition, native: native)
+      if spec.native[AgentID.geminiCLI.rawValue]?["version"] == nil {
+        spec.native[AgentID.geminiCLI.rawValue, default: [:]]["version"] = .string(version)
+        effective = .plugin(.components(spec))
       }
     }
     // G's aliases are read coordinates in the already selected immutable producer tree.
@@ -256,6 +321,15 @@ extension Expansion {
 }
 
 enum PluginManifestSelection {
+  static func hostManifests(for agent: AgentID) -> [String] {
+    switch agent {
+    case .cursor: [".cursor-plugin/plugin.json", ".claude-plugin/plugin.json", "plugin.json"]
+    case .geminiCLI: ["gemini-extension.json"]
+    case .antigravity: [".antigravity-plugin/plugin.json", "plugin.json"]
+    default: []
+    }
+  }
+
   static func entries(
     in view: SourceSnapshot, container: String
   ) throws -> [(SourceImportProfile, String)] {

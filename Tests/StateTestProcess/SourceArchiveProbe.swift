@@ -26,7 +26,7 @@ func sourceArchiveProbe(
     .init { _, _ in .init(status: 200, body: bytes) },
     operation: {
       try UpdateOperations.withPreparedUpdate(
-        .init(operation: .declaration(declaration)), environment: environment,
+        .edit(.declaration(declaration)), environment: environment,
         checkpoint: checkpoint
       ) { _ = try $0.apply() }
     })

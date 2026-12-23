@@ -12,6 +12,35 @@ func planned(_ previous: Declaration, _ next: Declaration, in text: String?) thr
 
 @Suite("Declaration edit planning")
 struct EditPlanTests {
+  @Test(arguments: [(0, 1), (1, 0), (0, 2), (2, 0), (1, 2), (2, 1)])
+  func pluginShapeTransitions(from: Int, to: Int) throws {
+    let shapes = [
+      "mode: components, source: '.', path: tools",
+      "mode: host, source: '.', path: tools",
+      "mode: host, pluginId: tools@team",
+    ]
+    func manifest(_ index: Int, grouped: Bool) -> String {
+      let owner = grouped ? "groups:\n  pack:\n    " : ""
+      return "version: 1\n" + owner
+        + "components: [{kind: plugin, name: tools, agents: [cursor], \(shapes[index])}]\n"
+    }
+    for grouped in [false, true] {
+      let input = manifest(from, grouped: grouped)
+      let next = try projected(manifest(to, grouped: grouped))
+      let bytes = try #require(planned(try projected(input), next, in: input))
+      #expect(try projected(String(decoding: bytes, as: UTF8.self)) == next)
+      let doc = try document(input)
+      let edit: ManifestEdit =
+        if grouped {
+          .upsertGroup(next.groups[0])
+        } else {
+          .replaceComponent(try #require(doc.node(at: "/components/0")), with: next.components[0])
+        }
+      let change = try DocumentEditor(document: doc).prepare([edit])
+      #expect(try projected(String(decoding: change.bytes, as: UTF8.self)) == next)
+    }
+  }
+
   @Test func equivalentSpellingsAndWatchOrderPreserveEveryByte() throws {
     let body = """
       # header

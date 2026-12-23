@@ -13,7 +13,7 @@ package enum ComponentLinker {
     organization: OrganizationPolicyEvaluator = .init(chains: []),
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
-    instructionsOnly: Bool = false,
+    instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
     try withLinkedComponents(
@@ -21,7 +21,8 @@ package enum ComponentLinker {
       directPins: directPins, retaining: ledger, sourcePolicy: sourcePolicy,
       organization: organization, admitOrganization: admitOrganization,
       stagedLocalSources: stagedLocalSources, acquisitions: acquisitions,
-      instructionsOnly: instructionsOnly, budget: LinkBudget(), body)
+      instructionsOnly: instructionsOnly, inspectingHostPlugins: inspectingHostPlugins,
+      budget: LinkBudget(), body)
   }
 
   static func withLinkedComponents<T>(
@@ -32,7 +33,7 @@ package enum ComponentLinker {
     organization: OrganizationPolicyEvaluator = .init(chains: []),
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
-    instructionsOnly: Bool = false,
+    instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
     budget: LinkBudget,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
@@ -53,6 +54,7 @@ package enum ComponentLinker {
         session: session, directPins: directPins, retainedLedger: ledger,
         organization: organization, admitOrganization: admitOrganization,
         instructionsOnly: instructionsOnly, budget: budget)
+      linker.inspectingHostPlugins = inspectingHostPlugins
       let graph = try linker.solve(preserving: pins)
       return try body(graph, session)
     }
@@ -91,6 +93,7 @@ final class Linking {
   let store: StateStore
   let platform: DeclarationPlatform
   let instructionsOnly: Bool
+  var inspectingHostPlugins = false
   let session: SourceResolutionSession
   let directPins: [ComponentKey: SourceRevision]
   let retainedLedger: ResolvedLedger?

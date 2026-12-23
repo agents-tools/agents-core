@@ -4,7 +4,7 @@ import Foundation
 package struct LedgerGitPin {
   package let key: RetentionReferences.Git
   package let source: SourceDeclaration
-  package let resources: [String: LedgerResource]
+  package var resources: [String: LedgerResource]
 
   package static func collect(
     _ ledger: ResolvedLedger, roots: [String: URL], ids: Set<String>? = nil

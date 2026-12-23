@@ -16,14 +16,14 @@ struct CursorPluginGitSource: Hashable, Sendable {
     let relative = try [source.path ?? ".", path].map(PathSafety.sanitizeSubpath)
       .filter { $0 != "." }.joined(separator: "/")
     self.path = relative.isEmpty ? nil : relative
-    switch source.requirement {
-    case .branch(let value), .exact(let value), .revision(let value): ref = value
-    default: ref = nil
+    guard case .revision(let commit) = source.requirement, SourceCache.isObjectID(commit) else {
+      throw CoreError.unsupported("Cursor project registration requires a frozen Git commit.")
     }
+    ref = commit
   }
 
   static let projectLocal =
-    "Cursor project settings only accept catalog IDs or remote Git repositories; use user scope for local bundles."
+    "Cursor project plugins require a Git source or pluginId. Use --scope user for local bundles."
 }
 
 extension HostPluginLocations {

@@ -69,7 +69,7 @@ struct LifecycleCompositionTests {
     #expect(!FileManager.default.fileExists(atPath: fixture.store.cacheDirectory.path))
     _ = try fixture.apply()
     let installed = try FileHash.folderHash(fixture.root)
-    let request = UpdateRequest(operation: .restore)
+    let request = ExecutionIntent.restore()
     let a = try UpdateOperations.preview(request, environment: fixture.environment)
     let b = try UpdateOperations.preview(request, environment: fixture.environment)
     #expect(a.displayedFingerprint == b.displayedFingerprint)
@@ -200,7 +200,7 @@ extension LifecycleCompositionTests {
     var environment = fixture.environment
     environment.environment["CLAUDE_CONFIG_DIR"] = nil
     let provider = FixtureBindings()
-    let request = UpdateRequest()
+    let request = ExecutionIntent.update()
     try UpdateOperations.prepare(
       request, scope: .project, environment: environment, checkpoint: { _ in },
       provider: provider,
@@ -305,9 +305,8 @@ extension LifecycleCompositionTests {
     let before = try fixture.bytes(fixture.store.declarationURL)
     let a = try fixture.preview().displayedFingerprint
     let document = try #require(try fixture.store.loadManifest())
-    let request = UpdateRequest(
-      operation: .edit([.setDefaultAgents([.claudeCode])]),
-      expectedDeclarationDigest: document.digest)
+    let request = ExecutionIntent.edit(
+      .edits([.setDefaultAgents([.claudeCode])], expectedDeclarationDigest: document.digest))
     _ = try UpdateOperations.withPreparedUpdate(request, environment: fixture.environment) {
       try $0.apply()
     }
@@ -429,7 +428,7 @@ extension LifecycleCompositionTests {
     let target = try FileHash.folderHash(fixture.target())
     var edited = Data()
     try UpdateOperations.withPreparedUpdate(
-      UpdateRequest(kinds: [.skills]), environment: fixture.environment
+      ExecutionIntent.update(.init(kinds: [.skills])), environment: fixture.environment
     ) { prepared in
       edited = Data(
         authored.replacingOccurrences(of: "patterns: [build]", with: "patterns: [cache]").utf8)

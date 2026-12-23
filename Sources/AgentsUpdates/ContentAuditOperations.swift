@@ -53,11 +53,13 @@ public enum ContentAuditOperations {
     let stateLocations =
       [state]
       + [
-        "agents.resolved", ".agents.lock", "transaction.json", "transaction.new",
+        "agents.resolved", "cache/installed.json", ".agents.lock", "transaction.json",
+        "transaction.new",
         "watch-refs.pending",
       ].map { state + "/" + $0 }
     do {
-      return try store.withContentAuditLedger(root: tree.directory) { ledger in
+      return try store.withContentAuditLedger(root: tree.directory) { portable in
+        let ledger = try store.readCheckoutState()?.appliedLedger ?? portable
         var inspection = ContentAuditInspection(
           profile: profile, tree: tree, store: store, ledger: ledger,
           checkRecordedContent: selected == nil)
@@ -335,8 +337,7 @@ struct ContentAuditInspection {
       destination = try SourceCache.artifactContentLocation(digest: artifact.digest)
         .resolve(roots: roots)
     } else {
-      destination = try ArtifactAggregation.resourceDestination(
-        skill.resourceID, ledger: ledger, store: store, roots: roots)
+      destination = try ledger.resourceDestination(skill.resourceID, store: store, roots: roots)
     }
     guard let target = ContentAuditProfile.relative(destination, to: profile.root), target != "."
     else {

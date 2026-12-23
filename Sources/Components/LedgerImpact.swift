@@ -2,6 +2,13 @@ import AgentsCore
 import AgentsInstructions
 import Foundation
 
+extension LedgerComponent {
+  package func isHostPlugin(for agents: Set<AgentID>) -> Bool {
+    kind == "plugin" && payload.object?["mode"]?.text == "host"
+      && !agents.isDisjoint(with: recipients)
+  }
+}
+
 /// Selection and protection are projections of the recorded graph, never of mutable producers.
 package struct LedgerImpact {
   package static func identity(
@@ -66,9 +73,15 @@ package struct LedgerImpact {
 
   package init(
     ledger: ResolvedLedger, roots: [String: URL], kinds: Set<DeclaredComponentKind>,
-    names: Set<String>, updating: Bool, selectedIdentities: Set<String>? = nil
+    names: Set<String>, updating: Bool, selectedIdentities: Set<String>? = nil,
+    hostAgents: Set<AgentID>? = nil
   ) throws {
     func explicitlySelected(_ c: LedgerComponent) -> Bool {
+      // A shared revision stays pinned while any recipient is outside the update.
+      if let hostAgents {
+        return c.isHostPlugin(for: hostAgents) && hostAgents.isSuperset(of: c.recipients)
+          && (names.isEmpty || names.contains(c.name))
+      }
       if let selectedIdentities {
         return (try? Self.identity(c, ledger: ledger, roots: roots)).map(
           selectedIdentities.contains) == true
@@ -140,6 +153,8 @@ package struct LedgerImpact {
             }
           }
         }
+      } else if c.kind == "plugin", c.payload.object?["mode"]?.text == "host" {
+        for agent in c.recipients { direct[key.forHost(agent)] = pin }
       } else {
         direct[key] = pin
       }
@@ -151,7 +166,7 @@ package struct LedgerImpact {
   package static func requireProtected(
     previous: ResolvedLedger, next: ResolvedLedger, kinds: Set<DeclaredComponentKind>,
     names: Set<String> = [], roots: [String: URL], selectedIdentities: Set<String>? = nil,
-    retargetedInstructions: Set<String> = []
+    hostAgents: Set<AgentID>? = nil, retargetedInstructions: Set<String> = []
   ) throws {
     struct Projection: Encodable {
       let component: LedgerComponent
@@ -164,6 +179,7 @@ package struct LedgerImpact {
         ledger.occurrences.filter { occurrence in
           guard let component = ledger.components[occurrence.component], component.kind == "plugin"
           else { return false }
+          if let hostAgents, !component.isHostPlugin(for: hostAgents) { return false }
           if let selectedIdentities {
             return try selectedIdentities.contains(
               identity(component, ledger: ledger, roots: roots))
@@ -178,8 +194,21 @@ package struct LedgerImpact {
         let retargeted =
           try c.kind == "instructions" && !c.chatGPT
           && retargetedInstructions.contains(identity(c, ledger: ledger, roots: roots))
-        let selected = try selectedIdentities.map {
-          try $0.contains(identity(c, ledger: ledger, roots: roots))
+        let selected: Bool?
+        if let hostAgents {
+          if c.isHostPlugin(for: hostAgents), names.isEmpty || names.contains(c.name) {
+            c.recipients.removeAll(where: hostAgents.contains)
+            if c.recipients.isEmpty { continue }
+            var fields = c.payload.object!
+            fields["agents"] = .init(array: c.recipients.map { .init($0.rawValue) })
+            if !c.recipients.contains(.claudeCode) { fields["claudeScope"] = nil }
+            c.payload = .init(object: fields)
+          }
+          selected = false
+        } else {
+          selected = try selectedIdentities.map {
+            try $0.contains(identity(c, ledger: ledger, roots: roots))
+          }
         }
         guard
           selected == false

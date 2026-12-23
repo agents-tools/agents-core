@@ -377,7 +377,7 @@ struct SourceAccessTests {
             _ = try UpdateOperations.restore(environment: fixture.environment)
             #expect(try Data(contentsOf: representation) != sealed)
             let report = try UpdateOperations.preview(
-              .init(operation: .update), environment: fixture.environment)
+              .update(), environment: fixture.environment)
             #expect(report.archiveRepresentationChanges?.count == 1)
           }
         })
@@ -409,7 +409,7 @@ struct SourceAccessTests {
       .init { _, _ in .init(status: 200, body: archive) },
       operation: {
         try UpdateOperations.withPreparedUpdate(
-          .init(operation: .declaration(declaration)), environment: fixture.environment
+          .edit(.declaration(declaration)), environment: fixture.environment
         ) { _ = try $0.apply() }
       })
     let destination = fixture.environment.projectDirectory.appendingPathComponent("AGENTS.md")
@@ -434,7 +434,7 @@ struct SourceAccessTests {
     let entry = try fixture.recoveryEntry(archive)
     let other = try fixture.copyLock(sameHome: true)
     _ = try UpdateOperations.restore(environment: other, offline: true)
-    let remove = UpdateRequest(operation: .declaration(Declaration()))
+    let remove = ExecutionIntent.edit(.declaration(Declaration()))
     try UpdateOperations.withPreparedUpdate(remove, environment: fixture.environment) {
       _ = try $0.apply()
     }
@@ -558,9 +558,9 @@ private struct ArchiveSourceFixture: Sendable {
     environment.projectDirectory.appendingPathComponent(".agents/skills/demo/SKILL.md")
   }
 
-  func request(_ mode: InstallMode) -> UpdateRequest {
-    .init(
-      operation: .declaration(
+  func request(_ mode: InstallMode) -> ExecutionIntent {
+    .edit(
+      .declaration(
         Declaration(
           agents: [.codex], sources: ["fixture": source],
           skills: ["fixture": .init(select: .names(["demo"]), mode: mode)])))

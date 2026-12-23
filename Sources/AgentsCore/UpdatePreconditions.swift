@@ -94,11 +94,19 @@ package protocol PreparedEvidence {
 /// State bytes and presence belong to the same generation as the rendered targets.
 package struct StatePrecondition: PreparedEvidence {
   private let parent: PathIdentity.Parent
+  private let installed: (url: URL, evidence: TargetPrecondition, bytes: Data?)
   private let files: [(url: URL, evidence: TargetPrecondition, bytes: Data?)]
 
   package init(store: StateStore) throws {
     let parent = try PathIdentity.Parent(store.directory)
     self.parent = parent
+    let url = store.installedStateURL
+    let cache = try store.openDirectoryIfPresent()?.directory("cache")
+    let capture = try TargetPrecondition.readingFile(
+      url, identity: PathIdentity(url), parent: cache,
+      maximumFileBytes: LedgerLimits.standard.encodedBytes)
+    installed = (url, capture.evidence, capture.bytes)
+    try installed.evidence.validate()
     let inputs = try [store.declarationURL, store.resolvedURL, store.watchURL].map {
       ($0, try PathIdentity($0, parent: parent))
     }
@@ -119,6 +127,7 @@ package struct StatePrecondition: PreparedEvidence {
   }
 
   private func file(for url: URL) throws -> (url: URL, evidence: TargetPrecondition, bytes: Data?) {
+    if url == installed.url { return installed }
     guard let file = files.first(where: { $0.url.path == url.standardizedFileURL.path }) else {
       throw CoreError.invalidState("state precondition does not include target")
     }
@@ -126,6 +135,7 @@ package struct StatePrecondition: PreparedEvidence {
   }
 
   package func validate(excludingTargets targets: Set<String> = []) throws {
+    try installed.evidence.validate(excludingTargets: targets)
     let selected = files.filter { !targets.contains($0.url.standardizedFileURL.path) }
     guard let first = selected.first else { return }
     let directory =
@@ -158,6 +168,18 @@ package struct TargetPrecondition: Sendable, PreparedEvidence {
   private let pinStore: StateStore?
   private(set) var access: TargetAccessPrecondition?
   package var exists: Bool { snapshot != nil }
+  package var isSymbolicLink: Bool { snapshot?.identity.kind == S_IFLNK }
+  package var isDirectory: Bool { snapshot?.identity.isDirectory == true }
+
+  package func matchesDirectory(hash: String, executableFlags: [String: Bool]) throws -> Bool {
+    guard isDirectory else { return false }
+    let parent = try DirectoryHandle(at: physicalURL.deletingLastPathComponent())
+    let observed = try FileSnapshot.capture(url.lastPathComponent, from: parent)
+    guard observed.snapshot == snapshot else {
+      throw CoreError.invalidState("installed directory changed during inspection")
+    }
+    return "sha256:" + observed.contentHash == hash && observed.executableFlags == executableFlags
+  }
 
   var physicalURL: URL {
     url.deletingLastPathComponent().resolvingSymlinksInPath().appendingPathComponent(

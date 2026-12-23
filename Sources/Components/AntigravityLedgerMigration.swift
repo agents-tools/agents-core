@@ -132,7 +132,9 @@ package struct AntigravityLedgerMigration {
     return old == new
   }
 
-  package func onlyRepresentationChanged(previous: ResolvedLedger, sealed: ResolvedLedger) -> Bool {
+  package func onlyRepresentationChanged(
+    previous: ResolvedLedger, sealed: ResolvedLedger, deployed: ResolvedLedger
+  ) -> Bool {
     guard !oldToNew.isEmpty else { return false }
     var comparison = sealed
     let owners = Dictionary(uniqueKeysWithValues: oldToNew.map { ($0.value, $0.key) })
@@ -170,16 +172,17 @@ package struct AntigravityLedgerMigration {
         owners[$0] ?? $0
       }
     }
-    comparison.nativeAuthorities = previous.nativeAuthorities
+    comparison.nativeAuthorities = nil
     // Private array deployments are recorded by aggregation after lowerings are sealed.
     let privateDeployments = Set(
-      (previous.nativeAuthorities ?? []).flatMap(\.regions).flatMap { region in
+      (deployed.nativeAuthorities ?? []).flatMap(\.regions).flatMap { region in
         region.path.contains {
           if case .position(_, .privateArray) = $0 { return true }
           return false
         } ? region.deployments : []
       })
     var baseline = previous
+    baseline.nativeAuthorities = nil
     baseline.deployments.removeAll { privateDeployments.contains($0.id) }
     for index in baseline.lowerings.indices {
       baseline.lowerings[index].deployments.removeAll(where: privateDeployments.contains)

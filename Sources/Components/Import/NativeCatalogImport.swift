@@ -154,7 +154,7 @@ enum NativeCatalogImport {
           producerIdentity: name))
       NativeImportInput.emit(
         .plugin(
-          name: name, path: ".", source: alias, mode: .components, agents: [.claudeCode]),
+          .components(.init(name: name, path: ".", source: alias, agents: [.claudeCode]))),
         selector: .plugin(name: name), origin: origin, container: root, profile: input.profile,
         into: &diagnostics)
     }

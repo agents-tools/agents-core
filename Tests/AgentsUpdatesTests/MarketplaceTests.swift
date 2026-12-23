@@ -410,7 +410,7 @@ private final class MarketplaceFixture {
   /// Exercises the archive owner's integration contract with an independently written fixture.
   func importRequest(
     _ package: VerifiedMarketplacePackage, as name: String = "starter", in project: Project
-  ) throws -> UpdateRequest {
+  ) throws -> ExecutionIntent {
     let archive = try decode(package.archive)
     let coordinate = try MarketplaceCoordinate(package: archive.package, version: archive.version)
     guard coordinate == package.release.coordinate else {
@@ -462,9 +462,8 @@ private final class MarketplaceFixture {
     }
     let document = try project.store.loadManifest()
     return try package.bindingImport(
-      UpdateRequest(
-        operation: .declaration(declaration),
-        expectedDeclarationDigest: document?.digest ?? "absent"),
+      ExecutionIntent.edit(
+        .declaration(declaration, expectedDeclarationDigest: document?.digest ?? "absent")),
       as: name, sourceAliases: [alias])
   }
 

@@ -83,6 +83,42 @@ package final class SkillLifecycle {
     return selected
   }
 
+  package static func ownsSkill(
+    _ deployment: LedgerDeployment, in ledger: ResolvedLedger,
+    evidence: TargetPrecondition, store: StateStore, roots: [String: URL]
+  ) throws -> Bool {
+    guard let lowering = ledger.lowerings.first(where: { $0.deployments.contains(deployment.id) }),
+      let id = lowering.resources.first, let resource = ledger.resources[id]
+    else { return false }
+    switch lowering.layout.object?["mode"]?.text {
+    case "edit", "link":
+      guard evidence.isSymbolicLink else { return false }
+      return try PathSafety.matchesSymbolicLink(
+        at: evidence.url, destination: ledger.resourceDestination(id, store: store, roots: roots))
+    case "copy":
+      let flags = Dictionary(
+        uniqueKeysWithValues: resource.entries.filter { $0.kind == .file }.map {
+          ($0.path, $0.executable)
+        })
+      return try evidence.matchesDirectory(hash: resource.hash, executableFlags: flags)
+    default: return false
+    }
+  }
+
+  package static func retiredStatus(
+    _ deployment: LedgerDeployment, at url: URL, state: CheckoutState, store: StateStore,
+    roots: [String: URL]
+  ) throws -> String? {
+    let capture = try TargetPrecondition(url)
+    guard capture.exists else { return nil }
+    guard !state.driftedOrphans.contains(where: { $0.path == url.path }),
+      try ownsSkill(
+        deployment, in: state.appliedLedger, evidence: capture, store: store, roots: roots)
+    else { return "drifted-orphan" }
+    guard capture.isSymbolicLink else { return "stale-managed-entry" }
+    return FileManager.default.fileExists(atPath: url.path) ? "stale-link" : "stale-broken-link"
+  }
+
   package static func installationTargets(_ ledger: ResolvedLedger, store: StateStore) throws
     -> [String: SkillInstallationTarget]
   {
@@ -117,7 +153,12 @@ package final class SkillLifecycle {
           onPendingRecovery: onPendingRecovery, installations: Array(targets.values)
         ) {
           let ledger = try store.readLedger()
-          let required = try installationTargets(ledger, store: store)
+          var required = try installationTargets(ledger, store: store)
+          if let applied = try store.readCheckoutState()?.appliedLedger {
+            required.merge(
+              try installationTargets(applied, store: store),
+              uniquingKeysWith: { first, _ in first })
+          }
           guard Set(required.keys).isSubset(of: Set(targets.keys)) else {
             throw RequiredInstallations(targets: required)
           }

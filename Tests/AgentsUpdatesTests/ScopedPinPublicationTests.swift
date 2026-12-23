@@ -47,7 +47,7 @@ struct ScopedPinPublicationTests {
     #expect(throws: CoreError.transactionRecovered(store.directory.path)) {
       try store.withLock {}
     }
-    try UpdateOperations.withPreparedUpdate(.init(operation: .restore), environment: environment) {
+    try UpdateOperations.withPreparedUpdate(.restore(), environment: environment) {
       _ = try $0.apply()
     }
     #expect(try Data(contentsOf: destination.appendingPathComponent("instructions.md")) == payload)
@@ -75,7 +75,7 @@ extension ScopedPinPublicationTests {
       try file.truncate(atOffset: UInt64(limits.resourceBytes) + 1)
       try file.close()
       let filtered = try UpdateOperations.preview(
-        .init(kinds: [.instructions]), environment: fixture.environment)
+        .update(.init(kinds: [.instructions])), environment: fixture.environment)
       #expect(!filtered.hasChanges)
       #expect(FileManager.default.fileExists(atPath: old.path))
       let preview = try fixture.preview()
@@ -96,7 +96,7 @@ extension ScopedPinPublicationTests {
     #expect(healthy.displayedFingerprint != preview.displayedFingerprint)
 
     try FileManager.default.removeItem(at: root)
-    let missing = UpdateRequest(operation: .restore, offline: true)
+    let missing = ExecutionIntent.restore(offline: true)
     let restore = try UpdateOperations.preview(missing, environment: fixture.environment)
     #expect(restore.hasChanges)
     try UpdateOperations.withPreparedUpdate(missing, environment: fixture.environment) {
@@ -127,7 +127,7 @@ extension ScopedPinPublicationTests {
     let installed = try FileSnapshot.read(at: target)
     try fixture.write("---\nname: live\ndescription: live\n---\n\nnew\n", to: skill)
     try fixture.advance()
-    let request = UpdateRequest(kinds: [.instructions])
+    let request = ExecutionIntent.update(.init(kinds: [.instructions]))
     let preview = try UpdateOperations.preview(request, environment: fixture.environment)
     try UpdateOperations.withPreparedUpdate(request, environment: fixture.environment) {
       _ = try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)
@@ -207,7 +207,7 @@ extension ScopedPinPublicationTests {
     let resource = try #require(ledger.resources.values.first { $0.path == "skills/demo" })
     #expect(resource.support.isEmpty)
     #expect(resource.entries.contains { $0.path == "guide" && $0.link == "README.md" })
-    let request = UpdateRequest(operation: .restore, offline: true)
+    let request = ExecutionIntent.restore(offline: true)
     #expect(!(try UpdateOperations.preview(request, environment: f.environment)).hasChanges)
     let source = SourceDeclaration(kind: .local, location: f.repo.path)
     let pin = SourceCache(store: f.store).materializedURL(
@@ -249,7 +249,7 @@ extension ScopedPinPublicationTests {
       kind: .git, source: "source", path: "skills/demo", hash: captured.hash,
       entries: captured.entries, support: captured.support)
     try f.store.save(declaration: Declaration(), ledger: ledger)
-    let request = UpdateRequest(operation: .restore, offline: true)
+    let request = ExecutionIntent.restore(offline: true)
     do {
       _ = try UpdateOperations.preview(request, environment: f.environment)
       Issue.record("Accepted ref-dependent support with only coordinate evidence")
@@ -309,7 +309,7 @@ extension ScopedPinPublicationTests {
       entries: [.init(path: ".", kind: .file, executable: false, byteCount: bytes.count)])
     try fixture.store.save(declaration: Declaration(), ledger: ledger)
     try fixture.git(["tag", "-d", "legacy-release"])
-    let request = UpdateRequest(operation: .restore, offline: true)
+    let request = ExecutionIntent.restore(offline: true)
     #expect(throws: CoreError.self) {
       try UpdateOperations.preview(request, environment: fixture.environment)
     }
@@ -350,13 +350,12 @@ extension ScopedPinPublicationTests {
           ],
         instructions: .init(agents: [.codex], sections: sections))
     }
-    let establish = UpdateRequest(operation: .declaration(declaration(["fixture:rules"])))
+    let establish = ExecutionIntent.edit(.declaration(declaration(["fixture:rules"])))
     try UpdateOperations.withPreparedUpdate(establish, environment: f.environment) {
       _ = try $0.apply()
     }
     let pinnedBefore = try FileSnapshot.read(at: pin)
-    let grow = UpdateRequest(
-      operation: .declaration(declaration(["fixture:rules", "fixture:more"])))
+    let grow = ExecutionIntent.edit(.declaration(declaration(["fixture:rules", "fixture:more"])))
     do {
       _ = try UpdateOperations.preview(grow, environment: f.environment)
       Issue.record("A pin with an editable descendant was allowed to grow")
@@ -364,7 +363,7 @@ extension ScopedPinPublicationTests {
       #expect(error.description.contains("overlaps live edit source"))
     }
     #expect(try FileSnapshot.read(at: pin) == pinnedBefore)
-    let retire = UpdateRequest(operation: .declaration(declaration([])))
+    let retire = ExecutionIntent.edit(.declaration(declaration([])))
     try UpdateOperations.withPreparedUpdate(retire, environment: f.environment) {
       _ = try $0.apply()
     }
@@ -402,7 +401,7 @@ extension ScopedPinPublicationTests {
         as? NSNumber == mode)
     do {
       _ = try UpdateOperations.preview(
-        .init(operation: .restore, offline: true), environment: f.environment)
+        .restore(offline: true), environment: f.environment)
       Issue.record("Replayed modified support bytes")
     } catch let error as CoreError {
       #expect(error.description.contains("shared/run.sh"))

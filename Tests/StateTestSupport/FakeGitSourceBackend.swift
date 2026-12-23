@@ -115,6 +115,12 @@ package final class FakeGitSourceBackend: GitSourceBackend {
     }
   }
 
+  package func publish(_ directory: URL, as remote: String) {
+    graph.repositories.withLock { repositories in
+      repositories[remote] = repositories[Self.localKey(directory)]
+    }
+  }
+
   package func head(_ directory: URL, ref: String? = nil) throws -> String {
     try repository(Self.localKey(directory)) { repository in
       let reference = ref ?? "refs/heads/" + repository.head

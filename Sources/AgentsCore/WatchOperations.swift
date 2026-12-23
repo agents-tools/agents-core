@@ -465,7 +465,9 @@ public struct WatchOperations: Sendable {
     try transaction.replace(
       store.watchURL, with: .data(StateStore.encode(watch)),
       expecting: baseline.evidence(for: store.watchURL))
-    var references = try RetentionReferences(ledger: lock, roots: store.ledgerRoots)
+    var references = try RetentionReferences(
+      ledger: lock, roots: store.ledgerRoots,
+      applied: store.readCheckoutState(prepared: baseline)?.appliedLedger)
     try references.include(watch: watch)
     try SourceCache(store: store).prune(references: references, transaction: transaction)
     try transaction.commit()

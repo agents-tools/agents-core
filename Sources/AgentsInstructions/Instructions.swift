@@ -225,21 +225,15 @@ public enum Instructions {
     return nil
   }
 
-  /// Removes a Claude file's managed block and its adjacent separating blanks, retaining other
-  /// bytes except trailing blank lines and the final line ending, which become a single LF.
+  /// Preserve the original line endings and whitespace of every surrounding line.
   static func removeBlock(from bytes: Data) throws -> (bytes: Data, hasCustomContent: Bool) {
     let document = try MarkdownDocument(bytes: bytes)
     guard let block = try document.managedBlock() else {
       return (bytes, !document.lines.isEmpty)
     }
-    var lower = block.lowerBound
-    var upper = block.upperBound
-    if lower > 0, document.lines[lower - 1].isBlank { lower -= 1 }
-    if upper < document.lines.count, document.lines[upper].isBlank { upper += 1 }
-    var custom = Array(document.lines[..<lower]) + Array(document.lines[upper...])
-    while custom.last?.isBlank == true { custom.removeLast() }
-    var output = custom.dropLast().map(\.raw).joined()
-    if let last = custom.last { output += last.text + "\n" }
+    var suffix = document.lines[block.upperBound...]
+    if suffix.first?.raw == "\n" { suffix = suffix.dropFirst() }
+    let output = (document.lines[..<block.lowerBound] + suffix).map(\.raw).joined()
     try validateAssembly(output, expected: nil)
     return (document.byteOrderMark + Data(output.utf8), !output.isEmpty)
   }

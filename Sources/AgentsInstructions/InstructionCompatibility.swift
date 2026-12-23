@@ -48,17 +48,42 @@ package enum InstructionCompatibility {
     }
   }
 
-  package static func obsolete(_ deployment: LedgerDeployment, before: Data?) throws -> Data? {
-    guard let before else { return nil }
+  private static func drift(_ deployment: LedgerDeployment, in bytes: Data) throws
+    -> InstructionDrift
+  {
     switch deployment.ownership {
     case .generated:
-      return Instructions.hash(before) == deployment.expectedHash ? nil : before
+      return Instructions.hash(bytes) == deployment.expectedHash ? .clean : .drifted
     case .importBlock:
-      let edit = try Instructions.removeBlock(from: before)
-      return deployment.created && !edit.hasCustomContent ? nil : edit.bytes
+      return try Instructions.detectDrift(in: bytes, lockedBlockHash: deployment.expectedHash)
     case .ownedValues:
       throw CoreError.invalidState("structured ownership requires its locked document format")
     }
+  }
+
+  package static func retiredStatus(
+    _ deployment: LedgerDeployment, at file: URL, state: CheckoutState
+  ) -> String? {
+    do {
+      guard let bytes = try TargetPrecondition.readingFile(file).bytes else { return nil }
+      if state.driftedOrphans.contains(where: { $0.path == file.path }) { return "drifted-orphan" }
+      switch try drift(deployment, in: bytes) {
+      case .missing: return nil
+      case .drifted: return "drifted-orphan"
+      case .clean:
+        return deployment.ownership == .importBlock ? "stale-managed-region" : "stale-managed-entry"
+      }
+    } catch {
+      return "drifted-orphan"
+    }
+  }
+
+  package static func obsolete(_ deployment: LedgerDeployment, before: Data?) throws -> Data? {
+    guard let before else { return nil }
+    guard try drift(deployment, in: before) == .clean else { return before }
+    guard deployment.ownership == .importBlock else { return nil }
+    let edit = try Instructions.removeBlock(from: before)
+    return deployment.created && !edit.hasCustomContent ? nil : edit.bytes
   }
 
   package static func renderPrompt(

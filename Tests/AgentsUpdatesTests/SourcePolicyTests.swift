@@ -115,7 +115,7 @@ struct SourcePolicyTests {
       kind: .git, location: "ssh://git@CODE.invalid/Team/repository.git")
     let declaration = Declaration(
       sources: ["demo": source], skills: ["demo": .init(select: .names(["item"]))])
-    let operation = UpdateRequest(operation: .declaration(declaration))
+    let operation = ExecutionIntent.edit(.declaration(declaration))
     let before = try f.snapshot()
     do {
       _ = try UpdateOperations.preview(operation, environment: f.environment)
@@ -232,7 +232,7 @@ struct SourcePolicyTests {
         )
       ])
     _ = try UpdateOperations.withPreparedUpdate(
-      UpdateRequest(operation: .declaration(declaration)), environment: publisher.environment
+      ExecutionIntent.edit(.declaration(declaration)), environment: publisher.environment
     ) { try $0.apply() }
     let published = try UpdateOperations.inspect(environment: publisher.environment)
     let package = BundlePackage(name: "resource-server", version: "1.0.0")

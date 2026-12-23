@@ -44,7 +44,7 @@
                 - {type: http, url: "\(transport.origin)/lost", timeout: 2}
             """)
           _ = try await fixture.enable()
-          let req = UpdateRequest(operation: .edit([.setDefaultAgents([.codex])]))
+          let req = ExecutionIntent.edit(.edits([.setDefaultAgents([.codex])]))
           let review = try UpdateOperations.previewLifecycle(
             req, intent: .install, environment: environment)
           #expect(!fixture.exists(transport.path("pre-hit")))

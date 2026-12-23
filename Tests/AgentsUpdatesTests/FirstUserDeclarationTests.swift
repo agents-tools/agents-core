@@ -21,7 +21,7 @@ struct FirstUserDeclarationTests {
     declaration.components.append(
       .mcpServer(
         name: "documentation", transport: .stdio(.init(executable: "fixture-command"))))
-    let request = UpdateRequest(operation: .declaration(declaration))
+    let request = ExecutionIntent.edit(.declaration(declaration))
     let before = try FileHash.folderHash(root)
     let preview = try UpdateOperations.preview(request, scope: .user, environment: environment)
     #expect(try FileHash.folderHash(root) == before)

@@ -33,27 +33,32 @@ struct MaterializedPinPlan: PreparedEvidence {
   var createsPins: Bool { decisions.contains { $0.action == .create } }
 
   init(
-    request: UpdateRequest, previous: ResolvedLedger, next: ResolvedLedger, store: StateStore,
-    roots: [String: URL], snapshotRoots: [String: URL], workspace: URL
+    selection: ResolvedSelection, restoring: Bool, previous: ResolvedLedger, next: ResolvedLedger,
+    deployed: ResolvedLedger, applied: ResolvedLedger, store: StateStore,
+    roots: [String: URL], snapshotRoots: [String: URL], workspace: URL, watch: WatchState
   ) throws {
     let cache = SourceCache(store: store)
-    let prior = try LedgerGitPin.collect(previous, roots: roots)
+    let locked = try LedgerGitPin.collect(previous, roots: roots)
+    let prior = try locked.merging(
+      LedgerGitPin.collect(deployed, roots: roots), uniquingKeysWith: { first, _ in first })
+    let protected = try LedgerGitPin.collect(applied, roots: roots)
     let candidate = try LedgerGitPin.collect(next, roots: roots)
-    let filtered =
-      request.kinds != nil || !request.names.isEmpty || request.selectedIdentities != nil
-    let restoring: Bool = if case .restore = request.operation { true } else { false }
+    var watched = RetentionReferences()
+    try watched.include(watch: watch)
+    var snapshotRoots = snapshotRoots
+    let filtered = selection.isFiltered
     let maintainsCache = !filtered && !restoring
-    let before = try RetentionReferences(ledger: previous, roots: roots)
-    let after = try RetentionReferences(ledger: next, roots: roots)
+    let before = try RetentionReferences(ledger: previous, roots: roots, applied: deployed)
+    let after = try RetentionReferences(ledger: next, roots: roots, applied: applied)
     let directories = (before.live + after.live).sorted { $0.path < $1.path }
     let aliases = (before.liveAliases + after.liveAliases).sorted { $0.path < $1.path }
-    let selected = try Self.selectedResources(request, in: next, roots: roots)
-      .union(Self.selectedResources(request, in: previous, roots: roots))
+    let selected = try Self.selectedResources(selection, in: next, roots: roots)
+      .union(Self.selectedResources(selection, in: previous, roots: roots))
     let relevant = Set(candidate.keys).union(prior.keys).filter { key in
       guard filtered else { return candidate[key] != nil || maintainsCache }
       if let nextPin = candidate[key],
         nextPin.resources.keys.contains(where: {
-          prior[key]?.resources[$0] == nil
+          locked[key]?.resources[$0] == nil
         })
       {
         return true
@@ -131,14 +136,33 @@ struct MaterializedPinPlan: PreparedEvidence {
       "cache/materialized/" + url.deletingLastPathComponent().lastPathComponent + "/"
         + url.lastPathComponent
     }
-    var seen = Set<String>()
+    let watchPaths = Set(
+      watched.protectedGitRefs.map {
+        logical(cache.materializedURL(sourceID: $0.source, revision: $0.revision))
+      })
+    var seen = watchPaths
     for key in sorted {
       let url =
         try cache.existingPinnedTree(sourceID: key.source, revision: key.revision)
         ?? cache.materializedURL(sourceID: key.source, revision: key.revision)
       let path = logical(url)
       seen.insert(path)
-      try record(url, logicalPath: path, pin: candidate[key], allowShrink: maintainsCache)
+      guard var pin = candidate[key] else {
+        if protected[key] == nil && !watchPaths.contains(path) {
+          try record(url, logicalPath: path, pin: nil, allowShrink: false)
+        }
+        continue
+      }
+      if let retained = protected[key], FileManager.default.fileExists(atPath: url.path) {
+        for (id, resource) in retained.resources where pin.resources[id] == nil {
+          try retained.verify(
+            resource, in: url, authenticatingSupportFrom: nil, uncoveredSupport: [])
+          snapshotRoots[id] = url
+          pin.resources[id] = resource
+        }
+      }
+      try record(
+        url, logicalPath: path, pin: pin, allowShrink: maintainsCache && !watchPaths.contains(path))
     }
     if maintainsCache {
       for url in try cache.existingMaterializedPins() where !seen.contains(logical(url)) {
@@ -152,11 +176,12 @@ struct MaterializedPinPlan: PreparedEvidence {
   }
 
   private static func selectedResources(
-    _ request: UpdateRequest, in ledger: ResolvedLedger, roots: [String: URL]
+    _ selection: ResolvedSelection, in ledger: ResolvedLedger, roots: [String: URL]
   ) throws -> Set<String> {
     let direct = try Set(
       ledger.components.compactMap { id, component -> String? in
-        if let identities = request.selectedIdentities {
+        if let agents = selection.hostAgents, !component.isHostPlugin(for: agents) { return nil }
+        if let identities = selection.selectedIdentities {
           return try identities.contains(
             LedgerImpact.identity(component, ledger: ledger, roots: roots))
             ? id : nil
@@ -164,8 +189,8 @@ struct MaterializedPinPlan: PreparedEvidence {
         let name =
           component.kind == "skills" ? PathSafety.sanitizeName(component.name) : component.name
         let kind = DeclaredComponentKind(rawValue: component.kind)!
-        return (request.kinds?.contains(kind) ?? true)
-          && (request.names.isEmpty || request.names.contains(name)) ? id : nil
+        return (selection.kinds?.contains(kind) ?? true)
+          && (selection.names.isEmpty || selection.names.contains(name)) ? id : nil
       })
     let parents = Set(
       ledger.occurrences.filter {

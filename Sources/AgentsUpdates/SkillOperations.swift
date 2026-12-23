@@ -142,12 +142,14 @@ extension SkillOperations {
             select: options.all ? .all : .names(names), agents: options.agents, mode: options.mode))
       )
     }
-    var request = UpdateRequest(
-      operation: .declaration(next), kinds: [.skills], names: names,
-      expectedDeclarationDigest: digest)
-    if automatic {
-      request.automaticSkill = (id, available[0].name)
-    }
+    let filter = ExecutionFilter(kinds: [.skills], names: names)
+    let request: ExecutionIntent =
+      automatic
+      ? .edit(
+        .init(
+          payload: .automaticSkill(next, digest: digest, source: id, name: available[0].name),
+          filter: filter))
+      : .edit(.declaration(next, expectedDeclarationDigest: digest, filter: filter))
     return try UpdateOperations.withDomainUpdate(
       request, scope: options.scope, environment: options.environment, checkpoint: checkpoint,
       acquisitions: acquisitions
@@ -164,7 +166,7 @@ extension SkillOperations {
     beforeApply: (([UpdateResult]) throws -> Void)? = nil
   ) throws -> [UpdateResult] {
     do {
-      let request = UpdateRequest(kinds: [.skills], names: skillNames)
+      let request = ExecutionIntent.update(.init(kinds: [.skills], names: skillNames))
       if !apply {
         return try UpdateOperations.preview(request, scope: scope, environment: environment).skills
       }
@@ -189,7 +191,7 @@ extension SkillOperations {
     scope: InstallScope = .project, environment: RuntimeEnvironment = RuntimeEnvironment()
   ) throws -> ResolvedInstallReport {
     try UpdateOperations.withDomainUpdate(
-      UpdateRequest(operation: .restore, kinds: [.skills]), scope: scope, environment: environment
+      ExecutionIntent.restore(.init(kinds: [.skills])), scope: scope, environment: environment
     ) {
       ResolvedInstallReport(installed: try $0.apply().installedSkills)
     }
@@ -202,7 +204,7 @@ extension SkillOperations {
   ) throws -> [String] {
     let names = skillNames.map(PathSafety.sanitizeName)
     return try UpdateOperations.withDomainUpdate(
-      UpdateRequest(operation: .remove, kinds: [.skills], names: names, agents: agents),
+      ExecutionIntent.remove(.init(kinds: [.skills], names: names, agents: agents)),
       scope: scope, environment: environment
     ) {
       guard Set(names).isSubset(of: Set($0.report.skills.map(\.skill))) else {

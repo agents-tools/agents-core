@@ -399,6 +399,12 @@ flag. The `Instructions` and `ClaudeForwarding` text APIs perform no I/O.
 
 ## Components
 
+`Components/Reconcilers/` contains the deployment representation in
+`DeploymentIR` and the reconcilers for skills, instructions, rules, native
+documents and containers. `ReconcileCoordinator` groups contributions by
+physical destination and uses the same ownership checks for inspection and
+reconciliation.
+
 `Components` is an internal target. Its package-only `ComponentLinker` reads a
 complete symbolic declaration and explicitly exported producer groups into an
 ordered, exact source graph. Root components precede uses; groups follow the
@@ -525,9 +531,13 @@ the package catalog does not create update requests.
 
 ## AgentsUpdates
 
-`HostPluginExecutor.inspect` and `preview` use the runtime's local filesystem
-and NativeDocuments to observe host installations and report exact command
-arguments, settings changes, and direct bundle copies. `sync(apply: true)`
+`ScopeAuditOperations` composes scope inspection, skill and instruction
+diagnostics and optional host inventory. `UpdateOperations.inspect` and
+`HostPluginExecutor.inspect` expose individual projections of that read.
+The public domain doctors also expose their diagnostics independently.
+
+`HostPluginExecutor.preview` uses local inventory and NativeDocuments to
+report exact command arguments, settings changes and direct bundle copies. `sync(apply: true)`
 executes vendor commands outside scope and shared-resource locks. It observes host state after each
 command, including failures, timeouts, and cancellation of an in-flight
 command. Cancellation preserves completed results. Codex settings and the project
@@ -563,7 +573,7 @@ receipt. Cursor project cleanup verifies Git coordinates and edits project
 settings. The `HostPluginOutcome.uninstalled` case applies to removal
 results, and exhaustive consumer switches need to handle it.
 
-The manifest's `hostPlugin` declaration takes explicit recipients and either
+The [host plugin](../Decisions/UnifiedPlugins.md) declaration takes explicit recipients and either
 a marketplace ID or one source-backed bundle. Local bundle inspection reads a
 checkout, including active exported groups from local producers. Stored bundle
 exports come from a verified snapshot. Existing registrations are
@@ -596,8 +606,7 @@ also changed enablement; first installations report `installed`.
 Cursor user sync publishes real bundle directories under
 `~/.cursor/plugins/local/<id>/`. The user scope journal publishes the copy
 and its separate `~/.agents/cursor-host-plugins.json` ownership receipt
-together. Native component deployment and host sync coordinate on the same
-destination. Host sync does not adopt an existing copy by content equality;
+together. Install and explicit sync share the checkout transaction. Host sync does not adopt an existing copy by content equality;
 it refreshes an owned directory and removes it only if its logical tree and
 executable bits match the last publication. Cursor’s marketplace cache is
 read-only inventory; a cached bundle does not establish enablement.
@@ -605,12 +614,13 @@ read-only inventory; a cached bundle does not establish enablement.
 Cursor project sync edits the selected entry in `.cursor/settings.json` as
 JSONC. Catalog IDs use a bare key or one `marketplace/plugin` key, and sync
 changes only `enabled`. Remote Git bundles use the declaration name as the
-key and record `gitUrl`, an explicitly selected `gitRef` and a non-root
+key and record `gitUrl`, the frozen commit as `gitRef` and a non-root
 `gitPath` when present. The project operation verifies settings, not whether
 Cursor fetched or loaded the bundle. Neither Cursor scope runs vendor commands.
 
-The combined update graph continues to freeze and replay `kind: plugin`
-through its resource and transaction path.
+The [plugin declaration](../Reference/Manifest.md#plugins) selects member
+expansion or host registration. File-based registrations participate in the
+checkout transaction. Explicit synchronization runs vendor commands separately.
 
 `SkillGovernance.inspect` compares declared host plugin state with observed
 installation, freshness and enablement. In user scope it flags skill directories
@@ -663,8 +673,9 @@ lock through preparation and the synchronous consumer closure. Its
 retained or reused handles fail before I/O after closure exit. Reports cannot
 be reconstructed into applicable plans.
 
-`UpdatePlan` owns complete declaration linking, paired freeze, locked replay,
-artifact aggregation, the v2 ledger and the one publication transaction. Domain
+`ExecutionIntent` selects the operation. The pipeline in `AgentsUpdates/Stages/`
+admits scope state and targets, links or replays the graph, plans reconciliation
+and publishes the resulting transaction. Domain
 lifecycle methods are public extensions in Updates, so their consumers add an
 `AgentsUpdates` dependency and import. The domain modules keep discovery,
 frontmatter, rendering, inventory and diagnostic helpers. Restricted requests

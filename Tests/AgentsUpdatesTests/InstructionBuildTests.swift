@@ -54,7 +54,7 @@ struct InstructionBuildTests {
         skills: ["fixture": .init(select: .names(names), agents: [.codex], mode: .copy)])
     }
     func apply(_ names: [String]) throws {
-      let request = UpdateRequest(operation: .declaration(declaration(names)))
+      let request = ExecutionIntent.edit(.declaration(declaration(names)))
       _ = try UpdateOperations.withPreparedUpdate(request, environment: fixture.environment) {
         try $0.apply()
       }
@@ -178,8 +178,7 @@ struct InstructionBuildTests {
             weekly:
               sections: [{name: rules, source: team/rules}]
       """
-    let request = UpdateRequest(
-      declarationYAML: Data(yaml.utf8), expectedDeclarationDigest: "absent")
+    let request = ExecutionIntent.edit(.yaml(Data(yaml.utf8), expectedDeclarationDigest: "absent"))
     let preview = try UpdateOperations.preview(request, environment: fixture.environment)
     let outputs = preview.instructions.outputs
     #expect(outputs.count == 5)
@@ -242,7 +241,7 @@ struct InstructionBuildTests {
         .allSatisfy { $0.copyRecipients.isEmpty })
 
     try FileManager.default.removeItem(at: fixture.target())
-    let partial = UpdateRequest(kinds: [.skills])
+    let partial = ExecutionIntent.update(.init(kinds: [.skills]))
     let repaired = try UpdateOperations.withPreparedUpdate(
       partial, environment: fixture.environment
     ) {

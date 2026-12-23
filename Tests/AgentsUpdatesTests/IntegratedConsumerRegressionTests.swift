@@ -28,7 +28,7 @@ struct IntegratedConsumerRegressionTests {
     _ = try f.apply()
     let inspected = try UpdateOperations.inspect(environment: f.environment)
     let selected = try #require(inspected.components.first { $0.name == "first" })
-    let request = UpdateRequest(operation: .remove, selections: [selected.selection])
+    let request = ExecutionIntent.remove(.init(selections: [selected.selection]))
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
       try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)
@@ -96,8 +96,8 @@ extension IntegratedConsumerRegressionTests {
     let document = try #require(snapshot.document)
     let node = try #require(document.node(at: "/components/1"))
     #expect(document.editability(of: node) == .direct)
-    let request = UpdateRequest(
-      operation: .edit([.removeComponent(node)]), expectedDeclarationDigest: document.digest)
+    let request = ExecutionIntent.edit(
+      .edits([.removeComponent(node)], expectedDeclarationDigest: document.digest))
     let preview = try UpdateOperations.preview(request, environment: f.environment)
     _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
       try $0.apply(ifUnchangedFrom: preview.displayedFingerprint)

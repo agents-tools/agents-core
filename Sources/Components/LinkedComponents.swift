@@ -12,6 +12,13 @@ package struct ComponentKey: Hashable, Sendable {
   package let name: String
   package let containerRoot: String?
   let instructionInput: InstructionInput?
+  private var hostAgent: AgentID?
+
+  func forHost(_ agent: AgentID) -> Self {
+    var key = self
+    key.hostAgent = agent
+    return key
+  }
 
   struct InstructionInput: Hashable, Sendable {
     let source: String
@@ -47,7 +54,8 @@ package struct ComponentKey: Hashable, Sendable {
   }
 
   package static func == (lhs: Self, rhs: Self) -> Bool {
-    lhs.kind == rhs.kind && lhs.instructionInput == rhs.instructionInput
+    lhs.kind == rhs.kind && lhs.hostAgent == rhs.hostAgent
+      && lhs.instructionInput == rhs.instructionInput
       && lhs.source.utf8.elementsEqual(rhs.source.utf8)
       && lhs.root.utf8.elementsEqual(rhs.root.utf8) && lhs.name.utf8.elementsEqual(rhs.name.utf8)
       && lhs.group.map { Data($0.utf8) } == rhs.group.map { Data($0.utf8) }
@@ -56,6 +64,7 @@ package struct ComponentKey: Hashable, Sendable {
   package func hash(into hasher: inout Hasher) {
     hasher.combine(kind.rawValue)
     hasher.combine(instructionInput)
+    hasher.combine(hostAgent)
     for value in [Optional(source), root, group, name, containerRoot] {
       hasher.combine(value.map { Data($0.utf8) })
     }
@@ -163,6 +172,8 @@ package struct LinkedComponent: Equatable, Sendable {
   package var resources: [LinkedResource]
   package var origins: [ContributionOrigin]
   /// Consumer-owned export input. It is not read or retained for installation replay.
+  var hostBundleIDs: [AgentID: String] = [:]
+  package var hostContext: HostPluginContext?
   package var localAppend: LedgerLocation? = nil
   package var copyRecipients: Set<InstructionRecipient> = []
 }

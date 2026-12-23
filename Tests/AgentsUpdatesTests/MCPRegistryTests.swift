@@ -456,10 +456,9 @@ import Testing
     try BundleInstallation.withStagedSources(
       BundleOperations.inspect(acquired.archive), selections: selections, store: consumerStore
     ) { installation in
-      var request = UpdateRequest()
-      request.bundleInstallation = installation
-      request = try acquired.bindingImport(
-        request, as: "team", sourceAliases: installation.members.map(\.alias))
+      let request = try acquired.bindingImport(
+        .edit(.init(payload: .bundle(installation), filter: .init())), as: "team",
+        sourceAliases: installation.members.map(\.alias))
       let preview = try UpdateOperations.preview(request, environment: consumer)
       let denied = allow + "\ndeny: [{http: '\(evidence.origin)'}]"
       try fixture.writePolicy(denied, to: projectPolicy)
@@ -574,14 +573,17 @@ import Testing
     #expect(throws: (any Error).self) {
       try UpdateOperations.preview(request, scope: .project, environment: environment)
     }
-    var changed = request
-    changed.operation = .declaration(.init())
-    #expect(throws: (any Error).self) {
-      try UpdateOperations.preview(changed, scope: .user, environment: environment)
-    }
     let report = try UpdateOperations.preview(request, scope: .user, environment: environment)
+    #expect(request.discovery?.fingerprint == discovery.fingerprint)
     #expect(report.components.first?.symbolicAfter?.contains("@fixture/tools@2.0.0") == true)
     #expect(try fixture.scopeContents().allSatisfy { $0.hasPrefix("launcher/") })
+    #expect(throws: UpdateApplyError.self) {
+      try UpdateOperations.withPreparedUpdate(
+        .edit(.declaration(.init())), scope: .user, environment: environment
+      ) {
+        try $0.apply(ifUnchangedFrom: report.displayedFingerprint)
+      }
+    }
     _ = try UpdateOperations.withPreparedUpdate(request, scope: .user, environment: environment) {
       try $0.apply(ifUnchangedFrom: report.displayedFingerprint)
     }

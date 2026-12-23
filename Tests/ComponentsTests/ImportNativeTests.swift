@@ -341,12 +341,12 @@ struct ImportNativeTests {
     let result = try SourceImport.preview(input)
     #expect(result.sources.first?.declaration?.path == "plugins/review")
     #expect(result.sources.first?.pin.commit == commit)
-    guard case .plugin(_, let path, _, _, _, _, _, _, _) = result.components.first?.declaration
+    guard case .plugin(.components(let spec)) = result.components.first?.declaration
     else {
       Issue.record("Expected selected catalog plugin")
       return
     }
-    #expect(path == ".")
+    #expect(spec.path == ".")
   }
 
   @Test func optionalNativeDescriptionsAndReferencedUnknownFieldsStayVisible() throws {

@@ -177,7 +177,7 @@ struct SkillGovernanceTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: github, pluginId: github@curated, agents: [codex]}
+        - {kind: plugin, mode: host, name: github, pluginId: github@curated, agents: [codex]}
       """)
     try fixture.write(
       "[bad config", at: fixture.project.appendingPathComponent(".codex/config.toml"))
@@ -264,7 +264,7 @@ extension SkillGovernanceTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: review, pluginId: review@work, agents: [claude-code]}
+        - {kind: plugin, mode: host, name: review, pluginId: review@work, agents: [claude-code]}
       """, scope: .user)
     let inventory = try HostPluginExecutor.inspect(
       scope: .user, agents: [.claudeCode], environment: fixture.environment)
@@ -314,10 +314,10 @@ extension SkillGovernanceTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: review, pluginId: review, agents: [antigravity]}
+        - {kind: plugin, mode: host, name: review, pluginId: review, agents: [antigravity]}
       """)
     let project = try SkillGovernance.inspect(agents: agents, environment: fixture.environment)
-    #expect(project.hostPlugins.first?.effectiveEnabled == false)
+    #expect(project.hostPlugins.first?.diagnostic?.contains("--scope user") == true)
     #expect(project.hostPlugins.first?.drift == .unsupported)
     #expect(project.skillBudgets == nil)
   }
@@ -386,7 +386,7 @@ extension SkillGovernanceTests {
     try fixture.declare(
       """
       components:
-        - {kind: hostPlugin, name: github, pluginId: github@curated, agents: [codex], enabled: \(desired)}
+        - {kind: plugin, mode: host, name: github, pluginId: github@curated, agents: [codex], enabled: \(desired)}
       """, scope: .user)
     try fixture.codexBundle("curated/github/1")
     try fixture.write(
