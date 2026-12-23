@@ -201,8 +201,12 @@ package enum HostPluginConfigurationRoute {
 
   package func checkReceipt(store: StateStore, forMutation: Bool) throws {
     try store.withReadLock(footprint: [route(store.scope)]) {
-      _ = try checkedTarget(store, forMutation: forMutation)
+      try checkAdmittedReceipt(store: store, forMutation: forMutation)
     }
+  }
+
+  package func checkAdmittedReceipt(store: StateStore, forMutation: Bool) throws {
+    _ = try checkedTarget(store, forMutation: forMutation)
   }
 
   package static func withCodexCommandLocks<Result>(

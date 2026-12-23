@@ -130,114 +130,128 @@ public enum SkillOperations {
     return try SkillLifecycle.withInstallationReadLock(
       store: store,
       onPendingRecovery: {
-        let recovery = FileTransaction.recoveryDiagnostic(store: store)
-        return DoctorReport(checks: [
-          DoctorCheck(
-            id: recovery.requiresOwner ? "unresolved-transaction" : "pending-recovery",
-            status: .warning,
-            message: recovery.message,
-            path: store.directory.path)
-        ])
+        recoveryReport(store: store, recovery: FileTransaction.recoveryDiagnostic(store: store))
       },
       { ledger in
-        let declaration = try store.readDeclaration()
-        let roots = store.ledgerRoots(recordedIn: ledger)
-        var checks = try managedInventory(
-          store: store, ledger: ledger, roots: roots, agents: agents
-        ).filter {
-          $0.status != .installed && $0.status != .editLinked
-        }.map {
-          DoctorCheck(
-            id: $0.status.rawValue, status: .warning, message: "\($0.name): \($0.status.rawValue)",
-            path: $0.path)
-        }
-        let state = try store.readCheckoutState()
-        let wanted = try SkillLinkAudit.paths(ledger, store: store)
-        var seen = Set<String>()
-        checks = checks.filter { check in
-          guard let path = check.path else { return true }
-          return seen.insert(SkillLifecycle.physicalTarget(URL(fileURLWithPath: path)).path)
-            .inserted
-        }
-        if let state, try store.ledgerBytes(limits: .standard) != nil {
-          let applied = state.appliedLedger
-          let roots = store.ledgerRoots(recordedIn: applied)
-          for deployment in applied.deployments
-          where deployment.route == "agents/skill@1"
-            && (agents.map { !Set($0).isDisjoint(with: deployment.recipients) } ?? true)
-          {
-            let url = SkillLifecycle.physicalTarget(try deployment.target.resolve(roots: roots))
-            guard !wanted.contains(url.path), seen.insert(url.path).inserted,
-              let id = try SkillLifecycle.retiredStatus(
-                deployment, at: url, state: state, store: store, roots: roots)
-            else { continue }
-            checks.append(
-              .init(
-                id: id, status: .warning, message: "\(url.lastPathComponent): \(id)", path: url.path
-              ))
-          }
-        }
-        for link in try SkillLinkAudit.scan(
-          store: store, ledgers: [ledger, state?.appliedLedger].compactMap({ $0 }),
-          declaration: declaration, agents: agents)
-        where seen.insert(link.url.path).inserted {
+        try doctor(
+          store: store, agents: agents, declaration: store.readDeclaration(),
+          ledger: ledger, state: store.readCheckoutState(),
+          hasLock: store.ledgerBytes(limits: .standard) != nil)
+      })
+  }
+
+  package static func recoveryReport(store: StateStore, recovery: TransactionRecoveryDiagnostic)
+    -> DoctorReport
+  {
+    return DoctorReport(checks: [
+      DoctorCheck(
+        id: recovery.requiresOwner ? "unresolved-transaction" : "pending-recovery",
+        status: .warning,
+        message: recovery.message,
+        path: store.directory.path)
+    ])
+  }
+
+  package static func doctor(
+    store: StateStore, agents: [AgentID]?, declaration: Declaration,
+    ledger: ResolvedLedger, state: CheckoutState?, hasLock: Bool
+  ) throws -> DoctorReport {
+    let environment = store.environment
+    let roots = store.ledgerRoots(recordedIn: ledger)
+    var checks = try managedInventory(
+      store: store, ledger: ledger, roots: roots, agents: agents
+    ).filter {
+      $0.status != .installed && $0.status != .editLinked
+    }.map {
+      DoctorCheck(
+        id: $0.status.rawValue, status: .warning, message: "\($0.name): \($0.status.rawValue)",
+        path: $0.path)
+    }
+    let wanted = try SkillLinkAudit.paths(ledger, store: store)
+    var seen = Set<String>()
+    checks = checks.filter { check in
+      guard let path = check.path else { return true }
+      return seen.insert(SkillLifecycle.physicalTarget(URL(fileURLWithPath: path)).path)
+        .inserted
+    }
+    if let state, hasLock {
+      let applied = state.appliedLedger
+      let roots = store.ledgerRoots(recordedIn: applied)
+      for deployment in applied.deployments
+      where deployment.route == "agents/skill@1"
+        && (agents.map { !Set($0).isDisjoint(with: deployment.recipients) } ?? true)
+      {
+        let url = SkillLifecycle.physicalTarget(try deployment.target.resolve(roots: roots))
+        guard !wanted.contains(url.path), seen.insert(url.path).inserted,
+          let id = try SkillLifecycle.retiredStatus(
+            deployment, at: url, state: state, store: store, roots: roots)
+        else { continue }
+        checks.append(
+          .init(
+            id: id, status: .warning, message: "\(url.lastPathComponent): \(id)", path: url.path
+          ))
+      }
+    }
+    for link in try SkillLinkAudit.scan(
+      store: store, ledgers: [ledger, state?.appliedLedger].compactMap({ $0 }),
+      declaration: declaration, agents: agents)
+    where seen.insert(link.url.path).inserted {
+      checks.append(
+        .init(
+          id: link.id, status: .warning, message: "\(link.url.lastPathComponent): \(link.id)",
+          path: link.url.path))
+    }
+    let cache = try SourceCache(
+      store: store, sourcePolicy: SourcePolicySnapshot(store: store).effective)
+    let bundledSources = try ledger.bundledSourceIdentities(in: store, roots: roots)
+    for (alias, source) in declaration.sources.sorted(by: { $0.key < $1.key }) {
+      let id = try source.identity(environment: environment)
+      guard !bundledSources.contains(id) else { continue }
+      let skills = try ledger.components.values.filter {
+        guard $0.kind == "skills", !$0.recipients.isEmpty else { return false }
+        return try ledger.sourceIdentity($0.source, roots: roots) == id
+      }
+      guard !skills.isEmpty else { continue }
+      if source.kind == .local, environment.gitSourceOverride == nil {
+        let paths = skills.flatMap { $0.resources.compactMap { ledger.resources[$0]?.path } }
+        let output = try? ProcessRunner.git(
+          [
+            "--no-optional-locks", "-C", source.localURL(environment: environment).path,
+            "status", "--porcelain",
+            "--",
+          ] + paths, operation: .readStatus, source: source.location
+        ).stdout
+        if let output, !output.isEmpty {
           checks.append(
-            .init(
-              id: link.id, status: .warning, message: "\(link.url.lastPathComponent): \(link.id)",
-              path: link.url.path))
+            DoctorCheck(
+              id: "uncommitted-source", status: .warning,
+              message: "\(alias) has uncommitted changes in selected paths",
+              path: source.localURL(environment: environment).path))
         }
-        let cache = try SourceCache(
-          store: store, sourcePolicy: SourcePolicySnapshot(store: store).effective)
-        let bundledSources = try ledger.bundledSourceIdentities(in: store, roots: roots)
-        for (alias, source) in declaration.sources.sorted(by: { $0.key < $1.key }) {
-          let id = try source.identity(environment: environment)
-          guard !bundledSources.contains(id) else { continue }
-          let skills = try ledger.components.values.filter {
-            guard $0.kind == "skills", !$0.recipients.isEmpty else { return false }
-            return try ledger.sourceIdentity($0.source, roots: roots) == id
+      }
+      if source.kind != .wellKnown, skills.contains(where: { $0.revision != nil }) {
+        do {
+          let current = try cache.inspectRevision(source)
+          if skills.contains(where: { $0.revision != nil && $0.revision != current.revision }) {
+            checks.append(
+              DoctorCheck(
+                id: "source-update", status: .warning,
+                message:
+                  "\(alias) has a newer matching revision\(current.version.map { " (\($0))" } ?? "")",
+                path: nil))
           }
-          guard !skills.isEmpty else { continue }
-          if source.kind == .local, environment.gitSourceOverride == nil {
-            let paths = skills.flatMap { $0.resources.compactMap { ledger.resources[$0]?.path } }
-            let output = try? ProcessRunner.git(
-              [
-                "--no-optional-locks", "-C", source.localURL(environment: environment).path,
-                "status", "--porcelain",
-                "--",
-              ] + paths, operation: .readStatus, source: source.location
-            ).stdout
-            if let output, !output.isEmpty {
-              checks.append(
-                DoctorCheck(
-                  id: "uncommitted-source", status: .warning,
-                  message: "\(alias) has uncommitted changes in selected paths",
-                  path: source.localURL(environment: environment).path))
-            }
-          }
-          if source.kind != .wellKnown, skills.contains(where: { $0.revision != nil }) {
-            do {
-              let current = try cache.inspectRevision(source)
-              if skills.contains(where: { $0.revision != nil && $0.revision != current.revision }) {
-                checks.append(
-                  DoctorCheck(
-                    id: "source-update", status: .warning,
-                    message:
-                      "\(alias) has a newer matching revision\(current.version.map { " (\($0))" } ?? "")",
-                    path: nil))
-              }
-            } catch {
-              checks.append(
-                DoctorCheck(
-                  id: "source-unavailable", status: .warning, message: "\(alias): \(error)",
-                  path: nil
-                ))
-            }
-          }
+        } catch {
+          checks.append(
+            DoctorCheck(
+              id: "source-unavailable", status: .warning, message: "\(alias): \(error)",
+              path: nil
+            ))
         }
-        return DoctorReport(
-          checks: checks.sorted {
-            ($0.path ?? "", $0.id, $0.message) < ($1.path ?? "", $1.id, $1.message)
-          })
+      }
+    }
+    return DoctorReport(
+      checks: checks.sorted {
+        ($0.path ?? "", $0.id, $0.message) < ($1.path ?? "", $1.id, $1.message)
       })
   }
 

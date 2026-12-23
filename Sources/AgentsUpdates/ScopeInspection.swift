@@ -195,136 +195,131 @@ extension UpdateOperations {
     scope: InstallScope = .project, environment: RuntimeEnvironment = RuntimeEnvironment()
   ) throws -> ScopeInspection {
     let store = StateStore(scope: scope, environment: environment)
-    var admitted = Set<NativeTargetRoute>()
-    var installations: [String: SkillInstallationTarget] = [:]
-    let stateLocations =
+    return try ScopeAuditOperations.observe(
+      store, pending: { pendingInspection(store, $0) }, inspection)
+  }
+
+  private static func stateLocations(_ store: StateStore) -> [URL] {
+    let environment = store.environment
+    return
       [store.declarationURL, store.resolvedURL, store.watchURL, store.installedStateURL]
       + SourcePolicySnapshot.locations(in: store).map { $0.1 }
       + [SourceAccessSettingsEditor.settingsURL(environment: environment)]
-    while true {
-      do {
-        return try store.withReadLock(
-          onPendingRecovery: {
-            let diagnostic = FileTransaction.recoveryDiagnostic(store: store)
-            return ScopeInspection(
-              additionDestination: nil, scope: scope, document: nil, declaration: nil,
-              generation: nil,
-              sources: [], components: [], groups: [], marketplacePackages: [],
-              marketplaceGraph: nil, marketplaceIssue: nil, pendingMarketplaceDeployment: nil,
-              resources: [], deployments: [], orphanedDeployments: [], watch: nil,
-              recovery: .init(
-                pending: true, requiresOwner: diagnostic.requiresOwner,
-                diagnostic: diagnostic.message),
-              readLocations: stateLocations)
-          }, footprint: admitted, installations: Array(installations.values),
-          {
-            let baseline = try StatePrecondition(store: store)
-            let document = try store.declarationDocument(prepared: baseline)
-            let declaration = try store.readDeclaration(prepared: baseline)
-            let ledger = try store.readLedger(prepared: baseline)
-            let state = try store.readCheckoutState(prepared: baseline)
-            let applied = state?.appliedLedger ?? ledger
-            let routes = try DeploymentConstruction.routes(ledger).union(
-              DeploymentConstruction.routes(applied))
-            let required = try SkillLifecycle.installationTargets(ledger, store: store).merging(
-              SkillLifecycle.installationTargets(applied, store: store),
-              uniquingKeysWith: { first, _ in first })
-            guard routes.isSubset(of: admitted),
-              Set(required.keys).isSubset(of: Set(installations.keys))
-            else { throw RequiredRoutes(routes: routes, installations: required) }
-            let watch = try store.readWatch(prepared: baseline)
-            let generation = try ResolvedLedgerCodec.digest([
-              ResolvedLedgerCodec.digest(ledger), document?.digest ?? "absent",
-            ])
-            let roots = store.ledgerRoots(recordedIn: ledger).merging(
-              store.ledgerRoots(recordedIn: applied), uniquingKeysWith: { first, _ in first })
-            let orphaned =
-              try baseline.bytes(for: store.resolvedURL) == nil
-              ? [] : orphanedDeployments(state, wanted: ledger, store: store, roots: roots)
-            func source(_ id: String) throws -> String {
-              try ledger.sourceIdentity(id, roots: roots)
-            }
-            let sources = try ledger.sources.keys.sorted().map { id in
-              let s = ledger.sources[id]!
-              return SourceInspection(
-                record: id, identity: try source(id), kind: s.kind, revision: s.revision,
-                version: s.version,
-                container: try s.container.map(source), namespace: s.namespace,
-                location: try s.location?.resolve(roots: roots),
-                uses: ledger.sourceUses.filter { $0.source == id }.map {
-                  .init(root: $0.root, requirement: $0.requirement)
-                })
-            }
-            let components = try componentInspections(ledger, roots: roots, generation: generation)
-            func entry(_ e: LedgerEntry) -> ResourceEntryInspection {
-              .init(
-                path: e.path, kind: e.kind.rawValue, executable: e.executable,
-                link: e.link, byteCount: e.byteCount)
-            }
-            let resources = try ledger.resources.keys.sorted().map { id in
-              let r = ledger.resources[id]!
-              return ResourceInspection(
-                sourceRecord: r.source, identity: id, source: try source(r.source), path: r.path,
-                hash: r.hash,
-                kind: r.kind.rawValue,
-                location: try ledger.resourceDestination(id, store: store, roots: roots),
-                entries: r.entries.map(entry), support: r.support.map(entry))
-            }
-            let deployments = try ledger.deployments.map { d in
-              let url = try d.target.resolve(roots: roots)
-              let observed = try ReconcileCoordinator.inspectDeployment(
-                d, ledger: ledger, store: store, roots: roots)
-              let exposure = try DeploymentIR.nativeExposure(
-                d, ledger: ledger, store: store, roots: roots)
-              return DeploymentInspection(
-                identity: d.id, location: url, format: d.route,
-                owners: try d.owners.map {
-                  try LedgerImpact.identity(ledger.components[$0]!, ledger: ledger, roots: roots)
-                },
-                ownerRecords: d.owners, recipients: d.recipients, ownership: d.ownership.rawValue,
-                effectiveReaders: exposure.readers, privateMaterialization: exposure.sensitive,
-                status: DeploymentInspection.Status(rawValue: observed.status)!,
-                diagnostic: observed.diagnostic)
-            }
-            let groups = try ledger.groups.map { g in
-              GroupInspection(
-                sourceRecord: g.source, id: g.id, parent: g.parent, source: try source(g.source),
-                root: g.root,
-                name: g.name, requirement: g.requirement, manifestHash: g.manifestHash,
-                children: g.children)
-            }
-            let paths =
-              try readLocations(
-                declarations: [declaration], ledgers: [ledger], store: store, roots: roots)
-              + installations.values.map(\.url) + stateLocations + orphaned.map(\.location)
-            let marketplaceIssue: MarketplaceError?
-            do {
-              try MarketplaceChanges.validateInspection(
-                declaration, bytes: baseline.bytes(for: store.declarationURL), ledger: ledger,
-                store: store)
-              marketplaceIssue = nil
-            } catch let issue as MarketplaceError {
-              marketplaceIssue = issue
-            }
-            try baseline.validate()
-            return ScopeInspection(
-              additionDestination: try AdditionDestination(
-                store: store, declaration: declaration, baseline: baseline),
-              scope: scope, document: document, declaration: declaration, generation: generation,
-              sources: sources, components: components, groups: groups,
-              marketplacePackages: ledger.marketplacePackages ?? [],
-              marketplaceGraph: ledger.marketplaceGraph, marketplaceIssue: marketplaceIssue,
-              pendingMarketplaceDeployment: ledger.pendingMarketplaceDeployment,
-              resources: resources,
-              deployments: deployments, orphanedDeployments: orphaned, watch: watch,
-              recovery: .init(pending: false, requiresOwner: false, diagnostic: nil),
-              readLocations: Array(Set(paths)).sorted { $0.path < $1.path })
-          })
-      } catch let required as RequiredRoutes {
-        admitted.formUnion(required.routes)
-        installations.merge(required.installations, uniquingKeysWith: { _, next in next })
-      }
+  }
+
+  static func pendingInspection(_ store: StateStore, _ diagnostic: TransactionRecoveryDiagnostic)
+    -> ScopeInspection
+  {
+    let scope = store.scope
+    return ScopeInspection(
+      additionDestination: nil, scope: scope, document: nil, declaration: nil,
+      generation: nil,
+      sources: [], components: [], groups: [], marketplacePackages: [],
+      marketplaceGraph: nil, marketplaceIssue: nil, pendingMarketplaceDeployment: nil,
+      resources: [], deployments: [], orphanedDeployments: [], watch: nil,
+      recovery: .init(
+        pending: true, requiresOwner: diagnostic.requiresOwner,
+        diagnostic: diagnostic.message),
+      readLocations: stateLocations(store))
+  }
+
+  static func inspection(_ observation: ScopeAuditOperations.Observation) throws -> ScopeInspection
+  {
+    let store = observation.store
+    let scope = store.scope
+    let baseline = observation.baseline
+    let document = observation.document
+    let declaration = observation.declaration
+    let ledger = observation.ledger
+    let state = observation.state
+    let applied = observation.applied
+    let watch = try store.readWatch(prepared: baseline)
+    let generation = try ResolvedLedgerCodec.digest([
+      ResolvedLedgerCodec.digest(ledger), document?.digest ?? "absent",
+    ])
+    let roots = store.ledgerRoots(recordedIn: ledger).merging(
+      store.ledgerRoots(recordedIn: applied), uniquingKeysWith: { first, _ in first })
+    let orphaned =
+      try baseline.bytes(for: store.resolvedURL) == nil
+      ? [] : orphanedDeployments(state, wanted: ledger, store: store, roots: roots)
+    func source(_ id: String) throws -> String {
+      try ledger.sourceIdentity(id, roots: roots)
     }
+    let sources = try ledger.sources.keys.sorted().map { id in
+      let s = ledger.sources[id]!
+      return SourceInspection(
+        record: id, identity: try source(id), kind: s.kind, revision: s.revision,
+        version: s.version,
+        container: try s.container.map(source), namespace: s.namespace,
+        location: try s.location?.resolve(roots: roots),
+        uses: ledger.sourceUses.filter { $0.source == id }.map {
+          .init(root: $0.root, requirement: $0.requirement)
+        })
+    }
+    let components = try componentInspections(ledger, roots: roots, generation: generation)
+    func entry(_ e: LedgerEntry) -> ResourceEntryInspection {
+      .init(
+        path: e.path, kind: e.kind.rawValue, executable: e.executable,
+        link: e.link, byteCount: e.byteCount)
+    }
+    let resources = try ledger.resources.keys.sorted().map { id in
+      let r = ledger.resources[id]!
+      return ResourceInspection(
+        sourceRecord: r.source, identity: id, source: try source(r.source), path: r.path,
+        hash: r.hash,
+        kind: r.kind.rawValue,
+        location: try ledger.resourceDestination(id, store: store, roots: roots),
+        entries: r.entries.map(entry), support: r.support.map(entry))
+    }
+    let deployments = try ledger.deployments.map { d in
+      let url = try d.target.resolve(roots: roots)
+      let observed = try ReconcileCoordinator.inspectDeployment(
+        d, ledger: ledger, store: store, roots: roots, applied: applied)
+      let exposure = try DeploymentIR.nativeExposure(
+        d, ledger: ledger, store: store, roots: roots)
+      return DeploymentInspection(
+        identity: d.id, location: url, format: d.route,
+        owners: try d.owners.map {
+          try LedgerImpact.identity(ledger.components[$0]!, ledger: ledger, roots: roots)
+        },
+        ownerRecords: d.owners, recipients: d.recipients, ownership: d.ownership.rawValue,
+        effectiveReaders: exposure.readers, privateMaterialization: exposure.sensitive,
+        status: DeploymentInspection.Status(rawValue: observed.status)!,
+        diagnostic: observed.diagnostic)
+    }
+    let groups = try ledger.groups.map { g in
+      GroupInspection(
+        sourceRecord: g.source, id: g.id, parent: g.parent, source: try source(g.source),
+        root: g.root,
+        name: g.name, requirement: g.requirement, manifestHash: g.manifestHash,
+        children: g.children)
+    }
+    let paths =
+      try readLocations(
+        declarations: [declaration], ledgers: [ledger], store: store, roots: roots)
+      + observation.installations.values.map(\.url) + stateLocations(store)
+      + orphaned.map(\.location)
+    let marketplaceIssue: MarketplaceError?
+    do {
+      try MarketplaceChanges.validateInspection(
+        declaration, bytes: baseline.bytes(for: store.declarationURL), ledger: ledger,
+        store: store)
+      marketplaceIssue = nil
+    } catch let issue as MarketplaceError {
+      marketplaceIssue = issue
+    }
+    return ScopeInspection(
+      additionDestination: try AdditionDestination(
+        store: store, declaration: declaration, baseline: baseline),
+      scope: scope, document: document, declaration: declaration, generation: generation,
+      sources: sources, components: components, groups: groups,
+      marketplacePackages: ledger.marketplacePackages ?? [],
+      marketplaceGraph: ledger.marketplaceGraph, marketplaceIssue: marketplaceIssue,
+      pendingMarketplaceDeployment: ledger.pendingMarketplaceDeployment,
+      resources: resources,
+      deployments: deployments, orphanedDeployments: orphaned, watch: watch,
+      recovery: .init(pending: false, requiresOwner: false, diagnostic: nil),
+      readLocations: Array(Set(paths)).sorted { $0.path < $1.path })
   }
 
   private static func orphanedDeployments(
@@ -370,7 +365,8 @@ extension UpdateOperations {
           code = "drifted-orphan"
         } else {
           let observed = try ReconcileCoordinator.inspectDeployment(
-            deployment, ledger: applied, store: store, roots: roots, offline: true)
+            deployment, ledger: applied, store: store, roots: roots, applied: applied, offline: true
+          )
           if observed.status == "current" {
             code =
               deployment.ownership == .generated ? "stale-managed-entry" : "stale-managed-region"

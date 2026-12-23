@@ -196,8 +196,11 @@ extension HostPluginConfigurationRoute {
         route, source: source, enabled: enabled, store: store,
         distinguishReceiptDrift: distinguishReceiptDrift)
     }
-    if TransactionLockContext.current(store)?.writable == true {
-      try store.validateHeldScope()
+    if let context = TransactionLockContext.current(store) {
+      if context.writable { try store.validateHeldScope() }
+      guard context.requestedRoutes.contains(route) else {
+        throw CoreError.invalidState("Cursor bundle inspection requires its admitted route")
+      }
       return try observe()
     }
     return try store.withReadLock(footprint: [route], observe)

@@ -395,10 +395,12 @@ package final class DeploymentIR {
   }
 
   /// A root bundle can retire only the path installed at this settings key by this checkout.
-  package static func ownsCursorGitPath(_ path: String, plugin: String, store: StateStore) throws
+  package static func ownsCursorGitPath(
+    _ path: String, plugin: String, store: StateStore, applied: ResolvedLedger?
+  ) throws
     -> Bool
   {
-    let applied = try store.readCheckoutState()?.appliedLedger ?? store.readLedger()
+    let applied = try applied ?? store.readCheckoutState()?.appliedLedger ?? store.readLedger()
     let keys: [LedgerNativePathStep] = [.key("plugins"), .key(plugin), .key("gitPath")]
     guard
       let authority = applied.nativeAuthorities?.first(where: {

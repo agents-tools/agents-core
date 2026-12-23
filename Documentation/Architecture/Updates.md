@@ -55,6 +55,13 @@ the same fingerprint. This is a presentation comparison, not an authorization to
 
 ## Preparation and Application
 
+The stages in `AgentsUpdates/Stages/` consume an `ExecutionIntent`.
+`ScopeAdmission` captures the scope and coordinates physical targets.
+`GraphLinkStage` links and freezes declarations or replays pinned resources.
+`ReconcilePlanStage` uses the [checkout state](State.md#checkout-state) and
+the reconcilers in `Components/Reconcilers/` to plan owned changes, prunes
+and drifted orphans. `TransactionCommitStage` publishes the plan on apply.
+
 `withPreparedUpdate(_:scope:environment:_:)` acquires the request and pending-journal
 footprint before the scope writer lock. Source linking can discover a larger
 footprint; preparation releases the locks and readmits the union before delivering
@@ -202,6 +209,22 @@ renderCompletion(receipt)
 after the closure returns.
 
 ## Public Inspection and Interactive Consumers
+
+`ScopeAuditOperations.audit` returns a `ScopeAudit` for one scope. Its
+`inspection`, `skills` and `instructions` share one admitted read generation.
+`inspection.orphanedDeployments` describes retired files and regions.
+Skill diagnostics also identify unmanaged broken links. The `agents` filter
+selects skill recipients and host inventories. Instruction diagnostics compare
+sections with a separate read of the other scope. `pendingRecovery` includes
+recovery reported by that comparison.
+
+Set `includeHostPlugins` to include local host observations. Set
+`includeUnmanagedHostPlugins` to false for declared targets only.
+`ScopeAuditOperations.inspectHostPlugins` projects just the host inventory
+and accepts `includeUnmanaged`. Both distinguish Claude Code project and local
+settings. Pending recovery in the selected scope yields an audit with recovery
+diagnostics and empty host inventory. The inventory-only call throws
+`CoreError.recoveryPending`.
 
 `UpdateOperations.inspect` captures the Manifest document (including typed values,
 source maps and NodeIDs), complete declaration, v2 source/component/occurrence/group

@@ -1883,7 +1883,7 @@
         },
         "mode": {
           "const": "components",
-          "description": "Expand selected members."
+          "description": "Expand selected bundle members into managed components."
         },
         "agents": {
           "type": "array",
@@ -1959,7 +1959,7 @@
         },
         "mode": {
           "const": "host",
-          "description": "Required for bundles. A pluginId implies host mode."
+          "description": "Register the bundle or catalog entry with the host. A pluginId implies host mode."
         },
         "enabled": {
           "type": "boolean",
@@ -2017,7 +2017,7 @@
         },
         "mode": {
           "const": "host",
-          "description": "Required for bundles. A pluginId implies host mode."
+          "description": "Register the bundle or catalog entry with the host. A pluginId implies host mode."
         },
         "enabled": {
           "type": "boolean",

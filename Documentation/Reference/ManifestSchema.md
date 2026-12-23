@@ -667,7 +667,7 @@ A reusable group of direct components and nested uses. Definition alone does not
 | `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
 | `source` | yes | string | Source alias or . for the declaring source. |
 | `path` | yes | string | Relative plugin directory under the selected source. |
-| `mode` | yes | `components` | Expand selected members. |
+| `mode` | yes | `components` | Expand selected bundle members into managed components. |
 | `agents` |  | sequence of agent (at most 10000 items) | Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients. |
 | `native` |  | name → name → NativeValue (at most 10000 properties) (at most 10000 properties) | Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float "1.00" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key. |
 | `select` |  | sequence of `skills` / `instructions` / `mcpServer` / `hook` / `subagent` / `command` / `lspServer` / `permissions` / `ignore` / `plugin` (at most 10000 items) | Omission includes all kinds. An empty list selects none. |
@@ -680,7 +680,7 @@ A reusable group of direct components and nested uses. Definition alone does not
 | `kind` | yes | `plugin` |  |
 | `name` | yes | string | Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed. |
 | `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
-| `mode` |  | `host` | Required for bundles. A pluginId implies host mode. |
+| `mode` |  | `host` | Register the bundle or catalog entry with the host. A pluginId implies host mode. |
 | `enabled` |  | boolean | Desired host enablement. Defaults to true. |
 | `claudeScope` |  | `user` / `project` / `local` |  |
 | `agents` | yes | sequence of `codex` / `claude-code` / `cursor` / `antigravity` / `gemini-cli` (exactly 1 item) |  |
@@ -694,7 +694,7 @@ A reusable group of direct components and nested uses. Definition alone does not
 | `kind` | yes | `plugin` |  |
 | `name` | yes | string | Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed. |
 | `condition` |  | condition | Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved. |
-| `mode` | yes | `host` | Required for bundles. A pluginId implies host mode. |
+| `mode` | yes | `host` | Register the bundle or catalog entry with the host. A pluginId implies host mode. |
 | `enabled` |  | boolean | Desired host enablement. Defaults to true. |
 | `claudeScope` |  | `user` / `project` / `local` |  |
 | `source` | yes | string | Source alias or . for the declaring source. |

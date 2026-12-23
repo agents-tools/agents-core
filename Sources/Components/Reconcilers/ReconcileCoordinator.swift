@@ -622,7 +622,8 @@ extension ReconcileCoordinator {
   /// Observes only the owned region. Private receipts validate the entire physical preimage.
   package static func inspectDeployment(
     _ deployment: LedgerDeployment, ledger: ResolvedLedger, store: StateStore,
-    roots admittedRoots: [String: URL]? = nil, permitReplay: Bool = true, offline: Bool = false
+    roots admittedRoots: [String: URL]? = nil, applied: ResolvedLedger, permitReplay: Bool = true,
+    offline: Bool = false
   ) throws -> (status: String, diagnostic: String?) {
     let roots = admittedRoots ?? store.ledgerRoots
     if let rule = InstructionLocations.Rule(rawValue: deployment.route) {
@@ -782,8 +783,6 @@ extension ReconcileCoordinator {
           case .hook, .orderedPermissions, .registration:
             let document = try NativeDocument(
               bytes: Data(contentsOf: url), format: output.route.documentFormat!, budget: budget)
-            let state = try store.readCheckoutState()
-            let applied = state?.appliedLedger ?? ledger
             let identity = try CheckoutReconciler.identity(deployment, in: ledger, roots: roots)
             let local = try applied.deployments.first {
               try CheckoutReconciler.identity($0, in: applied, roots: roots) == identity

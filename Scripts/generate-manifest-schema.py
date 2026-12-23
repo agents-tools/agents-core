@@ -223,7 +223,7 @@ def plugin_shapes(schema):
     }
     host = {
         **fields,
-        'mode': {'const': 'host', 'description': 'Required for bundles. A pluginId implies host mode.'},
+        'mode': {'const': 'host', 'description': 'Register the bundle or catalog entry with the host. A pluginId implies host mode.'},
         'enabled': {'type': 'boolean', 'description': 'Desired host enablement. Defaults to true.'},
         'claudeScope': {'enum': ['user', 'project', 'local']},
     }
@@ -240,7 +240,7 @@ def plugin_shapes(schema):
         if key.startswith('component_') and 'plugin' in key.lower():
             del definitions[key]
     definitions['component_plugin'] = shape({
-        **fields, **bundle, 'mode': {'const': 'components', 'description': 'Expand selected members.'},
+        **fields, **bundle, 'mode': {'const': 'components', 'description': 'Expand selected bundle members into managed components.'},
         'agents': shared['agents'], 'native': shared['native'],
         'select': {'type': 'array', 'maxItems': 10000, 'items': {
             'enum': [name.removeprefix('component_') for name in names] + ['plugin']},

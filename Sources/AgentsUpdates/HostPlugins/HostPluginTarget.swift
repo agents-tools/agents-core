@@ -45,20 +45,30 @@ struct HostPluginTarget: Sendable {
     environment: RuntimeEnvironment
   ) throws -> [Self] {
     let store = StateStore(scope: scope, environment: environment)
+    return try store.withReadLock {
+      try load(declaration: declaration, ledger: store.readLedger(), store: store, agents: agents)
+    }
+  }
+
+  static func load(
+    declaration: Declaration, ledger: ResolvedLedger, store: StateStore, agents: [AgentID]?
+  ) throws -> [Self] {
+    let scope = store.scope
+    let environment = store.environment
     let recipients = Set(agents ?? AgentID.allCases)
     #if os(macOS)
       let platform = DeclarationPlatform.macOS
     #else
       let platform = DeclarationPlatform.linux
     #endif
-    var targets = try store.withReadLock {
+    var targets = try linkedTargets()
+    func linkedTargets() throws -> [Self] {
       let identity = DocumentIdentity(store.declarationURL.path)
       let bytes =
         try DeclarationEditPlan.bytes(
           replacing: Declaration(), with: declaration,
           in: nil, identity: identity, environment: environment) ?? Array("version: 1\n".utf8)
       let document = try DeclarationDocument(bytes: bytes, identity: identity)
-      let ledger = try store.readLedger()
       let policy = try SourcePolicySnapshot(store: store)
       let impact = try LedgerImpact(
         ledger: ledger, roots: store.ledgerRoots(recordedIn: ledger),
@@ -186,9 +196,16 @@ struct HostPluginTarget: Sendable {
     for agent in [AgentID.antigravity, .cursor] {
       let destinations = targets.indices.compactMap { index -> (index: Int, url: URL)? in
         let target = targets[index]
-        guard target.issue == nil, target.agent == agent,
-          let url = target.localCopyDestination(store: store, project: project)
-        else { return nil }
+        guard target.issue == nil, target.agent == agent else { return nil }
+        // Compare declared names before acquiring their individual user bundle routes.
+        if agent == .cursor, let route = try? target.userBundleRoute(),
+          let directory = try? route.logicalDirectory(environment)
+        {
+          return (index, directory.appendingPathComponent(route.basename))
+        }
+        guard let url = target.localCopyDestination(store: store, project: project) else {
+          return nil
+        }
         return (index, url)
       }
       if destinations.count > 1, let parent = destinations.first?.url.deletingLastPathComponent() {
@@ -207,6 +224,15 @@ struct HostPluginTarget: Sendable {
       }
     }
     return targets
+  }
+
+  func userBundleRoute() throws -> NativeTargetRoute? {
+    guard scope == .user, let id else { return nil }
+    switch agent {
+    case .cursor: return try .named(.cursorLocalPlugin, scope: scope, name: id)
+    case .geminiCLI: return try .named(.geminiExtension, scope: scope, name: id)
+    default: return nil
+    }
   }
 
   func localCopyDestination(store: StateStore, project: String?) -> URL? {

@@ -11,9 +11,23 @@ public enum HostPluginExecutor {
     scope: InstallScope = .project, agents: [AgentID]? = nil,
     environment: RuntimeEnvironment = .init(), includeUnmanaged: Bool = true
   ) throws -> [HostPluginStatus] {
-    let targets = try HostPluginTarget.load(scope: scope, agents: agents, environment: environment)
+    try ScopeAuditOperations.inspectHostPlugins(
+      scope: scope, agents: agents, environment: environment, includeUnmanaged: includeUnmanaged)
+  }
+
+  static func inspect(observation: ScopeAuditOperations.Observation, inventory: PluginInventory)
+    throws -> [HostPluginStatus]
+  {
+    let store = observation.store
+    let agents = inventory.agents
+    let includeUnmanaged = inventory.includeUnmanaged
+    let scope = store.scope
+    let environment = store.environment
+    let targets = observation.pluginTargets
     let locations = HostPluginLocations(environment: environment)
-    var result = targets.map { plan($0, locations: locations).preview.status }
+    var result = targets.map {
+      plan($0, locations: locations, audit: (observation.applied, inventory)).preview.status
+    }
     if includeUnmanaged {
       for agent in AgentID.allCases
       where HostPluginTarget.supportedAgents.contains(agent) && (agents?.contains(agent) ?? true) {
@@ -136,15 +150,7 @@ public enum HostPluginExecutor {
             .init(kinds: [.plugin], names: adding ? targets.map(\.name) : [], agents: agents),
             options: .init(pruneObsolete: !adding))
           // A disabled bundle can be absent from both ledgers but still needs a locked read.
-          let routes = try files.compactMap { index -> NativeTargetRoute? in
-            let target = targets[index]
-            guard scope == .user, let id = target.id else { return nil }
-            switch target.agent {
-            case .cursor: return try .named(.cursorLocalPlugin, scope: scope, name: id)
-            case .geminiCLI: return try .named(.geminiExtension, scope: scope, name: id)
-            default: return nil
-            }
-          }
+          let routes = try files.compactMap { try targets[$0].userBundleRoute() }
           let checkpoint: (String) throws -> Void = { _ in }
           try UpdateOperations.prepare(
             request, scope: scope, environment: environment, checkpoint: checkpoint,
@@ -216,11 +222,13 @@ public enum HostPluginExecutor {
   private static let bundleDrift = "The installed plugin does not match its declared bundle."
 
   private static func plan(
-    _ target: HostPluginTarget, locations: HostPluginLocations, stagedBundleDigest: Data? = nil
+    _ target: HostPluginTarget, locations: HostPluginLocations,
+    audit: (applied: ResolvedLedger, inventory: PluginInventory)? = nil,
+    stagedBundleDigest: Data? = nil
   ) -> Plan {
     // Regular sync reports pending recovery as unverified, like other inventory errors.
     try! plan(
-      target, locations: locations, stagedBundleDigest: stagedBundleDigest,
+      target, locations: locations, audit: audit, stagedBundleDigest: stagedBundleDigest,
       propagateRecoveryPending: false)
   }
 
@@ -231,7 +239,9 @@ public enum HostPluginExecutor {
   }
 
   private static func plan(
-    _ target: HostPluginTarget, locations: HostPluginLocations, stagedBundleDigest: Data? = nil,
+    _ target: HostPluginTarget, locations: HostPluginLocations,
+    audit: (applied: ResolvedLedger, inventory: PluginInventory)? = nil,
+    stagedBundleDigest: Data? = nil,
     propagateRecoveryPending: Bool = false
   ) throws -> Plan {
     var observed: ObservedHostPlugin?
@@ -286,7 +296,7 @@ public enum HostPluginExecutor {
             locations.cursorSettings, format: HostPluginLocations.cursorSettingsFormat)
           let (explicit, changes) = try cursorProjectChanges(
             target, id: id, enabled: enabled, file: locations.cursorSettings, document: document,
-            store: store)
+            store: store, applied: audit?.applied)
           observed = .init(
             id: id, name: id, installed: nil, explicit: explicit, effective: explicit)
           return report(changes.isEmpty ? .current : .enablement, changes: changes)
@@ -514,13 +524,20 @@ public enum HostPluginExecutor {
       let toggle =
         observed?.effective != enabled || observed?.explicit.map { $0 != enabled } == true
       if target.agent == .codex {
-        try HostPluginConfigurationRoute.codex.checkReceipt(
-          store: store, forMutation: missing || refresh != nil || toggle)
-        // Codex CLI installation and marketplace registration write user settings.
-        if target.scope == .project {
+        let mutation = missing || refresh != nil || toggle
+        if let audit {
+          try HostPluginConfigurationRoute.codex.checkAdmittedReceipt(
+            store: store, forMutation: mutation)
+          try (missing ? audit.inventory.userMutation : audit.inventory.userReceipt).get()
+        } else {
           try HostPluginConfigurationRoute.codex.checkReceipt(
-            store: StateStore(scope: .user, environment: locations.environment),
-            forMutation: missing)
+            store: store, forMutation: mutation)
+          // Codex CLI installation and marketplace registration write user settings.
+          if target.scope == .project {
+            try HostPluginConfigurationRoute.codex.checkReceipt(
+              store: StateStore(scope: .user, environment: locations.environment),
+              forMutation: missing)
+          }
         }
       }
       if !missing && !toggle && refresh == nil && bundleCopy == nil && projectRegistration == nil {
@@ -896,7 +913,7 @@ public enum HostPluginExecutor {
 
   private static func cursorProjectChanges(
     _ target: HostPluginTarget, id: String, enabled: Bool, file: URL, document: NativeDocument?,
-    store: StateStore
+    store: StateStore, applied: ResolvedLedger?
   ) throws -> (explicit: Bool?, changes: [HostPluginConfigurationChange]) {
     guard let key = HostPluginLocations.cursorSettingsKey(for: id) else {
       throw CoreError.invalidState("invalid Cursor project plugin ID")
@@ -919,7 +936,7 @@ public enum HostPluginExecutor {
           throw CoreError.invalidState("Cursor project plugin has an invalid " + field)
         }
         if desired == nil, let existing,
-          try !DeploymentIR.ownsCursorGitPath(existing, plugin: key, store: store)
+          try !DeploymentIR.ownsCursorGitPath(existing, plugin: key, store: store, applied: applied)
         {
           continue
         }
