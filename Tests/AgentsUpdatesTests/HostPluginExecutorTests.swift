@@ -1308,6 +1308,39 @@ extension HostPluginExecutorTests {
       ])
   }
 
+  @Test(arguments: [ClaudePluginScope.project, .local])
+  func claudeInspectionMatchesDeclarationsByScope(_ declared: ClaudePluginScope) throws {
+    let fixture = try HostPluginFixture()
+    let locations = HostPluginLocations(environment: fixture.environment)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: review, pluginId: review@work, agents: [claude-code], claudeScope: \(declared.rawValue)}
+      """)
+    try fixture.writeClaudeRows([
+      fixture.claudeRow(.project, installed: fixture.claudeCache("project")),
+      fixture.claudeRow(.local, installed: fixture.claudeCache("local")),
+    ])
+    try fixture.write(
+      #"{"enabledPlugins":{"inherited@work":true}}"#, at: locations.claudeSettings(.user))
+    try fixture.write(
+      #"{"enabledPlugins":{"private@work":false}}"#, at: locations.claudeSettings(.local))
+
+    let entries = try HostPluginExecutor.inspect(
+      agents: [.claudeCode], environment: fixture.environment)
+    let review = entries.filter { $0.pluginId == "review@work" }
+    #expect(review.count == 2)
+    #expect(review.allSatisfy { $0.installed == true })
+    #expect(review.first { $0.desiredEnabled != nil }?.claudeScope == declared)
+    let unmanaged: ClaudePluginScope = declared == .project ? .local : .project
+    #expect(review.first { $0.desiredEnabled == nil }?.claudeScope == unmanaged)
+    #expect(entries.filter { $0.pluginId == "inherited@work" }.count == 1)
+    let local = entries.filter { $0.pluginId == "private@work" }
+    #expect(local.count == 1)
+    #expect(local.first?.claudeScope == .local)
+    #expect(local.first?.explicitEnabled == false)
+  }
+
   @Test func claudeDetectsForeignMarketplaceDeclaredInProjectSettings() async throws {
     let fixture = try HostPluginFixture()
     try fixture.declare(

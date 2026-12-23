@@ -16,19 +16,21 @@ public enum HostPluginExecutor {
     if includeUnmanaged {
       for agent in AgentID.allCases
       where HostPluginTarget.supportedAgents.contains(agent) && (agents?.contains(agent) ?? true) {
-        let known = Set(targets.filter { $0.agent == agent }.compactMap(\.id))
+        let declared = targets.filter { $0.agent == agent }
         do {
-          let inventory = try locations.inventory(agent: agent, scope: scope)
-          result += inventory.plugins.values.filter { !known.contains($0.id) }.map {
+          let unmanaged = try unmanagedPlugins(
+            agent: agent, scope: scope, declared: declared, locations: locations)
+          result += unmanaged.map { plugin, selection in
             .init(
-              agent: agent, scope: scope, claudeScope: nil, name: $0.name, pluginId: $0.id,
-              desiredEnabled: nil, installed: $0.installed, explicitEnabled: $0.explicit,
-              effectiveEnabled: $0.effective, locations: $0.locations,
-              drift: $0.installed == nil && !(agent == .cursor && $0.explicit != nil)
+              agent: agent, scope: scope, claudeScope: selection, name: plugin.name,
+              pluginId: plugin.id,
+              desiredEnabled: nil, installed: plugin.installed, explicitEnabled: plugin.explicit,
+              effectiveEnabled: plugin.effective, locations: plugin.locations,
+              drift: plugin.installed == nil && !(agent == .cursor && plugin.explicit != nil)
                 ? .unverified : .current,
               diagnostic: nil)
           }
-        } catch  where targets.contains(where: { $0.agent == agent }) {
+        } catch  where !declared.isEmpty {
           // The declared entries already report the same unreadable host inventory.
         } catch {
           result.append(
@@ -44,6 +46,31 @@ public enum HostPluginExecutor {
       ($0.agent.rawValue, $0.name, $0.pluginId ?? "", $0.claudeScope?.rawValue ?? "")
         < ($1.agent.rawValue, $1.name, $1.pluginId ?? "", $1.claudeScope?.rawValue ?? "")
     }
+  }
+
+  private static func unmanagedPlugins(
+    agent: AgentID, scope: InstallScope, declared: [HostPluginTarget],
+    locations: HostPluginLocations
+  ) throws -> [(ObservedHostPlugin, ClaudePluginScope?)] {
+    let inventory = try locations.inventory(agent: agent, scope: scope)
+    var covered = Set(declared.compactMap(\.id))
+    var result: [(ObservedHostPlugin, ClaudePluginScope?)] = []
+    if agent == .claudeCode && scope == .project {
+      let local = try locations.inventory(agent: agent, scope: scope, claudeScope: .local)
+      for (selection, view) in [(ClaudePluginScope.project, inventory), (.local, local)] {
+        let known = Set(declared.filter { $0.claudeScope == selection }.compactMap(\.id))
+        // Both views include inherited IDs. Only a scoped row or setting identifies its owner.
+        for plugin in view.plugins.values
+        where plugin.claudeInstallationCount > 0 || plugin.explicit != nil {
+          covered.insert(plugin.id)
+          if !known.contains(plugin.id) { result.append((plugin, selection)) }
+        }
+      }
+    }
+    for plugin in inventory.plugins.values where !covered.contains(plugin.id) {
+      result.append((plugin, nil))
+    }
+    return result
   }
 
   public static func preview(
