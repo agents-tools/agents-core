@@ -95,7 +95,7 @@ public enum HostPluginExecutor {
     offline: Bool = false, pure: Bool = false, environment: RuntimeEnvironment = .init()
   ) throws -> [HostPluginPreview] {
     var environment = environment
-    environment.localSourcesOnly = offline
+    environment.offline = offline
     let locations = HostPluginLocations(environment: environment)
     return try HostPluginTarget.load(
       scope: scope, agents: agents, environment: environment, pure: pure
@@ -111,7 +111,7 @@ public enum HostPluginExecutor {
     runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
   ) async throws -> [HostPluginSyncResult] {
     var environment = environment
-    environment.localSourcesOnly = offline
+    environment.offline = offline
     let targets = try HostPluginTarget.load(
       scope: scope, agents: agents, environment: environment, pure: pure
     )
@@ -145,7 +145,8 @@ public enum HostPluginExecutor {
     func identity(_ index: Int) -> HostPluginIdentity {
       .init(targets[index].name, targets[index].agent)
     }
-    let excluded = Set(unsupportedFiles.map(identity))
+    let excluded = Set(
+      targets.indices.filter { previews[$0].status.drift == .unsupported }.map(identity))
     var selected = Set(runnableFiles.map(identity))
     var retired = false
     if !vendorOnly && !adding {
@@ -170,21 +171,26 @@ public enum HostPluginExecutor {
     var fileFailure: String?
     var abortAll: String?
     var appliedFiles = false
-    if !runnableFiles.isEmpty || retired {
+    let pendingBundles = targets.indices.filter {
+      targets[$0].pendingBundleDigest != nil && !excluded.contains(identity($0))
+    }
+    selected.formUnion(pendingBundles.map(identity))
+    if !runnableFiles.isEmpty || retired || !pendingBundles.isEmpty {
       do {
         try Task.checkCancellation()
         var filter = ExecutionFilter.hostPlugins(
           names: adding ? targets.map(\.name) : [], agents: agents)
         filter.hostTargets = selected
         filter.excludedHosts = excluded
+        // A vendor-only publication must preserve existing file-host registrations and receipts.
         var request = ExecutionIntent.update(
-          .init(filter: filter), options: .init(pruneObsolete: !adding))
+          .init(filter: filter), options: .init(pruneObsolete: !adding && !vendorOnly))
         if adding && targets.allSatisfy(\.personal) {
           filter.hostTargetIDs = Set(runnableFiles.compactMap { targets[$0].id })
           request = .restore(
-            filter, offline: environment.localSourcesOnly, options: .init(pruneObsolete: false))
+            filter, offline: environment.offline, options: .init(pruneObsolete: false))
         }
-        request.options.offlineHostSync = environment.localSourcesOnly
+        request.options.offlineHostSync = environment.offline
         request.options.pure = pure
         // A disabled bundle can be absent from both ledgers but still needs a locked read.
         let routes = try runnableFiles.flatMap { try targets[$0].fileRoutes() }
@@ -486,7 +492,9 @@ public enum HostPluginExecutor {
         let origins = (registrations ?? []) + (inventory.declaredMarketplaces[catalog] ?? [])
         guard
           origins.allSatisfy({ origin in
-            origin.map { sameMarketplace($0, as: source) } ?? false
+            guard let origin else { return false }
+            return sameMarketplace(origin, as: source)
+              || target.gitMarketplaceOrigin.map { sameMarketplace(origin, as: $0) } == true
           })
         else {
           return report(
@@ -527,7 +535,9 @@ public enum HostPluginExecutor {
               .unsupported, "A different Antigravity plugin already uses directory name '\(id)'.")
           }
           if !live, let conventional,
-            try vendorCopyDiffers(bundle, from: conventional, declaredDigest: stagedBundleDigest)
+            try vendorCopyDiffers(
+              bundle, from: conventional,
+              declaredDigest: stagedBundleDigest ?? target.pendingBundleDigest)
           {
             refresh = bundleDrift
           }
@@ -614,11 +624,14 @@ public enum HostPluginExecutor {
       }
       if let bundle = declaredBundle {
         if missing && (target.agent != .antigravity || target.scope == .user) {
-          if stagedBundleDigest == nil { _ = try declaredBundleDigest(bundle) }
+          if stagedBundleDigest == nil, target.pendingBundleDigest == nil {
+            _ = try declaredBundleDigest(bundle)
+          }
         } else if !missing {
           if target.agent == .codex && target.scope == .user {
             if let installed = observed?.locations.first,
-              try vendorCopyDiffers(bundle, from: installed)
+              try vendorCopyDiffers(
+                bundle, from: installed, declaredDigest: target.pendingBundleDigest)
             {
               refresh = bundleDrift
             }
@@ -669,24 +682,28 @@ public enum HostPluginExecutor {
           }
         }
       }
-      if locations.environment.localSourcesOnly && (missing || refresh != nil) && !target.fileOnly {
-        var local = target.bundle != nil
-        if !local, let name = target.marketplaceName {
+      if locations.environment.offline && (missing || refresh != nil) && !target.fileOnly {
+        var local = target.agent == .antigravity && target.bundle != nil
+        if let name = target.marketplaceName {
           let origins = inventory.marketplaces[name] ?? []
           let origin = target.marketplaceSource ?? origins.first ?? nil
-          if let origin, origin.hasPrefix("/"), origins.allSatisfy({ $0 == origin }) {
-            let manifest =
-              target.agent == .codex
-              ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
-            let catalog = try HostMarketplace.read(
-              at: URL(fileURLWithPath: origin), manifest: manifest)
-            local = try catalog?.localBundle(for: id) != nil
+          if let origin, origin.hasPrefix("/"),
+            origins.allSatisfy({ $0.map { sameMarketplace($0, as: origin) } == true })
+          {
+            if target.pendingBundleDigest != nil {
+              local = true
+            } else {
+              let catalog = try HostMarketplace.read(
+                at: URL(fileURLWithPath: origin),
+                manifest: HostPluginTarget.marketplaceManifest(for: target.agent))
+              local = try catalog?.localBundle(for: id) != nil
+            }
           }
         }
         guard local else {
           return report(
             .unsupported,
-            "Offline mode requires a local marketplace and plugin bundle for installation or refresh."
+            "Offline cache miss for \(id). Run online to cache the marketplace and plugin bundle."
           )
         }
       }
@@ -838,7 +855,7 @@ public enum HostPluginExecutor {
     return PathSafety.realPath(rhs.path)?.utf8.elementsEqual(path.utf8) == true
   }
 
-  private static func declaredBundleDigest(
+  static func declaredBundleDigest(
     _ bundle: URL, physicalPath: String? = nil, filter: BundleTreeFilter? = nil
   ) throws
     -> Data
@@ -948,6 +965,9 @@ public enum HostPluginExecutor {
     _ target: HostPluginTarget, locations: HostPluginLocations, runner: any HostPluginCommandRunner,
     enforceClaudeAuthority: Bool = false
   ) async -> HostPluginSyncResult {
+    // Revalidate the published bundle and directory marketplace before running host commands.
+    var target = target
+    target.pendingBundleDigest = nil
     let initial = plan(target, locations: locations)
     var current = initial
     var ran: [[String]] = []
@@ -1015,7 +1035,7 @@ public enum HostPluginExecutor {
           await beforeCommandReadbackForTesting?()
           let observed =
             Task.isCancelled
-            ? await Task.detached {
+            ? await Task.detached { [target] in
               plan(target, locations: locations, stagedBundleDigest: stagedDigest)
             }
             .value

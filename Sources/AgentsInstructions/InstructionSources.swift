@@ -63,7 +63,7 @@ final class InstructionSources {
   static func identity(_ record: LockedSection) -> String { record.source + ":" + record.name }
 
   static func contained(_ file: URL, in root: URL) throws {
-    guard PathSafety.isContained(file.resolvingSymlinksInPath(), in: root.resolvingSymlinksInPath())
+    guard PathSafety.isContained(file, in: root)
     else {
       throw CoreError.unsafePath("instruction path escapes its root")
     }

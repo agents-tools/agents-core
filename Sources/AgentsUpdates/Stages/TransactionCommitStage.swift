@@ -55,8 +55,8 @@ struct TransactionCommitStage {
             || reconciliation.changes.contains(where: \.changed)
         {
           try cache.retain(
-            references: required,
-            offline: restoresOffline)
+            references: required, offline: restoresOffline,
+            verifiedPins: pins.verifiedPins.intersection(priorReferences.requiredGitObjects))
         }
         try checkpoint("apply.retained")
         try plan.admission.validate()

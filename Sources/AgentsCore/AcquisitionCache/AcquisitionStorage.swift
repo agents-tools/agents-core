@@ -123,8 +123,7 @@ extension AcquisitionCache {
       guard let root else { throw AcquisitionCacheError.rootChanged }
       let parent = try directory(AcquisitionCacheStore.bundles.rawValue, in: root, create: true)!
       guard let permissions = try parent.info("."), permissions.st_mode & 0o7777 == 0o700,
-        !PathSafety.isContained(
-          parent.url.resolvingSymlinksInPath(), in: source.resolvingSymlinksInPath())
+        !PathSafety.isContained(parent.url, in: source)
       else { throw AcquisitionCacheError.invalidEntry }
       if try parent.info(key) == nil {
         let writer = try entryLease(.bundles, key: key, root: root, create: true, exclusive: true)

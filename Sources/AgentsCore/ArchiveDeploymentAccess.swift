@@ -27,10 +27,11 @@ package struct ArchiveDeploymentAccess {
   }
 
   func requirePrivateLinkTarget(_ destination: URL, environment: RuntimeEnvironment) throws {
-    let recovery = environment.homeDirectory
-      .appendingPathComponent(".agents-source-recovery").resolvingSymlinksInPath()
-    let resolved = destination.resolvingSymlinksInPath()
-    guard PathSafety.isContained(resolved, in: recovery), resolved.path != recovery.path else {
+    let recovery = try PathSafety.resolvedDirectoryBoundary(
+      environment.homeDirectory.appendingPathComponent(".agents-source-recovery"))
+    let resolved = try PathSafety.resolvedDirectoryBoundary(destination)
+    guard PathSafety.isContained(resolved.path, in: recovery.path), resolved.path != recovery.path
+    else {
       throw CoreError.unsafePath("archive link escapes private recovery")
     }
     let parts = PathSafety.relativePath(resolved.path, to: recovery.path).split(separator: "/")

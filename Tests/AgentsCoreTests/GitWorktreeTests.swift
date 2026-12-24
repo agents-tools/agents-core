@@ -5,6 +5,18 @@ import Testing
 @testable import AgentsCore
 
 @Suite(.functionalFileSystem) struct GitWorktreeTests {
+  @Test func relativeTargetRequiresAChildEntry() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    try FixtureGit.initialize(root, branch: "main")
+    let resolver = try GitWorktreeResolver(checkoutRoot: root)
+    #expect(try resolver.relativeTarget(root) == nil)
+    for name in [".", ".."] {
+      #expect(try resolver.relativeTarget(root.appendingPathComponent(name)) == nil)
+    }
+    #expect(try resolver.relativeTarget(root.appendingPathComponent("entry")) == "entry")
+  }
+
   @Test(arguments: [false, true])
   func userTransactionDoesNotRequireClaudeProject(_ malformed: Bool) throws {
     let root = try temporaryDirectory()

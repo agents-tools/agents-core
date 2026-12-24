@@ -30,6 +30,7 @@ struct MaterializedPinPlan: PreparedEvidence {
   private let kept: [Kept]
   let locations: [URL]
   var hasChanges: Bool { !changes.isEmpty }
+  var verifiedPins: Set<RetentionReferences.Git> { Set(kept.map(\.pin.key)) }
   var createsPins: Bool { decisions.contains { $0.action == .create } }
 
   init(

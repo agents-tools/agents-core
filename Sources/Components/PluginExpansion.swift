@@ -8,6 +8,7 @@ package struct HostPluginContext: Sendable, Equatable {
   package let sources: [String: SourceDeclaration]
   package let snapshotRoot: URL?
   package let gitOrigin: String?
+  package var cacheMiss: String?
 }
 
 extension Expansion {
@@ -29,6 +30,7 @@ extension Expansion {
       let declaration = ComponentDeclaration.plugin(.host(spec))
       var view = context.view
       var resources: [LinkedResource] = []
+      var miss: String?
       if case .bundle(let alias, let path) = spec.selector {
         let live =
           alias == "." && !context.producer && linking.store.scope == .project
@@ -38,15 +40,45 @@ extension Expansion {
           && context.view.pin == nil
         if !live && !localInspection {
           let address = try linking.address(alias, in: context, chain: chain)
-          let pinKey = spec.agents.map(componentKey.forHost).first { linking.directPins[$0] != nil }
-          if pinKey == nil,
-            let selected = try linking.view(address, pin: choices[address.id])
-          {
-            view = selected
-          } else {
-            view = try selectedView(address, key: pinKey)
+          do {
+            let pinKey = spec.agents.map(componentKey.forHost).first {
+              linking.directPins[$0] != nil
+            }
+            if linking.inspectingHostPlugins, linking.store.environment.offline,
+              address.source?.kind == .git
+            {
+              view = try selectedView(address, key: nil)
+            } else if pinKey == nil,
+              let selected = try linking.view(address, pin: choices[address.id])
+            {
+              view = selected
+            } else {
+              view = try selectedView(address, key: pinKey)
+            }
+            resources = [try resource(path, in: view, chain: chain, bundle: true)]
+          } catch let error as OfflineCacheMiss where linking.inspectingHostPlugins {
+            miss = error.description
           }
-          resources = [try resource(path, in: view, chain: chain, bundle: true)]
+        }
+      }
+      if view.pin != nil, miss == nil, !resources.isEmpty {
+        // A vendor installs from a directory marketplace. Retain its manifest alongside
+        // the selected bundle so the exact registration can also be replayed offline.
+        for (agent, manifest) in [
+          (AgentID.claudeCode, ".claude-plugin/marketplace.json"),
+          (.codex, ".agents/plugins/marketplace.json"),
+        ]
+        where recipients.contains(agent) {
+          do {
+            let file = try view.resource(manifest, recursive: false, optional: true)
+            if !linking.inspectingHostPlugins, view.pin?.archive == nil,
+              FileManager.default.fileExists(atPath: file.path), resources.first?.path != "."
+            {
+              resources.append(try resource(manifest, in: view, chain: chain))
+            }
+          } catch let error as OfflineCacheMiss where linking.inspectingHostPlugins {
+            miss = error.description
+          }
         }
       }
       try append(
@@ -89,14 +121,9 @@ extension Expansion {
           context.view.discoveryPath
         ).standardizedFileURL
         let origin = linking.session.sourceEvidence(for: [view.snapshot]).first?.source?.url
-        if view.pin != nil {
-          for manifest in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"] {
-            _ = try view.resource(manifest, recursive: false, optional: true)
-          }
-        }
         components[components.count - 1].hostContext = .init(
           root: root, sources: context.declaration.sources,
-          snapshotRoot: view.pin == nil ? nil : view.root, gitOrigin: origin)
+          snapshotRoot: view.pin == nil ? nil : view.root, gitOrigin: origin, cacheMiss: miss)
       }
       return
     }

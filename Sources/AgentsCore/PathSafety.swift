@@ -26,13 +26,13 @@ public enum PathSafety {
   package static func isSubpathSafe(base: URL, subpath: String) -> Bool {
     let normalized = subpath.replacingOccurrences(of: "\\", with: "/")
     let target = base.appendingPathComponent(normalized).standardizedFileURL
-    return isContained(target, in: base)
+    return isLexicallyContained(target, in: base)
   }
 
   package static func resolvedChild(base: URL, subpath: String) throws -> URL {
     let safe = try sanitizeSubpath(subpath)
     let target = safe == "." ? base : base.appendingPathComponent(safe)
-    guard isContained(target, in: base) else {
+    guard isLexicallyContained(target, in: base) else {
       throw CoreError.unsafePath("\(subpath) escapes \(base.path)")
     }
     return target
@@ -137,7 +137,15 @@ public enum PathSafety {
   }
 
   package static func isContained(_ target: URL, in base: URL) -> Bool {
-    isContained(target.standardizedFileURL.path, in: base.standardizedFileURL.path)
+    guard let child = canonicalPath(target.path), let root = canonicalPath(base.path) else {
+      return false
+    }
+    return isContained(child, in: root)
+  }
+
+  /// Compare authored coordinates or directory entries without following the final link.
+  package static func isLexicallyContained(_ target: URL, in base: URL) -> Bool {
+    isContained(target.standardized.path, in: base.standardized.path)
   }
 
   /// Compares resolved path spellings without a Foundation URL round trip.
@@ -175,22 +183,36 @@ public enum PathSafety {
 }
 
 extension PathSafety {
-  /// Resolve the configured loader boundary's existing prefix; missing suffixes carry no identity.
-  static func resolvedDirectoryBoundary(_ directory: URL) throws -> URL {
-    var prefix = directory.standardizedFileURL
-    var suffix: [String] = []
+  /// Resolve the longest existing prefix as the kernel does. Only absent entries can
+  /// extend it. A dangling symlink, inaccessible ancestor or unresolved parent step fails.
+  package static func canonicalPath(_ path: String) -> String? {
+    guard let (physical, suffix) = resolvedPrefix(path) else { return nil }
+    return suffix.reduce(physical) { $0 + ($0 == "/" ? "" : "/") + $1 }
+  }
+
+  static func resolvedPrefix(_ path: String) -> (String, [String])? {
+    guard path.hasPrefix("/"), !path.contains("\0") else { return nil }
+    var prefix = path.utf8[...]
     while true {
-      if let physical = realPath(prefix.path) {
-        return suffix.reduce(URL(fileURLWithPath: physical).resolvingSymlinksInPath()) {
-          $0.appendingPathComponent($1)
-        }
+      let candidate = String(decoding: prefix, as: UTF8.self)
+      if let physical = realPath(candidate) {
+        let suffix = path.utf8.dropFirst(prefix.count).split(separator: UInt8(ascii: "/"))
+        return (physical, suffix.map { String(decoding: $0, as: UTF8.self) })
       }
       var info = stat()
-      guard lstat(prefix.path, &info) != 0, errno == ENOENT, prefix.path != "/" else {
-        throw CoreError.unsafePath("cannot resolve registered loader boundary")
-      }
-      suffix.insert(prefix.lastPathComponent, at: 0)
-      prefix.deleteLastPathComponent()
+      guard lstat(candidate, &info) != 0, errno == ENOENT, prefix.count > 1,
+        let slash = prefix.lastIndex(of: UInt8(ascii: "/"))
+      else { return nil }
+      let name = prefix[prefix.index(after: slash)...]
+      guard !name.elementsEqual("..".utf8), !name.elementsEqual(".".utf8) else { return nil }
+      prefix = prefix[..<(slash == prefix.startIndex ? prefix.index(after: slash) : slash)]
     }
+  }
+
+  static func resolvedDirectoryBoundary(_ directory: URL) throws -> URL {
+    guard let physical = canonicalPath(directory.path) else {
+      throw CoreError.unsafePath("cannot resolve registered loader boundary")
+    }
+    return URL(fileURLWithPath: physical, isDirectory: true)
   }
 }

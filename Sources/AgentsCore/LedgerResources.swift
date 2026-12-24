@@ -172,7 +172,7 @@ package enum LedgerResources {
       if visited.contains(where: { $0.kind == .symlink }) {
         for entry in visited {
           let file = try PathSafety.resolvedChild(base: root, subpath: entry.path)
-          if !PathSafety.isContained(file, in: selected) {
+          if !PathSafety.isLexicallyContained(file, in: selected) {
             support[entry.path] = entry
           }
         }
@@ -216,12 +216,12 @@ package enum LedgerResources {
               return
             }
             let traversed = try PathSafety.resolvedChild(base: root, subpath: entry.path)
-            if !PathSafety.isContained(traversed, in: selected) {
+            if !PathSafety.isLexicallyContained(traversed, in: selected) {
               support[entry.path] = support[entry.path] ?? entry
             }
           }
           let resolved = try PathSafety.resolvedChild(base: root, subpath: relative)
-          if !PathSafety.isContained(resolved, in: selected) {
+          if !PathSafety.isLexicallyContained(resolved, in: selected) {
             try collect(resolved, path: relative, supporting: true)
           }
         }

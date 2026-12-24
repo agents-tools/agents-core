@@ -692,7 +692,8 @@ package final class FileTransaction {
       let target = request.evidence.physicalURL
       guard
         !targets.contains(where: {
-          PathSafety.isContained(target, in: $0) || PathSafety.isContained($0, in: target)
+          PathSafety.isLexicallyContained(target, in: $0)
+            || PathSafety.isLexicallyContained($0, in: target)
         })
       else {
         throw CoreError.invalidState("overlapping transaction destinations")

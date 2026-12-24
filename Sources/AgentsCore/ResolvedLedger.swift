@@ -276,8 +276,7 @@ public struct LedgerLocation: Codable, Equatable, Hashable, Sendable {
     }
     let file = try resolve(roots: roots)
     guard
-      PathSafety.isContained(
-        file.resolvingSymlinksInPath(), in: base.resolvingSymlinksInPath())
+      PathSafety.isContained(file, in: base)
     else { throw CoreError.unsafePath("current file escapes its registered root") }
     return try FileSystem.read(at: file)
   }

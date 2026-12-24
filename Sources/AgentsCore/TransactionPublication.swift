@@ -167,7 +167,7 @@ extension TransactionSession {
       try emit(.stage(index, .workCreated))
       let root = container.url.appendingPathComponent(work)
       let url = try produce(root)
-      guard PathSafety.isContained(url.resolvingSymlinksInPath(), in: root) else {
+      guard PathSafety.isContained(url, in: root) else {
         throw CoreError.unsafePath("prepared content escapes transaction staging")
       }
       let produced = try FileTransaction.copyExpectation(

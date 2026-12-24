@@ -524,7 +524,8 @@ package final class ReconcileCoordinator: PreparedEvidence {
     let paths = targets.keys.sorted().map { URL(fileURLWithPath: $0) }
     for (index, path) in paths.enumerated() {
       if paths.prefix(index).contains(where: {
-        PathSafety.isContained(path, in: $0) || PathSafety.isContained($0, in: path)
+        PathSafety.isLexicallyContained(path, in: $0)
+          || PathSafety.isLexicallyContained($0, in: path)
       }) {
         throw CoreError.invalidState("overlapping deployment targets")
       }
@@ -539,7 +540,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     }
     for evidence in resourceEvidence
     where !excluded.contains(where: {
-      PathSafety.isContained(evidence.url, in: URL(fileURLWithPath: $0))
+      PathSafety.isLexicallyContained(evidence.url, in: URL(fileURLWithPath: $0))
     }) { try evidence.validate() }
   }
 

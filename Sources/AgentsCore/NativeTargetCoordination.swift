@@ -601,9 +601,22 @@ struct NativeRootAuthority: Sendable {
   let loader: URL
   let descendants: [String]
   var logicalDirectory: URL { descendants.reduce(loader) { $0.appendingPathComponent($1) } }
+  /// Transaction keys use the registered URL spelling. Standardize the existing
+  /// directory before adding missing components so creating them cannot change the key.
+  private var transactionLoader: URL {
+    get throws {
+      guard let (prefix, suffix) = PathSafety.resolvedPrefix(loader.path) else {
+        throw CoreError.unsafePath("cannot resolve registered loader boundary")
+      }
+      return suffix.reduce(URL(fileURLWithPath: prefix, isDirectory: true).standardizedFileURL) {
+        $0.appendingPathComponent($1)
+      }
+    }
+  }
+
   var plannedPhysicalDirectory: URL {
     get throws {
-      try descendants.reduce(PathSafety.resolvedDirectoryBoundary(loader)) {
+      try descendants.reduce(transactionLoader) {
         $0.appendingPathComponent($1)
       }
     }
@@ -611,7 +624,7 @@ struct NativeRootAuthority: Sendable {
   func physicalDirectory() throws -> URL { try openPhysicalDirectory().url }
 
   func openPhysicalDirectory() throws -> (url: URL, handle: DirectoryHandle?) {
-    var url = try PathSafety.resolvedDirectoryBoundary(loader)
+    var url = try transactionLoader
     var handle = try DirectoryAccessEvidence.captureOpening(at: url).handle
     for part in descendants {
       url.appendPathComponent(part, isDirectory: true)

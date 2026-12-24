@@ -9,7 +9,7 @@ extension ReconcilePlanStage.Deployment {
   func withPersonal<T>(_ body: (Self) throws -> T) throws -> T {
     guard !scope.overlay.personal.components.isEmpty else { return try body(self) }
     var environment = scope.store.environment
-    environment.offlinePins = intent.restoresOffline
+    environment.offline = intent.restoresOffline
     let store = StateStore(scope: .project, environment: environment)
     let roots = scope.roots
     let prior = scope.state?.appliedLedger ?? ResolvedLedger()

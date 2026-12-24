@@ -231,7 +231,8 @@ final class TransactionSession {
       }
       guard
         !targets.contains(where: {
-          PathSafety.isContained(target, in: $0) || PathSafety.isContained($0, in: target)
+          PathSafety.isLexicallyContained(target, in: $0)
+            || PathSafety.isLexicallyContained($0, in: target)
         }),
         journal.containers.indices.contains(entry.container)
       else {
