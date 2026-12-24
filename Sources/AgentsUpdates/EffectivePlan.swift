@@ -256,7 +256,10 @@ final class EffectivePlan {
           if case .plugin(.host(let plugin)) = entry.component {
             switch agent {
             case .codex: files = [".codex/config.toml"]
-            case .claudeCode: files = [".claude/settings.local.json"]
+            case .claudeCode:
+              do {
+                try tree.requireUntrackedPrimaryTarget(".claude/settings.local.json")
+              } catch CoreError.unsafePath(let reason) { report.conflicts.append(reason) }
             case .cursor: files = [".cursor/settings.json"]
             case .antigravity:
               files = [".agents/plugins.json"]

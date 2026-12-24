@@ -135,8 +135,8 @@ package final class DeploymentIR {
 
     func servers(_ graph: ResolvedLedger) throws -> [String: [MCPDeployment]] {
       var result: [String: [MCPDeployment]] = [:]
-      for lowering in graph.lowerings where lowering.format.hasSuffix("-mcp@1") {
-        let contribution = try MCPLayoutV1.contribution(lowering, ledger: graph)
+      for lowering in graph.lowerings where lowering.format.hasSuffix("-mcp") {
+        let contribution = try MCPLayout.contribution(lowering, ledger: graph)
         let route = try DeploymentConstruction.physicalRoute(
           DeploymentConstruction.route(contribution), ledger: previous, store: store)
         let target = try store.nativeTarget(for: route)
@@ -207,7 +207,7 @@ package final class DeploymentIR {
       let file = FileDeployment(
         url: url, capture: capture, deployment: deployment, old: old,
         rendering: try rendering(next, at: url, ledger: ledger, artifacts: artifacts))
-      if deployment.route == "agents/skill@1" {
+      if deployment.route == "agents/skill" {
         units.append(.skill(file))
       } else if let rule = InstructionLocations.Rule(rawValue: deployment.route) {
         units.append(.rule(rule, file))
@@ -271,8 +271,8 @@ package final class DeploymentIR {
     _ selected: ResolvedLedger, artifacts: [String: ReplayedArtifact], routing: ResolvedLedger
   ) throws -> [String: [ComponentOutputEntry]] {
     var result: [String: [ComponentOutputEntry]] = [:]
-    for lowering in selected.lowerings where lowering.format.hasSuffix("-components@1") {
-      let contribution = try NativeComponentLayoutsV1.contribution(
+    for lowering in selected.lowerings where lowering.format.hasSuffix("-components") {
+      let contribution = try NativeComponentLayouts.contribution(
         lowering, ledger: selected,
         artifacts: try lowering.artifacts.map { digest in
           guard let artifact = artifacts[digest.name] else {
@@ -300,7 +300,7 @@ package final class DeploymentIR {
     -> [String: GeneratedPluginDeployment]
   {
     var result: [String: GeneratedPluginDeployment] = [:]
-    for lowering in selected.lowerings where lowering.format.hasSuffix("-generated-plugin@1") {
+    for lowering in selected.lowerings where lowering.format.hasSuffix("-generated-plugin") {
       let contribution = try NativeGeneratedPluginContribution.decode(
         lowering, ledger: selected,
         artifacts: lowering.artifacts.map {
@@ -421,8 +421,8 @@ package final class DeploymentIR {
     roots admittedRoots: [String: URL]? = nil
   ) throws -> (readers: [AgentID]?, sensitive: Bool) {
     guard
-      deployment.ownership == .ownedValues || deployment.route.hasSuffix("-components@1")
-        || deployment.route.hasSuffix("-generated-plugin@1")
+      deployment.ownership == .ownedValues || deployment.route.hasSuffix("-components")
+        || deployment.route.hasSuffix("-generated-plugin")
     else {
       return (nil, false)
     }
@@ -441,8 +441,8 @@ package final class DeploymentIR {
     }
     var readers = Set<AgentID>()
     var sensitive = false
-    for lowering in ledger.lowerings where lowering.format.hasSuffix("-mcp@1") {
-      let c = try MCPLayoutV1.contribution(lowering, ledger: ledger)
+    for lowering in ledger.lowerings where lowering.format.hasSuffix("-mcp") {
+      let c = try MCPLayout.contribution(lowering, ledger: ledger)
       let target = try store.nativeTarget(
         for: DeploymentConstruction.physicalRoute(
           DeploymentConstruction.route(c), ledger: ledger, store: store))
@@ -458,8 +458,8 @@ package final class DeploymentIR {
         || (value.array ?? []).contains(where: hasBinding)
         || (value.object?.values ?? [:].values).contains(where: hasBinding)
     }
-    for lowering in ledger.lowerings where lowering.format.hasSuffix("-components@1") {
-      let input = try NativeComponentLayoutsV1.input(lowering, ledger: ledger, limits: .standard)
+    for lowering in ledger.lowerings where lowering.format.hasSuffix("-components") {
+      let input = try NativeComponentLayouts.input(lowering, ledger: ledger, limits: .standard)
       var selected = ledger
       selected.lowerings = [lowering]
       for route in try DeploymentConstruction.routes(selected) {
@@ -475,7 +475,7 @@ package final class DeploymentIR {
         }
       }
     }
-    for lowering in ledger.lowerings where lowering.format.hasSuffix("-generated-plugin@1") {
+    for lowering in ledger.lowerings where lowering.format.hasSuffix("-generated-plugin") {
       let route = try DeploymentConstruction.generatedRoute(lowering, ledger: ledger)
       let target = try store.nativeTarget(for: route)
       if try matches(route, target) {

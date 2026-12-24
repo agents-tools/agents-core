@@ -1,6 +1,6 @@
 import AgentsCore
 
-enum NativeHookLayoutV1 {
+enum NativeHookLayout {
   static func render(_ lowering: LockedLowering, _ input: ComponentRenderInput) throws
     -> [ReplayedArtifact]
   {
@@ -58,7 +58,7 @@ enum NativeHookLayoutV1 {
       throw input.issue(["run"], .invalid, "missing frozen hook program")
     }
     var program = run
-    program["executable"] = try NativeProgramV1.executable(run, input: input)
+    program["executable"] = try NativeProgram.executable(run, input: input)
     if run["workingDirectory"] != nil {
       let index = run["executable"]?.text?.contains("/") == true ? 1 : 0
       guard input.record.resources.indices.contains(index) else {
@@ -67,7 +67,7 @@ enum NativeHookLayoutV1 {
       program["workingDirectory"] = .init(object: ["resource": .init(input.record.resources[index])]
       )
     }
-    try NativeProgramV1.validateLiterals(.init(object: program), input: input, path: ["run"])
+    try NativeProgram.validateLiterals(.init(object: program), input: input, path: ["run"])
     var hook: [String: LedgerValue] = [
       "type": .init("command"), "command": .init(object: ["program": .init(object: program)]),
     ]

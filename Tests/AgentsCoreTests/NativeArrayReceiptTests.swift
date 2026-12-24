@@ -118,7 +118,7 @@ struct NativeArrayReceiptTests {
       try noOp.commit()
       #expect(try store.materializationReceipt(for: target)?.nativeArrays == [record])
       let raw = try store.materializationReceipts(for: target.path)
-      #expect(raw.records.version == 2)
+      #expect(raw.records.version == 1)
       #expect(!String(reflecting: next).contains(record.semanticDigest))
       #expect(
         !String(reflecting: PrivateMaterializationResult(bytes: original)).contains("private-value")
@@ -275,7 +275,7 @@ struct NativeArrayReceiptTests {
           target.url, with: .data(sibling),
           nativeArrayTransitions: [.init(previous: changed, current: nil)])
         try clear.commit()
-        #expect(try store.materializationReceipts(for: target.path).records.version == 2)
+        #expect(try store.materializationReceipts(for: target.path).records.version == 1)
         #expect(try store.materializationReceipt(for: target)?.nativeArrays == nil)
         let deletion = FileTransaction(store: store)
         try deletion.delete(target.url)
@@ -395,15 +395,22 @@ struct NativeArrayReceiptTests {
           try decoded.validate(store: store)
         }
       }
-      try refuses { $0["version"] = 1 }
+      #expect(try store.materializationReceipts(for: target.path).records.version == 1)
+      try refuses { $0["version"] = 2 }
       try refuses { $0["unknown"] = NSNull() }
-      for kind in ["record", "step", "duplicate", "negative", "digest", "null"] {
+      for kind in ["directory", "record", "step", "duplicate", "negative", "digest", "null"] {
         try refuses { value in
           var targets = value["targets"] as! [String: Any]
           let key = targets.keys.first!
           var record = targets[key] as! [String: Any]
           var arrays = record["nativeArrays"] as! [[String: Any]]
           switch kind {
+          case "directory":
+            var access = record["access"] as! [String: Any]
+            var identity = access["identity"] as! [String: Any]
+            identity["kind"] = Int(CPlatform.S_IFDIR)
+            access["identity"] = identity
+            record["access"] = access
           case "record": arrays[0]["unknown"] = NSNull()
           case "step":
             var path = arrays[0]["path"] as! [[String: Any]]

@@ -167,11 +167,21 @@ public struct GitWorktreeResolver: Sendable {
   }
 
   package func requireUntrackedTarget(_ relativePath: String, ownedSkillLink: Bool) throws {
-    guard try !isTracked(relativePath) else {
+    try Self.requireUntracked(relativePath, in: checkoutRoot, ownedSkillLink: ownedSkillLink)
+  }
+
+  package func requireUntrackedPrimaryTarget(_ relativePath: String) throws {
+    try Self.requireUntracked(relativePath, in: primaryRoot, ownedSkillLink: false)
+  }
+
+  private static func requireUntracked(_ relativePath: String, in root: URL, ownedSkillLink: Bool)
+    throws
+  {
+    guard try !tracked(relativePath, in: root) else {
       throw CoreError.unsafePath(
         "Personal overlay cannot write a Git-tracked target: " + relativePath)
     }
-    var parent = try DirectoryHandle(at: checkoutRoot)
+    var parent = try DirectoryHandle(at: root)
     let parts = relativePath.utf8.split(separator: 47).map { String(decoding: $0, as: UTF8.self) }
     for part in parts.dropLast() {
       guard let child = try parent.directory(part) else { return }
@@ -208,4 +218,26 @@ public struct GitWorktreeResolver: Sendable {
     case .other: throw CoreError.unsafePath("Expected an unshared regular file at " + path)
     }
   }
+}
+
+package func claudeLocalSettingsRoot(for project: URL) throws -> URL {
+  guard let marker = try DirectoryHandle(at: project).info(".git") else { return project }
+  switch marker.st_mode & S_IFMT {
+  case S_IFDIR: return project
+  case S_IFREG: return try GitWorktreeResolver(checkoutRoot: project).primaryRoot
+  default: throw CoreError.unsafePath("Cannot verify Claude local settings checkout.")
+  }
+}
+
+package func hasExclusiveClaudeLocalOwnership(of project: URL) -> Bool {
+  do {
+    guard try claudeLocalSettingsRoot(for: project).path.utf8.elementsEqual(project.path.utf8)
+    else { return false }
+    let root = try DirectoryHandle(at: project)
+    guard let git = try root.directory(".git"), let worktrees = try git.directory("worktrees")
+    else {
+      return true
+    }
+    return try worktrees.names().isEmpty
+  } catch { return false }
 }

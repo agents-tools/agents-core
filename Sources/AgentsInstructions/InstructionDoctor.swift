@@ -176,7 +176,7 @@ extension InstructionOperations {
         } else if bytes == nil {
           report(.missingTarget, "Generated instructions file is missing.", file)
         }
-        if let deployment, deployment.route == "agents/instructions@1" {
+        if let deployment, deployment.route == "agents/instructions" {
           let components = deployment.owners.compactMap { ledger.components[$0] }
           let healthy = components.allSatisfy { component in
             component.resources.allSatisfy { inputs.bytes[$0] != nil }

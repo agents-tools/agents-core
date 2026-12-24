@@ -63,7 +63,7 @@ package struct DriftedOrphanRecord: Codable, Hashable, Sendable {
 
 /// Physical ownership travels with a checkout, independently of the portable lock.
 package struct CheckoutState: Codable, Equatable, Sendable {
-  package var version = 2
+  package var version = 1
   package var deploymentOwners: [String: Set<LayerOwner>]
   package var bundles: [CheckoutBundleReceipt] = []
   package var vendorPlugins: [CheckoutVendorReceipt] = []
@@ -79,7 +79,7 @@ package struct CheckoutState: Codable, Equatable, Sendable {
 
   package func validate() throws {
     let limits = LedgerLimits.standard
-    guard version == 2, Set(deploymentOwners.keys) == Set(appliedLedger.deployments.map(\.id)),
+    guard version == 1, Set(deploymentOwners.keys) == Set(appliedLedger.deployments.map(\.id)),
       deploymentOwners.values.allSatisfy({ !$0.isEmpty }),
       driftedOrphans.allSatisfy({ !$0.owners.isEmpty }),
       Set(bundles.map(\.destinationPath)).count == bundles.count,
@@ -115,42 +115,9 @@ package struct CheckoutState: Codable, Equatable, Sendable {
   static func decode(_ bytes: Data) throws -> Self {
     try LedgerAdmission.check(bytes, limits: .standard)
     let decoder = JSONDecoder()
-    guard case .object(var input) = try decoder.decode(JSONValue.self, from: bytes) else {
-      throw CoreError.invalidState("invalid checkout state")
-    }
-    let current: Data
-    if input["version"] == .int(1) {
-      guard Set(input.keys) == ["version", "appliedLedger", "driftedOrphans"],
-        case .object(let ledger) = input["appliedLedger"],
-        case .array(let deployments) = ledger["deployments"],
-        case .array(let orphans) = input["driftedOrphans"]
-      else { throw CoreError.invalidState("invalid legacy checkout") }
-      input["version"] = .int(2)
-      let repository = JSONValue.array([.string(LayerOwner.repository.rawValue)])
-      var owners = [String: JSONValue]()
-      for deployment in deployments {
-        guard case .object(let fields) = deployment, case .string(let id) = fields["id"] else {
-          throw CoreError.invalidState("invalid legacy deployment")
-        }
-        owners[id] = repository
-      }
-      input["deploymentOwners"] = .object(owners)
-      input["bundles"] = .array([])
-      input["vendorPlugins"] = .array([])
-      input["driftedOrphans"] = .array(
-        try orphans.map { orphan in
-          guard case .object(var fields) = orphan, fields["owners"] == nil else {
-            throw CoreError.invalidState("invalid legacy owners")
-          }
-          fields["owners"] = repository
-          return .object(fields)
-        })
-      current = try JSONEncoder().encode(input)
-    } else {
-      current = bytes
-    }
-    let state = try decoder.decode(Self.self, from: current)
-    guard try decoder.decode(JSONValue.self, from: state.encoded()) == .object(input) else {
+    let input = try decoder.decode(JSONValue.self, from: bytes)
+    let state = try decoder.decode(Self.self, from: bytes)
+    guard try decoder.decode(JSONValue.self, from: state.encoded()) == input else {
       throw CoreError.invalidState("unexpected checkout state fields")
     }
     return state
@@ -184,21 +151,6 @@ private enum JSONValue: Decodable, Equatable {
         array == [.string("repository"), .string("personal")] ? array.reversed() : array)
     } else {
       self = .object(try value.decode([String: Self].self))
-    }
-  }
-}
-
-extension JSONValue: Encodable {
-  func encode(to encoder: Encoder) throws {
-    var value = encoder.singleValueContainer()
-    switch self {
-    case .object(let fields): try value.encode(fields)
-    case .array(let items): try value.encode(items)
-    case .string(let text): try value.encode(text)
-    case .int(let number): try value.encode(number)
-    case .double(let number): try value.encode(number)
-    case .bool(let flag): try value.encode(flag)
-    case .null: try value.encodeNil()
     }
   }
 }

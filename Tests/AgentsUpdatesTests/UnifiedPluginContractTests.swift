@@ -89,6 +89,64 @@ struct UnifiedPluginContractTests {
     #expect(try String(contentsOf: settings, encoding: .utf8) == original)
   }
 
+  @Test func unsupportedHostDoesNotBlockAnotherFileRetirementOrVendor() async throws {
+    let fixture = try HostPluginFixture()
+    let runner = RecordingHostRunner { _, _ in .cliUnavailable }
+    func sync() async throws -> [HostPluginSyncResult] {
+      try await HostPluginExecutor.sync(
+        scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    }
+    for id in ["old", "new"] {
+      try fixture.write(
+        #"{"name":"\#(id)","version":"1","contextFileName":"extra.md","mcpServers":{},"future":{"v":3}}"#,
+        at: fixture.home.appendingPathComponent(".agents/\(id)/gemini-extension.json"))
+    }
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: old, source: '.', path: old, agents: [gemini-cli]}
+      """, scope: .user)
+    #expect(try await sync().first?.outcome == .installed)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, name: bad, pluginId: bad@team, agents: [cursor]}
+        - {kind: plugin, mode: host, name: new, source: '.', path: new, agents: [gemini-cli]}
+        - {kind: plugin, name: vendor, pluginId: vendor@team, agents: [codex]}
+      """, scope: .user)
+    let result = try await sync()
+    #expect(result.first { $0.status.agent == .cursor }?.outcome == .unsupported)
+    #expect(result.first { $0.status.agent == .geminiCLI }?.outcome == .installed)
+    #expect(result.first { $0.status.agent == .codex }?.outcome == .cliUnavailable)
+    #expect(await runner.calls.count == 1)
+    let destination = fixture.home.appendingPathComponent(".gemini/extensions")
+    #expect(!FileManager.default.fileExists(atPath: destination.appendingPathComponent("old").path))
+    #expect(
+      try Data(contentsOf: destination.appendingPathComponent("new/gemini-extension.json"))
+        == Data(
+          contentsOf: fixture.home.appendingPathComponent(".agents/new/gemini-extension.json")))
+  }
+
+  @Test func cursorCopiesHostOwnedManifestFieldsIntact() async throws {
+    let fixture = try HostPluginFixture()
+    let source = fixture.home.appendingPathComponent(".agents/example/.cursor-plugin/plugin.json")
+    try fixture.write(
+      #"{"name":"example","displayName":"Example","category":"tools","publisher":"dev","future":{"config":[1,true]},"mcpServers":{"x":{}}}"#,
+      at: source)
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: example, source: '.', path: example, agents: [cursor]}
+      """, scope: .user)
+    let result = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment,
+      runner: RecordingHostRunner { _, _ in .failed })
+    #expect(result.first?.status.drift == .current)
+    let destination = fixture.home.appendingPathComponent(
+      ".cursor/plugins/local/example/.cursor-plugin/plugin.json")
+    #expect(try Data(contentsOf: destination) == Data(contentsOf: source))
+  }
+
   @Test func geminiUserExtensionRetiresWithItsDeclaration() async throws {
     let fixture = try HostPluginFixture()
     let source = fixture.home.appendingPathComponent(".agents/tools/gemini-extension.json")
@@ -451,6 +509,52 @@ struct UnifiedPluginContractTests {
     #expect(await runner.calls.isEmpty)
   }
 
+  @Test func linkedClaudeLocalUsesPrimaryToggleAndCheckoutInstallation() async throws {
+    let fixture = try HostPluginFixture()
+    let project = fixture.project
+    let linked = fixture.root.appendingPathComponent("linked")
+    let other = fixture.root.appendingPathComponent("other")
+    try FixtureGit.initialize(project, branch: "main")
+    try fixture.declare(
+      "components: [{kind: plugin, name: review, pluginId: review@work, agents: [claude-code], claudeScope: local}]"
+    )
+    try FixtureGit.run(project, ["add", ".agent/agents.yaml"])
+    try FixtureGit.run(project, ["commit", "-m", "Claude plugin"])
+    for directory in [linked, other] {
+      try FixtureGit.run(project, ["worktree", "add", "--detach", directory.path])
+    }
+    let settings = project.appendingPathComponent(".claude/settings.local.json")
+    let cache = fixture.home.appendingPathComponent(".claude/plugins/cache/work/review/1")
+    try fixture.write(
+      #"{"name":"review"}"#, at: cache.appendingPathComponent(".claude-plugin/plugin.json"))
+    try fixture.writeClaudeRows([
+      ["scope": "local", "projectPath": linked.path, "installPath": cache.path]
+    ])
+    try fixture.write(#"{"enabledPlugins":{"review@work":false}}"#, at: settings)
+    let enabled = #"{"enabledPlugins":{"review@work":true}}"#
+    let runner = RecordingHostRunner { command, _ in
+      #expect(command == ["claude", "plugin", "enable", "review@work", "--scope", "local"])
+      do { try fixture.write(enabled, at: settings) } catch { return .failed }
+      return .success
+    }
+    var environment = fixture.environment
+    environment.projectDirectory = linked
+    let result = try await HostPluginExecutor.sync(
+      apply: true, environment: environment, runner: runner)
+    #expect(result.first?.status.drift == .current)
+    #expect(result.first?.status.explicitEnabled == true)
+    #expect(
+      !FileManager.default.fileExists(
+        atPath: linked.appendingPathComponent(".claude/settings.local.json").path))
+    environment.projectDirectory = other
+    let removal = try await HostPluginExecutor.remove(
+      .init(target: "review", cleanup: .uninstall), environment: environment, runner: runner)
+    #expect(removal.ok)
+    #expect(removal.hostResults.first?.outcome == .unchanged)
+    #expect(await runner.calls.count == 1)
+    #expect(try String(contentsOf: settings, encoding: .utf8) == enabled)
+  }
+
   @Test func linkedCheckoutRestoreReconcilesChangedProjectPlugins() throws {
     let fixture = try HostPluginFixture()
     let project = fixture.project
@@ -599,8 +703,8 @@ struct UnifiedPluginContractTests {
   ) async throws {
     let fixture = try HostPluginFixture()
     let locations = HostPluginLocations(environment: fixture.environment)
-    let globalSettings = locations.claudeSettings(.user)
-    let scopedSettings = locations.claudeSettings(selection)
+    let globalSettings = try locations.claudeSettings(.user)
+    let scopedSettings = try locations.claudeSettings(selection)
     let userInstall = fixture.home.appendingPathComponent(".claude/plugins/cache/work/review/user")
     let scopedInstall = fixture.home.appendingPathComponent(
       ".claude/plugins/cache/work/review/scoped")
@@ -887,8 +991,8 @@ extension UnifiedPluginContractTests {
     try fixture.declare(manifest)
     _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
     let before = try store.loadLedger()
-    try #require(before.lowerings.contains { $0.format.hasSuffix("-generated-plugin@1") })
-    try #require(before.deployments.contains { $0.route == "agents/skill@1" })
+    try #require(before.lowerings.contains { $0.format.hasSuffix("-generated-plugin") })
+    try #require(before.deployments.contains { $0.route == "agents/skill" })
     let watched = try UpdateOperations.inspect(environment: fixture.environment).deployments
       .filter { !$0.recipients.contains(.antigravity) || filtered }
       .map { try TargetPrecondition($0.location) }

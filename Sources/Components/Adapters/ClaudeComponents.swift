@@ -9,7 +9,7 @@ extension ClaudeAdapter {
     case "command":
       try input.noParameters()
       var fields = try input.checkedNative(
-        NativeComponentFieldsV1.markdownRules(.claudeCode, kind: "command"))
+        NativeComponentFields.markdownRules(.claudeCode, kind: "command"))
       for key in ["agent", "background"]
       where fields[key] != nil && fields["context"]?.text != "fork" {
         throw input.issue(
@@ -30,7 +30,7 @@ extension ClaudeAdapter {
           "native plugin agents ignore this permission field")
       }
       var fields = try input.checkedNative(
-        NativeComponentFieldsV1.markdownRules(.claudeCode, kind: "subagent"))
+        NativeComponentFields.markdownRules(.claudeCode, kind: "subagent"))
       let name = try input.filename()
       guard name.count <= 256, !name.contains(":") else {
         throw input.issue(
@@ -49,7 +49,7 @@ extension ClaudeAdapter {
         input.envelope(
           route: .claudeAgent, path: name + ".md", selection: "file",
           value: .init(try input.frontmatter(fields, body: input.prompt()))))
-    case "hook": return try NativeDocumentedHooksV1.claude(lowering, input)
+    case "hook": return try NativeDocumentedHooks.claude(lowering, input)
     case "permissions":
       guard input.fields["rules"]?.array?.isEmpty ?? true else {
         throw input.issue(
@@ -68,7 +68,7 @@ extension ClaudeAdapter {
         input.envelope(
           route: .claudeSettings, keys: ["permissions"], selection: "nativePolicy",
           value: .init(object: fields)))
-    case "lspServer": return try NativeLSPLayoutV1.claude(lowering, input)
+    case "lspServer": return try NativeLSPLayout.claude(lowering, input)
     default:
       throw input.issue(["kind"], .invalid, "component does not match this concrete native profile")
     }

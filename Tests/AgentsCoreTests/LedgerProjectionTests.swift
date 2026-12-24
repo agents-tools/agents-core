@@ -15,11 +15,11 @@ struct LedgerProjectionTests {
       declaringSource: "root", source: "root", root: ".", kind: "command", name: "review",
       payload: .init(), conditions: [], recipients: [.claudeCode], chatGPT: false, resources: [])
     for (index, record) in [
-      ("agents/instructions@1", "AGENTS.md", LedgerDeployment.Ownership.generated),
-      ("agents/claude-import@1", "CLAUDE.md", .importBlock),
-      ("agents/claude-components@1", ".claude/commands/review.md", .generated),
-      ("agents/claude-components@1", ".claude/plugins/review", .generated),
-      ("agents/skill@1", ".claude/skills/review", .generated),
+      ("agents/instructions", "AGENTS.md", LedgerDeployment.Ownership.generated),
+      ("agents/claude-import", "CLAUDE.md", .importBlock),
+      ("agents/claude-components", ".claude/commands/review.md", .generated),
+      ("agents/claude-components", ".claude/plugins/review", .generated),
+      ("agents/skill", ".claude/skills/review", .generated),
     ].enumerated() {
       let id = "deployment-\(index)"
       ledger.deployments.append(

@@ -34,7 +34,7 @@ struct UserSkillIsolationTests {
         source: fixture.repo.path, agents: AgentID.allCases, scope: .user, mode: .edit, all: true,
         environment: environment))
     let ledger = try StateStore(scope: .user, environment: environment).loadLedger()
-    let deployments = ledger.deployments.filter { $0.route == "agents/skill@1" }
+    let deployments = ledger.deployments.filter { $0.route == "agents/skill" }
     #expect(deployments.count == AgentID.allCases.count)
     for agent in AgentID.allCases {
       let target = try #require(expected[agent])

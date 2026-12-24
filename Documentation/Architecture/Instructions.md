@@ -146,7 +146,7 @@ globs:
 Cursor's line parser treats a flow list as a string. Unscoped project rules
 and all user rules set `alwaysApply: true` and omit `globs`.
 
-The lock records `agents/cursor-rule@1` for native rules. Install and doctor
+The lock records `agents/cursor-rule` for native rules. Install and doctor
 honor the recorded format, including older Cursor-only `AGENTS.md` deployments.
 When an update moves a section between `AGENTS.md` and `.mdc`, it publishes the
 replacement and removes an unmodified obsolete target in the same transaction.

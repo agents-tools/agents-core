@@ -11,7 +11,7 @@ struct LedgerCompatibilityTests {
     let digest = try ResolvedLedgerCodec.digest("unused")
     var deployment = LedgerDeployment(
       id: "target", target: .init(kind: .registered, root: "project", path: "AGENTS.md"),
-      route: "agents/instructions@1", owners: ["section"], recipients: [.codex],
+      route: "agents/instructions", owners: ["section"], recipients: [.codex],
       ownership: .generated,
       expectedHash: digest, created: false)
     // Use the production source renderer to obtain the whole-file expected hash.

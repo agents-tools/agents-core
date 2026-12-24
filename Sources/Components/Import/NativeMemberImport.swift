@@ -73,7 +73,7 @@ enum NativeMemberImport {
       }
       if agent != .opencode {
         do {
-          fields = try NativeComponentFieldsV1.markdown(
+          fields = try NativeComponentFields.markdown(
             surface: NativeImportSemantics.surface(input.profile),
             document: input.document, fieldPrefix: [], kind: isAgent ? .subagent : .command,
             name: fallback, fields: fields,

@@ -62,15 +62,15 @@ package struct NativeMCPContribution {
         "bindings": .init(
           array: bindings.map { placement in
             .init(object: [
-              "path": MCPLayoutV1.path(placement.path),
-              "binding": MCPLayoutV1.binding(placement.binding),
+              "path": MCPLayout.path(placement.path),
+              "binding": MCPLayout.binding(placement.binding),
               "reference": .init(boolean: placement.reference),
             ])
           }),
         "resourcePlacements": .init(
           array: resourcePlacements.map { placement in
             .init(object: [
-              "path": MCPLayoutV1.path(placement.path), "resource": .init(placement.resource),
+              "path": MCPLayout.path(placement.path), "resource": .init(placement.resource),
             ])
           }),
       ]), platform: platform.rawValue, artifacts: [])

@@ -21,13 +21,13 @@ struct NativeComponentFieldsTests {
       "tools": .array([.string("Read")]), "disallowedTools": .array([.string("Write")]),
     ]
     #expect(
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .claudeCode, document: "source.json", kind: .subagent, name: "auditor",
         fields: fields, inPlugin: false,
         budget: budget())
         == fields)
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .claudeCode, document: "source.json", kind: .subagent, name: "auditor",
         fields: fields,
         inPlugin: true, budget: budget())
@@ -35,14 +35,14 @@ struct NativeComponentFieldsTests {
     var commaTools = fields
     commaTools["tools"] = .string("Read, Grep")
     #expect(
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .claudeCode, document: "source.json", kind: .subagent, name: "auditor",
         fields: commaTools, inPlugin: false,
         budget: budget()) == commaTools)
     var unknown = fields
     unknown["permissionmode"] = .string("value-canary")
     do {
-      _ = try NativeComponentFieldsV1.markdown(
+      _ = try NativeComponentFields.markdown(
         surface: .claudeCode, document: "source.json", kind: .subagent, name: "auditor",
         fields: unknown, inPlugin: false,
         budget: budget())
@@ -52,18 +52,18 @@ struct NativeComponentFieldsTests {
       #expect(!issue.detail.contains("value-canary"))
     }
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .claudeCode, document: "source.json", kind: .command, name: "review",
         fields: ["background": .boolean(true)], inPlugin: false, budget: budget())
     }
     #expect(
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .claudeCode, document: "source.json", kind: .command, name: "team/review",
         fields: [:],
         inPlugin: false, budget: budget()
       ).isEmpty)
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .cursorEditor, document: "source.json", kind: .command, name: "team/review",
         fields: [:],
         inPlugin: false, budget: budget())
@@ -72,13 +72,13 @@ struct NativeComponentFieldsTests {
       "readonly": .boolean(true), "is_background": .boolean(true),
     ]
     #expect(
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .cursorEditor, document: "source.json", kind: .subagent, name: "auditor",
         fields: cursor, inPlugin: false,
         budget: budget())
         == cursor)
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.markdown(
+      try NativeComponentFields.markdown(
         surface: .cursorEditor, document: "source.json", kind: .subagent, name: "auditor",
         fields: ["tools": .array([.string("Read")])], inPlugin: false, budget: budget())
     }
@@ -94,19 +94,19 @@ struct NativeComponentFieldsTests {
       ]),
     ]
     #expect(
-      try NativeComponentFieldsV1.lsp(
+      try NativeComponentFields.lsp(
         surface: .claudeCode, document: "source.json", fields: fields, budget: budget())
         == fields)
     var unknown = fields
     unknown["cwd"] = .string("value-canary")
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.lsp(
+      try NativeComponentFields.lsp(
         surface: .claudeCode, document: "source.json", fields: unknown, budget: budget())
     }
     var invalid = fields
     invalid["requestTimeout"] = .integer(0)
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.lsp(
+      try NativeComponentFields.lsp(
         surface: .claudeCode, document: "source.json", fields: invalid, budget: budget())
     }
   }
@@ -119,28 +119,28 @@ struct NativeComponentFieldsTests {
       "initialization": .object(["any": .array([.null, .integer(7)])]),
     ]
     #expect(
-      try NativeComponentFieldsV1.lsp(
+      try NativeComponentFields.lsp(
         surface: .openCodeCLI, document: "source.json", fields: fields, budget: budget()) == fields)
     let disabled: [String: NativeValue] = ["disabled": .boolean(true)]
     #expect(
-      try NativeComponentFieldsV1.lsp(
+      try NativeComponentFields.lsp(
         surface: .openCodeCLI, document: "source.json", fields: disabled, budget: budget())
         == disabled)
     var invalid = fields
     invalid["env"] = .object(["SOURCE": .integer(7)])
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.lsp(
+      try NativeComponentFields.lsp(
         surface: .openCodeCLI, document: "source.json", fields: invalid, budget: budget())
     }
   }
 
   @Test func parsedPluginUsesProducerRootAndMergeDefaults() throws {
-    let claudeDefaults = try NativeComponentFieldsV1.pluginDefaults(
+    let claudeDefaults = try NativeComponentFields.pluginDefaults(
       surface: .claudeCode, document: "source.json",
       explicitFields: ["commands", "agents", "skills", "hooks"])
     #expect(claudeDefaults["commands"] == nil && claudeDefaults["agents"] == nil)
     #expect(claudeDefaults["skills"] == "skills" && claudeDefaults["hooks"] == "hooks/hooks.json")
-    let cursorDefaults = try NativeComponentFieldsV1.pluginDefaults(
+    let cursorDefaults = try NativeComponentFields.pluginDefaults(
       surface: .cursorEditor, document: "source.json",
       explicitFields: ["commands", "skills", "hooks"])
     #expect(cursorDefaults["commands"] == nil && cursorDefaults["skills"] == nil)
@@ -156,13 +156,13 @@ struct NativeComponentFieldsTests {
     ]
     let badDefault: NativeValue = .object(["hooks": .object(["invented": .array([])])])
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.plugin(
+      try NativeComponentFields.plugin(
         surface: .claudeCode, document: "source.json", fields: valid,
         entries: entries, documents: ["hooks/hooks.json": badDefault], budget: budget())
     }
     let emptyHooks: NativeValue = .object(["hooks": .object([:])])
     #expect(
-      try NativeComponentFieldsV1.plugin(
+      try NativeComponentFields.plugin(
         surface: .claudeCode, document: "source.json", fields: valid,
         entries: entries, documents: ["hooks/hooks.json": emptyHooks], budget: budget()) == valid)
     // Cursor explicit hooks replace its default; an absent explicit file still fails.
@@ -171,18 +171,18 @@ struct NativeComponentFieldsTests {
     ]
     let cursorEntries = entries + [.init(path: "chosen.json", kind: .file, executable: false)]
     #expect(
-      try NativeComponentFieldsV1.plugin(
+      try NativeComponentFields.plugin(
         surface: .cursorEditor, document: "source.json", fields: cursor,
         entries: cursorEntries,
         documents: ["chosen.json": .object(["version": .integer(1), "hooks": .object([:])])],
         budget: budget()) == cursor)
     #expect(throws: NativeComponentFieldIssue.self) {
-      try NativeComponentFieldsV1.plugin(
+      try NativeComponentFields.plugin(
         surface: .cursorEditor, document: "source.json", fields: cursor,
         entries: entries, documents: [:], budget: budget())
     }
     #expect(throws: (any Error).self) {
-      try NativeComponentFieldsV1.plugin(
+      try NativeComponentFields.plugin(
         surface: .claudeCode, document: "source.json", fields: valid,
         entries: entries, documents: ["hooks/hooks.json": emptyHooks], budget: budget(1))
     }
@@ -206,7 +206,7 @@ struct NativeComponentFieldsTests {
       "mcpServers": .array([.string("./first.json"), .string("./second.json")]),
     ]
     do {
-      _ = try NativeComponentFieldsV1.plugin(
+      _ = try NativeComponentFields.plugin(
         surface: .claudeCode, document: manifest, fields: fields, entries: entries,
         documents: ["first.json": first, "second.json": second], budget: budget())
       Issue.record("invalid overwritten source was accepted")
@@ -216,7 +216,7 @@ struct NativeComponentFieldsTests {
       #expect(!issue.detail.contains("17"))
     }
     do {
-      _ = try NativeComponentFieldsV1.plugin(
+      _ = try NativeComponentFields.plugin(
         surface: .claudeCode, document: manifest,
         fields: ["name": .string("fixture")], entries: entries,
         documents: [
@@ -233,7 +233,7 @@ struct NativeComponentFieldsTests {
       #expect(issue.field == ["same", "command"])
     }
     do {
-      _ = try NativeComponentFieldsV1.plugin(
+      _ = try NativeComponentFields.plugin(
         surface: .claudeCode, document: manifest,
         fields: [
           "name": .string("fixture"),
@@ -254,7 +254,7 @@ struct NativeComponentFieldsTests {
       #expect(issue.field == ["hooks", "1", "SessionStart", "0", "hooks", "0", "command"])
     }
     do {
-      _ = try NativeComponentFieldsV1.plugin(
+      _ = try NativeComponentFields.plugin(
         surface: .claudeCode, document: manifest,
         fields: [
           "name": .string("fixture"),
@@ -283,7 +283,7 @@ struct NativeComponentFieldsTests {
         ]),
       ])
       do {
-        _ = try NativeComponentFieldsV1.plugin(
+        _ = try NativeComponentFields.plugin(
           surface: .cursorEditor, document: ".cursor-plugin/plugin.json", fields: fields,
           entries: entries, documents: [file: config], budget: budget())
         Issue.record("invalid external hooks were accepted")
@@ -296,7 +296,7 @@ struct NativeComponentFieldsTests {
 
   @Test func directParsedFailuresRetainCallerDocumentAndFieldPrefix() throws {
     do {
-      _ = try NativeComponentFieldsV1.lsp(
+      _ = try NativeComponentFields.lsp(
         surface: .claudeCode, document: "settings.json", fieldPrefix: ["lsp", "same"],
         fields: ["command": .integer(17), "extensionToLanguage": .object([".x": .string("x")])],
         budget: budget())
@@ -306,7 +306,7 @@ struct NativeComponentFieldsTests {
       #expect(issue.field == ["lsp", "same", "command"])
     }
     do {
-      _ = try NativeComponentFieldsV1.markdown(
+      _ = try NativeComponentFields.markdown(
         surface: .claudeCode, document: "commands/review.md", kind: .command, name: "review",
         fields: ["model": .integer(17)], inPlugin: true, budget: budget())
       Issue.record("invalid Markdown field was accepted")

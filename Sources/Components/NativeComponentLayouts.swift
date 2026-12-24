@@ -1,35 +1,35 @@
 import AgentsCore
 import Foundation
 
-package enum NativeComponentLayoutsV1 {
+package enum NativeComponentLayouts {
   package static func format(_ surface: NativeClientSurface) -> String {
     switch surface {
-    case .antigravity: "agents/antigravity-components@1"
-    case .claudeCode: "agents/claude-components@1"
-    case .codexCLI: "agents/codex-components@1"
-    case .geminiCLI: "agents/gemini-components@1"
-    case .openCodeCLI: "agents/opencode-components@1"
-    case .cursorEditor, .cursorCLI, .cursorCloud: "agents/cursor-components@1"
+    case .antigravity: "agents/antigravity-components"
+    case .claudeCode: "agents/claude-components"
+    case .codexCLI: "agents/codex-components"
+    case .geminiCLI: "agents/gemini-components"
+    case .openCodeCLI: "agents/opencode-components"
+    case .cursorEditor, .cursorCLI, .cursorCloud: "agents/cursor-components"
     }
   }
 
   package static func renderers(limits: LedgerLimits) -> [String: LedgerRenderer] {
     [
-      "agents/antigravity-components@1": {
+      "agents/antigravity-components": {
         try render($0, $1, $2, limits: limits, surface: .antigravity)
       },
-      "agents/claude-components@1": {
+      "agents/claude-components": {
         try render($0, $1, $2, limits: limits, surface: .claudeCode)
       },
-      "agents/codex-components@1": { try render($0, $1, $2, limits: limits, surface: .codexCLI) },
-      "agents/gemini-components@1": { try render($0, $1, $2, limits: limits, surface: .geminiCLI) },
-      "agents/opencode-components@1": {
+      "agents/codex-components": { try render($0, $1, $2, limits: limits, surface: .codexCLI) },
+      "agents/gemini-components": { try render($0, $1, $2, limits: limits, surface: .geminiCLI) },
+      "agents/opencode-components": {
         try render($0, $1, $2, limits: limits, surface: .openCodeCLI)
       },
-      "agents/cursor-components@1": {
+      "agents/cursor-components": {
         try render($0, $1, $2, limits: limits, surface: .cursorEditor)
       },
-    ].merging(NativeGeneratedPluginLayoutV1.renderers(limits: limits)) { existing, _ in existing }
+    ].merging(NativeGeneratedPluginLayout.renderers(limits: limits)) { existing, _ in existing }
   }
 
   private static func render(

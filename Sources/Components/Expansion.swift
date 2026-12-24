@@ -560,7 +560,7 @@ final class Expansion {
         condition: effective,
         recipients: effective.recipients(
           requested: overrides[name]?.agents ?? selection.agents
-            ?? (pluginFrame?.input.format == "native/agentPluginV1@1"
+            ?? (pluginFrame?.input.format == "native/agentPluginV1"
               ? pluginFrame?.recipients.sorted { $0.rawValue < $1.rawValue } : nil)
               ?? context.declaration.defaultAgents,
           scope: linking.store.scope, platform: linking.platform), chatGPT: false,
@@ -716,14 +716,14 @@ final class Expansion {
     if recipients.contains(.antigravity) {
       let leaf = try InstructionLocations.Rule.antigravity.generatedLeaf(
         source: view.snapshot.source, path: unit.path)
-      _ = try AntigravityRuleV1.render(
+      _ = try AntigravityRule.render(
         unit.bytes, path: unit.path, leaf: leaf, scope: linking.store.scope
       ) { path in
         try linking.budget.step()
         let file = try view.resource(path, recursive: false, followsLinks: false)
         try InstructionSnapshotReader.requireNoLinks(file, in: view)
         guard let bytes = try TargetPrecondition.readingFile(file).bytes else {
-          throw AntigravityRuleV1.failure(leaf, "included file does not exist: \(path)")
+          throw AntigravityRule.failure(leaf, "included file does not exist: \(path)")
         }
         resources.append(
           LinkedResource(

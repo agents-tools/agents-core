@@ -132,7 +132,7 @@ package enum CheckoutReconciler {
     // Sealed native values include occurrence IDs. When their inputs are unavailable,
     // reserve the original namespace and rebase the replayable generation instead.
     if retained.lowerings.contains(where: { lowering in
-      !lowering.format.hasSuffix("-mcp@1")
+      !lowering.format.hasSuffix("-mcp")
         && lowering.artifacts.contains {
           $0.kind == .ownedValues && priorArtifacts[$0.name] == nil
         }
@@ -264,7 +264,7 @@ package enum CheckoutReconciler {
       }
       lowering.id = id
       lowering.layout = rebase(lowering.layout)
-      if lowering.layout.object?["name"]?.text == original && !lowering.format.hasSuffix("-mcp@1") {
+      if lowering.layout.object?["name"]?.text == original && !lowering.format.hasSuffix("-mcp") {
         lowering.layout.object?["name"] = .init(id)
       }
       lowering.deployments = lowering.deployments.map {
@@ -277,7 +277,7 @@ package enum CheckoutReconciler {
         let digest = lowering.artifacts[index]
         let name = rename(digest.name)
         lowering.artifacts[index].name = name
-        if lowering.format.hasSuffix("-mcp@1") {
+        if lowering.format.hasSuffix("-mcp") {
           lowering.artifacts[index].hash = try ResolvedLedgerCodec.digest(lowering.layout)
         } else if var artifact = outputs[digest.name] {
           artifact.name = name
@@ -363,7 +363,7 @@ extension CheckoutReconciler {
           }
           return lowering.inputs[offset]
         }
-        if !lowering.format.hasSuffix("-mcp@1"), let hash = lowering.artifacts.first?.hash {
+        if !lowering.format.hasSuffix("-mcp"), let hash = lowering.artifacts.first?.hash {
           entry.expectedHash = hash
         }
         result.deployments.append(entry)
@@ -377,21 +377,20 @@ extension CheckoutReconciler {
   static func effective(
     _ wanted: ResolvedLedger, previous: ResolvedLedger, pin: ResolvedLedger,
     roots: [String: URL], priorArtifacts: [String: ReplayedArtifact], filtered: Bool, prune: Bool,
-    agents: Set<AgentID>?, selected: (String, ResolvedLedger) throws -> Bool
+    agents: Set<AgentID>?, selected: (String, ResolvedLedger, [AgentID]) throws -> Bool
   ) throws -> (ResolvedLedger, [ReplayedArtifact]) {
     var next = wanted
     next.nativeAuthorities = nil
     next.pendingDeployment = nil
     if !filtered && prune { return (next, []) }
     func included(_ lowering: LockedLowering, _ graph: ResolvedLedger) throws -> Bool {
-      if let agents {
-        let recipients =
-          lowering.layout.object?["surface"]?.text.flatMap(NativeClientSurface.init(rawValue:)).map
-        { [$0.agent] }
-          ?? graph.deployments.filter { lowering.deployments.contains($0.id) }.flatMap(\.recipients)
-        if !recipients.isEmpty && agents.isDisjoint(with: recipients) { return false }
-      }
-      return try lowering.inputs.contains { try selected($0, graph) }
+      let recipients =
+        lowering.layout.object?["surface"]?.text.flatMap(NativeClientSurface.init(rawValue:)).map {
+          [$0.agent]
+        }
+        ?? graph.deployments.filter { lowering.deployments.contains($0.id) }.flatMap(\.recipients)
+      if let agents, !recipients.isEmpty && agents.isDisjoint(with: recipients) { return false }
+      return try lowering.inputs.contains { try selected($0, graph, recipients) }
     }
     let touched = try Set(
       previous.lowerings.filter {
@@ -415,8 +414,8 @@ extension CheckoutReconciler {
       && (touched.contains(old.id) || touchedNext.contains(old.id))
     {
       let replacement = selectedNext.first { $0.id == old.id }
-      let preserved = try old.inputs.filter { try !selected($0, previous) }
-      let proposed = try (replacement?.inputs ?? []).filter { try !selected($0, next) }
+      let preserved = try old.inputs.filter { try !selected($0, previous, []) }
+      let proposed = try (replacement?.inputs ?? []).filter { try !selected($0, next, []) }
       if preserved != proposed && old.inputs.count > 1 && !preserved.isEmpty {
         throw CoreError.invalidState("partial update would replace an inseparable shared output")
       }

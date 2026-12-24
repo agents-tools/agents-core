@@ -32,7 +32,7 @@ struct SkillReconciler: ResourceReconciler {
     let old = file.old
     let deployment = file.deployment
     if verifyPriorSkillLinks, capture.exists,
-      let prior = old.first(where: { $0.route == "agents/skill@1" }),
+      let prior = old.first(where: { $0.route == "agents/skill" }),
       let lowering = previous.lowerings.first(where: { $0.deployments.contains(prior.id) }),
       lowering.layout.object?["mode"]?.text == InstallMode.link.rawValue,
       let resource = lowering.resources.first,

@@ -122,9 +122,9 @@ struct ConsumerProjectionRegressionTests {
     }
     _ = try fixture.apply()
     let ledger = try fixture.store.loadLedger()
-    #expect(ledger.deployments.contains { $0.route == "agents/claude-components@1" })
+    #expect(ledger.deployments.contains { $0.route == "agents/claude-components" })
     if scope == .project {
-      #expect(ledger.deployments.contains { $0.route == "agents/claude-import@1" })
+      #expect(ledger.deployments.contains { $0.route == "agents/claude-import" })
     }
     let healthy = try InstructionOperations.doctor(scope: scope, environment: fixture.environment)
     #expect(!healthy.diagnostics.contains { $0.kind == .invalidTarget })

@@ -222,6 +222,11 @@ struct HostPluginRemoval: Sendable {
     let (inventory, selected) = try observe(id)
     var observed = selected
     observed.installed = selected.claudeInstallationCount > 0
+    if scope == .local, !hasExclusiveClaudeLocalOwnership(of: locations.project),
+      disabling || selected.claudeInstallationCount == 0
+    {
+      return report(.current, "Preserved shared Claude local settings.", observed: observed)
+    }
     if (observed.installed == false && observed.explicit == nil)
       || (disabling && observed.explicit == false)
     {
@@ -661,6 +666,10 @@ extension HostPluginRemoval {
             try await HostPluginConfigurationRoute.withCodexCommandLocks(stores: [store]) {
               try requireCurrentDeclaration(evidence)
               return try await runAndObserve(plan())
+            }
+          } else if target.claudeScope == .local {
+            try await HostPluginConfigurationRoute.withClaudeLocalCommandLock(store: store) {
+              try await runAndObserve(plan())
             }
           } else {
             try await runAndObserve(current)

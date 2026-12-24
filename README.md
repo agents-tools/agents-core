@@ -168,9 +168,9 @@ control.
 
 The declaration records source aliases, requirements, skill selections and
 recipients in the [manifest language](Documentation/Reference/Manifest.md).
-Tool writes edit only the changed source ranges and keep comments. The version 2
+Tool writes edit only the changed source ranges and keep comments. The version 1
 ledger records the full linked graph, independent pins, resources, ownership and
-versioned deployments. `link` points to scope-owned materializations, `copy`
+deployments. `link` points to scope-owned materializations, `copy`
 writes a directory, and `edit` links a live local source with no requirement or pin.
 Local Git installs in `link` and `copy` use committed content.
 

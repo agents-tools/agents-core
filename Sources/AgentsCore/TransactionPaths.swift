@@ -295,7 +295,7 @@ struct TransactionPaths {
       if ledger.deployments.contains(where: {
         $0.target.kind == .registered && $0.target.root == root
           && $0.target.path.utf8.elementsEqual(name.utf8) && $0.recipients.contains(agent)
-          && $0.route == "agents/skill@1"
+          && $0.route == "agents/skill"
       }) {
         return true
       }

@@ -113,7 +113,7 @@ struct TransactionCommitStage {
     let ledger = reconciliation.ledger
     for change in reconciliation.changes
     where change.changed
-      && change.deployment.route == "agents/skill@1"
+      && change.deployment.route == "agents/skill"
     {
       for owner in change.deployment.owners {
         guard let component = ledger.components[owner] else { continue }

@@ -70,7 +70,7 @@ struct IndependentLedgerAdmissionTests {
   @Test func duplicateAndUnknownKeysAreRejected() throws {
     let canonical = try wire(fixture())
     let text = try #require(String(data: canonical, encoding: .utf8))
-    for prefix in [#""version":2,"#, #""ver\u0073ion":2,"#] {
+    for prefix in [#""version":1,"#, #""ver\u0073ion":1,"#] {
       let duplicate = Data(("{" + prefix + text.dropFirst()).utf8)
       #expect(throws: (any Error).self) {
         _ = try ResolvedLedgerCodec.decode(duplicate, limits: limits)
@@ -110,7 +110,7 @@ struct IndependentLedgerAdmissionTests {
 
   @Test func versionsAndTagsAreStrict() throws {
     let canonical = try wire(fixture())
-    for version in [1, 3] {
+    for version in [2, 3] {
       var root = try object(canonical)
       root["version"] = version
       let bytes = try data(root)

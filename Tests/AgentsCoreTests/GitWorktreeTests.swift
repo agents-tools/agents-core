@@ -5,6 +5,43 @@ import Testing
 @testable import AgentsCore
 
 @Suite(.functionalFileSystem) struct GitWorktreeTests {
+  @Test func claudeLocalAuthorityFollowsOnlyVerifiedWorktrees() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let primary = root.appendingPathComponent("main")
+    let linked = root.appendingPathComponent("linked")
+    #expect(try claudeLocalSettingsRoot(for: root) == root)
+    #expect(hasExclusiveClaudeLocalOwnership(of: root))
+    try FileManager.default.createSymbolicLink(
+      at: root.appendingPathComponent(".git"), withDestinationURL: primary)
+    #expect(throws: CoreError.self) { try claudeLocalSettingsRoot(for: root) }
+    #expect(!hasExclusiveClaudeLocalOwnership(of: root))
+    try FixtureGit.initialize(primary, branch: "main")
+    try FixtureGit.run(primary, ["commit", "--allow-empty", "-m", "fixture"])
+    #expect(hasExclusiveClaudeLocalOwnership(of: primary))
+    try FixtureGit.run(primary, ["worktree", "add", "--detach", linked.path])
+    #expect(!hasExclusiveClaudeLocalOwnership(of: primary))
+    #expect(!hasExclusiveClaudeLocalOwnership(of: linked))
+    let store = StateStore(
+      scope: .project,
+      environment: .init(projectDirectory: linked, homeDirectory: root, environment: [:]))
+    let route = NativeTargetRoute.claudeSettingsLocal
+    #expect(route.shared && route.permits(.project) && !route.permits(.user))
+    let relative = ".claude/settings.local.json"
+    try store.withLock(footprint: [route]) {
+      let target = try store.nativeTarget(for: route)
+      #expect(target.url.path == primary.appendingPathComponent(relative).path)
+      let transaction = FileTransaction(store: store)
+      try transaction.replace(target.url, with: .data(Data("{}".utf8)))
+      try transaction.commit()
+    }
+    let resolver = try GitWorktreeResolver(checkoutRoot: linked)
+    try resolver.requireUntrackedPrimaryTarget(relative)
+    try FixtureGit.run(primary, ["add", relative])
+    #expect(throws: CoreError.self) { try resolver.requireUntrackedPrimaryTarget(relative) }
+    try resolver.requireUntrackedTarget(relative)
+  }
+
   @Test func linkedCheckoutInheritsOnlyUntrackedPrimaryOverlay() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }

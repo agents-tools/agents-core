@@ -6,6 +6,16 @@ publication follows the [release checklist](Documentation/Reference/Release.md).
 
 ## Unreleased
 
+### Changed
+
+- Reset derived state to a single version 1 schema and remove internal route
+  suffixes. Follow the [cutover guide](Documentation/Migrations/SchemaBaseline.md)
+  before upgrading existing installations.
+- Preserve host-owned plugin fields and distinguish advisory import diagnostics
+  from blocking failures. Compare installed bundles with the source filters.
+- Coordinate Claude local settings across linked worktrees and allow independent
+  plugin targets to sync when another target is unsupported.
+
 ## 0.4.0
 
 ### Added

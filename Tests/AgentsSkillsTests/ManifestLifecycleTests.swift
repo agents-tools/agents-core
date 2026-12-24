@@ -204,7 +204,7 @@ struct ManifestLifecycleTests {
     _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
     _ = try SkillOperations.updateInstalled(environment: fixture.environment, apply: true)
     let ledger = try store.loadLedger()
-    #expect(ledger.version == 2)
+    #expect(ledger.version == 1)
     #expect(ledger.components.values.contains { $0.kind == "mcpServer" && $0.recipients.isEmpty })
     #expect(try Data(contentsOf: store.declarationURL) == declaration)
     try fixture.skill("other", body: "B")

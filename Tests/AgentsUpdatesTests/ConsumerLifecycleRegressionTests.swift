@@ -116,7 +116,7 @@ struct ConsumerLifecycleRegressionTests {
     }
     let deployment = try #require(
       next.deployments.first {
-        $0.route == "agents/instructions@1" && $0.target.path == "AGENTS.md"
+        $0.route == "agents/instructions" && $0.target.path == "AGENTS.md"
       })
     #expect(deployment.expectedHash == "sha256:" + FileHash.sha256Hex(data: after))
     #expect(
@@ -263,7 +263,7 @@ struct ConsumerLifecycleRegressionTests {
     _ = try f.apply()
 
     let ledger = try f.store.loadLedger()
-    let command = try #require(ledger.deployments.first { $0.route.hasSuffix("-components@1") })
+    let command = try #require(ledger.deployments.first { $0.route.hasSuffix("-components") })
     let commandURL = try command.target.resolve(roots: f.store.ledgerRoots(recordedIn: ledger))
     let commandBytes = try f.bytes(commandURL)
     let managed = try SkillOperations.listManaged(environment: f.environment)
@@ -296,7 +296,7 @@ struct ConsumerLifecycleRegressionTests {
     try f.store.save(declaration: declaration, ledger: ResolvedLedger())
     _ = try f.apply()
     let ledger = try f.store.readLedger()
-    let command = try #require(ledger.deployments.first { $0.route.hasSuffix("-components@1") })
+    let command = try #require(ledger.deployments.first { $0.route.hasSuffix("-components") })
     let commandURL = try command.target.resolve(roots: f.store.ledgerRoots)
     let commandBytes = try f.bytes(commandURL)
     try FileManager.default.removeItem(at: f.repo.appendingPathComponent("skills/demo"))

@@ -495,7 +495,7 @@ struct WorktreeReconciliationTests {
     let (f, environment) = try gitNativeFixture()
     let oldLedger = try #require(try f.store.readCheckoutState()).appliedLedger
     let oldLowering = try #require(
-      oldLedger.lowerings.first { $0.format == "agents/claude-components@1" })
+      oldLedger.lowerings.first { $0.format == "agents/claude-components" })
     let desired = try UpdateFixture(source: .empty)
     let declaration = Declaration(components: [
       .command(
@@ -506,7 +506,7 @@ struct WorktreeReconciliationTests {
     _ = try desired.apply()
     let desiredLedger = try desired.store.readLedger()
     let newLowering = try #require(
-      desiredLedger.lowerings.first { $0.format == "agents/claude-components@1" })
+      desiredLedger.lowerings.first { $0.format == "agents/claude-components" })
     try #require(oldLowering.id == newLowering.id)
     try f.store.save(declaration: declaration, ledger: desiredLedger)
     try FileManager.default.removeItem(at: f.repo)

@@ -35,7 +35,8 @@ enum FixedNativeTargetRoute: String, Codable, Sendable, CaseIterable {
 
   var shared: Bool {
     switch self {
-    case .claudeMCPLocal, .claudeMCPUser, .codexMCPUser, .geminiMCPUser, .cursorMCPUser,
+    case .claudeSettingsLocal, .claudeMCPLocal, .claudeMCPUser, .codexMCPUser, .geminiMCPUser,
+      .cursorMCPUser,
       .openCodeMCPUserJSON, .openCodeMCPUserJSONC, .claudeSettingsUser, .codexHooksUser,
       .cursorHooksUser, .antigravityMCPUser, .antigravityHooksUser:
       true
@@ -78,7 +79,7 @@ enum FixedNativeTargetRoute: String, Codable, Sendable, CaseIterable {
   }
   static var sharedRoutes: [Self] {
     [
-      .claudeMCPLocal, .codexMCPUser, .geminiMCPUser, .cursorMCPUser,
+      .claudeSettingsLocal, .claudeMCPLocal, .codexMCPUser, .geminiMCPUser, .cursorMCPUser,
       .openCodeMCPUserJSON, .openCodeMCPUserJSONC, .claudeSettingsUser, .codexHooksUser,
       .cursorHooksUser, .antigravityMCPUser, .antigravityHooksUser,
     ]
@@ -107,7 +108,10 @@ enum FixedNativeTargetRoute: String, Codable, Sendable, CaseIterable {
       return URL(fileURLWithPath: value).standardizedFileURL
     }
     switch self {
-    case .claudeSettingsProject, .claudeSettingsLocal:
+    case .claudeSettingsLocal:
+      return try claudeLocalSettingsRoot(for: Self.absoluteDirectory(environment.projectDirectory))
+        .appendingPathComponent(".claude")
+    case .claudeSettingsProject:
       return try Self.absoluteDirectory(environment.projectDirectory).appendingPathComponent(
         ".claude")
     case .claudeSettingsUser:
@@ -314,6 +318,7 @@ package struct NativeTargetRoute: RawRepresentable, Hashable, Codable, Sendable 
   static let antigravityLocalPluginsDirectory = "local-plugins"
   func permits(_ scope: InstallScope) -> Bool {
     if let memberScope { return memberScope == scope }
+    if fixed == .claudeSettingsLocal { return scope == .project }
     if fixed == .antigravityMCPUser { return scope == .user }
     if rawValue.contains(".mcp.") { return shared || scope == .project }
     return shared ? scope == .user : scope == .project
@@ -386,6 +391,10 @@ package struct NativeTargetRoute: RawRepresentable, Hashable, Codable, Sendable 
     throws -> NativeRootAuthority
   {
     switch fixed {
+    case .claudeSettingsLocal:
+      return .init(
+        loader: try claudeLocalSettingsRoot(for: environment.projectDirectory),
+        descendants: [".claude"])
     case .antigravityMCPProject, .antigravityHooksProject, .antigravityPluginsProject:
       return .init(loader: environment.projectDirectory, descendants: [".agents"])
     case .antigravityMCPUser, .antigravityHooksUser:
@@ -447,11 +456,13 @@ package struct NativeTargetRoute: RawRepresentable, Hashable, Codable, Sendable 
     -> [ClientLocation]
   {
     let fixed = FixedNativeTargetRoute.allCases.filter {
-      scope == .user ? $0.shared : !$0.shared || $0 == .claudeMCPLocal
+      if $0 == .claudeSettingsLocal { return scope == .project }
+      return scope == .user ? $0.shared : !$0.shared || $0 == .claudeMCPLocal
     }.map { route in
       return ClientLocation(
         identity: route.rawValue, agents: Self(route).knownReaders,
-        evidenceScope: route == .claudeMCPLocal ? "local" : scope.rawValue, container: false,
+        evidenceScope: route == .claudeMCPLocal || route == .claudeSettingsLocal
+          ? "local" : scope.rawValue, container: false,
         location: Result {
           try route.logicalDirectory(environment, validateExistingOverride: false)
             .appendingPathComponent(route.basename)
@@ -532,7 +543,7 @@ package struct NativeTargetRoute: RawRepresentable, Hashable, Codable, Sendable 
       let leaf = destination.lastPathComponent
       let target = parent.appendingPathComponent(leaf)
       for route in NativeTargetRoute.allCases
-      where route.shared && route.basename.utf8.elementsEqual(leaf.utf8) {
+      where route.shared && route.permits(.user) && route.basename.utf8.elementsEqual(leaf.utf8) {
         if try matches(route, target: target, parent: parent) { return route }
       }
       for member in Member.allCases {
@@ -1203,7 +1214,7 @@ extension StateStore {
       let target = try route.physicalDirectory(environment).appendingPathComponent(route.basename)
       _ = try coordinationRoute(for: route)
       if route.isContainer {
-        for shared in NativeTargetRoute.allCases where shared.shared {
+        for shared in NativeTargetRoute.allCases where shared.shared && shared.permits(.user) {
           let parent = try shared.rootAuthority(environment, validateExistingOverride: false)
             .plannedPhysicalDirectory
           if parent.path.utf8.elementsEqual(target.path.utf8)
@@ -1450,7 +1461,6 @@ extension StateStore {
         throw CoreError.invalidState("cannot bound pending journal generation")
       }
       let bytes = try directory.read(name, matching: info, maximumBytes: limit)
-      if !primary, (try? JSONSerialization.jsonObject(with: bytes)) == nil { return nil }
       let journal = try FileTransaction.readJournal(bytes)
       try journal.validateCoordination()
       return journal

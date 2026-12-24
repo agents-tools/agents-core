@@ -227,7 +227,7 @@ diagnostics and empty host inventory. The inventory-only call throws
 `CoreError.recoveryPending`.
 
 `UpdateOperations.inspect` captures the Manifest document (including typed values,
-source maps and NodeIDs), complete declaration, v2 source/component/occurrence/group
+source maps and NodeIDs), complete declaration, source/component/occurrence/group
 and resource descriptions, deployments, watch state and recovery diagnostics under
 one admitted read footprint. Public record IDs join these immutable descriptions;
 logical selections remain independent of revisions and temporary directories.

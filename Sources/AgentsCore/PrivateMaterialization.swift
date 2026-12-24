@@ -309,15 +309,13 @@ struct MaterializationReceipts: Codable {
     let c = try decoder.container(keyedBy: CodingKeys.self)
     version = try c.decode(Int.self, forKey: .version)
     targets = try c.decode([String: Record].self, forKey: .targets)
-    guard version == 1 || version == 2,
-      version != 1 || targets.values.allSatisfy({ $0.nativeArrays == nil })
-    else {
+    guard version == 1 else {
       throw CoreError.invalidState("unsupported materialization receipt")
     }
   }
 
   func validate(store: StateStore) throws {
-    guard version == 1 || version == 2 else {
+    guard version == 1 else {
       throw CoreError.invalidState("unsupported materialization receipt")
     }
     for (path, record) in targets {
@@ -346,7 +344,7 @@ struct MaterializationReceipts: Codable {
         !record.rootIdentity.isEmpty
       else { throw CoreError.invalidState("invalid materialization receipt target") }
       if let arrays = record.nativeArrays {
-        guard version == 2, record.access.identity.kind == S_IFREG,
+        guard record.access.identity.kind == S_IFREG,
           let route = NativeTargetRoute.targetRoute(path), !route.isContainer
         else { throw CoreError.invalidState("private arrays require a registered native file") }
         try PrivateNativeArrayRecord.validate(arrays)

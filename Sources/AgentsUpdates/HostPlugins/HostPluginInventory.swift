@@ -86,11 +86,13 @@ struct HostPluginLocations: Sendable {
       .appendingPathComponent("config.toml")
   }
 
-  func claudeSettings(_ scope: ClaudePluginScope) -> URL {
+  func claudeSettings(_ scope: ClaudePluginScope) throws -> URL {
     switch scope {
     case .user: claudeUser.appendingPathComponent("settings.json")
     case .project: project.appendingPathComponent(".claude/settings.json")
-    case .local: project.appendingPathComponent(".claude/settings.local.json")
+    case .local:
+      try claudeLocalSettingsRoot(for: project).appendingPathComponent(
+        ".claude/settings.local.json")
     }
   }
 
@@ -99,12 +101,18 @@ struct HostPluginLocations: Sendable {
       throw CoreError.unsupported("Claude Code plugin scope exceeds declaration authority.")
     }
     guard scope == .project else { return }
-    let file = claudeSettings(selection)
-    let root = project.resolvingSymlinksInPath()
+    let file = try claudeSettings(selection)
+    let root = file.deletingLastPathComponent().deletingLastPathComponent()
+      .resolvingSymlinksInPath()
     let parent = file.deletingLastPathComponent()
     let resolved = parent.resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent)
-    let userSettings = claudeSettings(.user).resolvingSymlinksInPath()
+    let userSettings = try claudeSettings(.user).resolvingSymlinksInPath()
     guard PathSafety.isContained(resolved, in: root),
+      selection != .local
+        || resolved.deletingLastPathComponent().path
+          != userSettings.deletingLastPathComponent().path,
+      selection != .local
+        || (try? FileManager.default.destinationOfSymbolicLink(atPath: parent.path)) == nil,
       !resolved.path.utf8.elementsEqual(userSettings.path.utf8),
       (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
       (try? FileManager.default.destinationOfSymbolicLink(atPath: parent.path)) == nil

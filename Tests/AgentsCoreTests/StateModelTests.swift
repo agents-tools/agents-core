@@ -245,7 +245,7 @@ private func ledgerFixture(_ model: ResolvedState) throws -> ResolvedLedger {
   #endif
   for (path, target) in model.instructions.targets {
     let id = "target:" + path
-    let route = target.import == nil ? "agents/instructions@1" : "agents/claude-import@1"
+    let route = target.import == nil ? "agents/instructions" : "agents/claude-import"
     ledger.deployments.append(
       .init(
         id: id, target: .init(kind: .registered, root: "project", path: path), route: route,

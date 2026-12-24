@@ -52,6 +52,37 @@ struct BundleReflinkSDTTests {
     #expect(try !HostPluginBundleTree.matchesCopy(source, installed: installed))
   }
 
+  @Test func rawAndFilteredCachesShareOnlyTheSourceProjection() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let repo = root.appendingPathComponent("repo")
+    try FixtureGit.initialize(repo)
+    let source = repo.appendingPathComponent("plugin")
+    let installed = root.appendingPathComponent("cache")
+    let files = FileManager.default
+    try files.createDirectory(at: source, withIntermediateDirectories: true)
+    try Data("cache/\n".utf8).write(to: repo.appendingPathComponent(".gitignore"))
+    try Data("good".utf8).write(to: source.appendingPathComponent("cache.txt"))
+    try FixtureGit.run(repo, ["add", "."])
+    try FixtureGit.run(repo, ["commit", "-m", "fixture"])
+    let ignored = source.appendingPathComponent("cache")
+    try files.createDirectory(at: ignored, withIntermediateDirectories: true)
+    try Data("temp".utf8).write(to: ignored.appendingPathComponent("data"))
+    try files.copyItem(at: source, to: installed)
+    #expect(try HostPluginBundleTree.matchesCopy(source, installed: installed))
+    let snapshot = try HostPluginBundleTree.stage(at: source, physicalPath: source.path)
+    defer { try? snapshot.remove() }
+    #expect(try HostPluginBundleTree.matchesCopy(source, installed: snapshot.url))
+    let sibling = installed.appendingPathComponent("cache.txt")
+    try Data("edit".utf8).write(to: sibling)
+    #expect(try !HostPluginBundleTree.matchesCopy(source, installed: installed))
+    try Data("good".utf8).write(to: sibling)
+    try files.removeItem(at: ignored)
+    #expect(try !HostPluginBundleTree.matchesCopy(source, installed: installed))
+    try files.removeItem(at: installed.appendingPathComponent("cache"))
+    #expect(try HostPluginBundleTree.matchesCopy(source, installed: installed))
+  }
+
   @Test func installedCacheIgnoresAncestorGitRules() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }

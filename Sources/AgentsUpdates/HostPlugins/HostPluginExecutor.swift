@@ -135,80 +135,117 @@ public enum HostPluginExecutor {
     adding: Bool = false, pure: Bool = false
   ) async throws -> [HostPluginSyncResult] {
     let locations = HostPluginLocations(environment: environment)
-    var previews = targets.map { plan($0, locations: locations).preview }
+    var previews = try targets.map { try mutationPreview($0, locations: locations) }
     let files = targets.indices.filter { targets[$0].fileOnly }
     let store = StateStore(scope: scope, environment: environment)
-    let retired =
-      try !vendorOnly && !adding
-      && store.withReadLock {
+    let unsupportedFiles = files.filter { previews[$0].status.drift == .unsupported }
+    let runnableFiles = files.filter { previews[$0].status.drift != .unsupported }
+    let unsupportedAgents = Set(unsupportedFiles.map { targets[$0].agent })
+    func identity(_ index: Int) -> HostPluginIdentity {
+      .init(targets[index].name, targets[index].agent)
+    }
+    let excluded = Set(unsupportedFiles.map(identity))
+    var selected = Set(runnableFiles.map(identity))
+    var retired = false
+    if !vendorOnly && !adding {
+      try store.withReadLock {
         let state = try store.readCheckoutState()
-        return (state?.bundles.isEmpty == false && (agents?.contains(.antigravity) ?? true))
-          || state?.appliedLedger.components.values.contains { component in
-            component.kind == "plugin" && component.payload.object?["mode"]?.text == "host"
-              && component.recipients.contains {
-                (agents?.contains($0) ?? true)
-                  && HostPluginSpec.usesFileTransaction(agent: $0, scope: scope)
-              }
-          } == true
+        func eligible(_ agent: AgentID) -> Bool {
+          (agents?.contains(agent) ?? true) && !unsupportedAgents.contains(agent)
+            && HostPluginSpec.usesFileTransaction(agent: agent, scope: scope)
+        }
+        retired = state?.bundles.isEmpty == false && eligible(.antigravity)
+        for ledger in [state?.appliedLedger, try store.readLedger()].compactMap({ $0 }) {
+          for component in ledger.components.values {
+            for agent in component.recipients
+            where eligible(agent) && component.isHostPlugin(for: [agent]) {
+              if selected.insert(.init(component.name, agent)).inserted { retired = true }
+            }
+          }
+        }
       }
+    }
     var readbacks: [Int: (status: HostPluginStatus, updated: Bool)] = [:]
-    var failure: String?
-    if !files.isEmpty || retired {
-      if let invalid = files.first(where: { previews[$0].status.drift == .unsupported }) {
-        failure = previews[invalid].status.diagnostic ?? "Unsupported plugin target."
-      } else {
-        do {
-          var request = ExecutionIntent.update(
-            .init(filter: .hostPlugins(names: adding ? targets.map(\.name) : [], agents: agents)),
-            options: .init(pruneObsolete: !adding))
-          if adding && targets.allSatisfy(\.personal) {
-            request = .restore(
-              .hostPlugins(
-                names: targets.map(\.name), agents: agents, targetIDs: Set(targets.compactMap(\.id))
-              ),
-              offline: environment.localSourcesOnly, options: .init(pruneObsolete: false))
-          }
-          request.options.offlineHostSync = environment.localSourcesOnly
-          request.options.pure = pure
-          // A disabled bundle can be absent from both ledgers but still needs a locked read.
-          let routes = try files.flatMap { try targets[$0].fileRoutes() }
-          let checkpoint: (String) throws -> Void = { _ in }
-          try UpdateOperations.prepare(
-            request, scope: scope, environment: environment, checkpoint: checkpoint,
-            provider: RequiredBindingProvider(), admittedRoutes: Set(routes)
-          ) { update in
-            // Another sync may have published between preflight and scope admission.
-            for index in files {
-              let preview = plan(targets[index], locations: locations).preview
-              previews[index] = preview
-              if preview.status.drift == .unsupported {
-                failure = preview.status.diagnostic ?? "Unsupported plugin target."
-                return
-              }
-            }
-            _ = try update.apply()
-            guard !files.isEmpty else { return }
-            var committed = try HostPluginTarget.effective(store: store, agents: agents, pure: pure)
-            for index in files {
-              let original = targets[index]
-              guard
-                let match = committed.firstIndex(where: {
-                  $0.agent == original.agent && $0.name == original.name
-                    && $0.originComponentIndex == original.originComponentIndex
-                })
-              else {
-                throw CoreError.invalidState("Host plugin declaration changed during sync.")
-              }
-              let fresh = committed.remove(at: match)
-              readbacks[index] = (
-                plan(fresh, locations: locations).preview.status,
-                fresh.revision != original.revision
-              )
+    var fileFailure: String?
+    var abortAll: String?
+    var appliedFiles = false
+    if !runnableFiles.isEmpty || retired {
+      do {
+        try Task.checkCancellation()
+        var filter = ExecutionFilter.hostPlugins(
+          names: adding ? targets.map(\.name) : [], agents: agents)
+        filter.hostTargets = selected
+        filter.excludedHosts = excluded
+        var request = ExecutionIntent.update(
+          .init(filter: filter), options: .init(pruneObsolete: !adding))
+        if adding && targets.allSatisfy(\.personal) {
+          filter.hostTargetIDs = Set(runnableFiles.compactMap { targets[$0].id })
+          request = .restore(
+            filter, offline: environment.localSourcesOnly, options: .init(pruneObsolete: false))
+        }
+        request.options.offlineHostSync = environment.localSourcesOnly
+        request.options.pure = pure
+        // A disabled bundle can be absent from both ledgers but still needs a locked read.
+        let routes = try runnableFiles.flatMap { try targets[$0].fileRoutes() }
+        let checkpoint: (String) throws -> Void = { _ in }
+        try UpdateOperations.prepare(
+          request, scope: scope, environment: environment, checkpoint: checkpoint,
+          provider: RequiredBindingProvider(), admittedRoutes: Set(routes)
+        ) { update in
+          // Another sync may have published between preflight and scope admission.
+          for index in runnableFiles {
+            let preview = try mutationPreview(targets[index], locations: locations)
+            previews[index] = preview
+            if preview.status.drift == .unsupported {
+              throw CoreError.unsupported(preview.status.diagnostic ?? "Unsupported plugin target.")
             }
           }
-        } catch {
-          if files.isEmpty { throw error }
-          failure = String(describing: error)
+          try Task.checkCancellation()
+          _ = try update.apply()
+          appliedFiles = true
+          guard !runnableFiles.isEmpty else { return }
+          var committed = try HostPluginTarget.effective(store: store, agents: agents, pure: pure)
+          for index in runnableFiles {
+            let original = targets[index]
+            guard
+              let match = committed.firstIndex(where: {
+                $0.agent == original.agent && $0.name == original.name
+                  && $0.originComponentIndex == original.originComponentIndex
+              })
+            else {
+              throw CoreError.invalidState("Host plugin declaration changed during sync.")
+            }
+            let fresh = committed.remove(at: match)
+            let status = try plan(fresh, locations: locations, propagateRecoveryPending: true)
+              .preview.status
+            guard status.drift == .current else {
+              throw CoreError.invalidState(
+                status.diagnostic ?? "Host plugin readback failed after publication.")
+            }
+            readbacks[index] = (status, fresh.revision != original.revision)
+          }
+        }
+      } catch {
+        let applyError = error as? UpdateApplyError
+        let cause = applyError?.underlyingError ?? error
+        if runnableFiles.isEmpty { throw error }
+        if Task.isCancelled || cause is CancellationError {
+          throw CancellationError()
+        }
+        if appliedFiles || (cause as? CoreError)?.isRecoveryPending == true
+          || applyError?.disposition != .unchanged
+        {
+          abortAll = String(describing: cause)
+        } else {
+          do {
+            try store.withReadLock {
+              _ = try store.readLedger()
+              _ = try store.readCheckoutState()
+            }
+            fileFailure = String(describing: cause)
+          } catch {
+            abortAll = String(describing: error)
+          }
         }
       }
     }
@@ -216,7 +253,10 @@ public enum HostPluginExecutor {
     for (index, target) in targets.enumerated() {
       let preview = previews[index]
       if Task.isCancelled { break }
-      if let failure {
+      if preview.status.drift == .unsupported || abortAll != nil
+        || (target.fileOnly && fileFailure != nil)
+      {
+        let failure = abortAll ?? fileFailure
         result.append(
           .init(
             preview: preview, status: preview.status,
@@ -297,7 +337,7 @@ public enum HostPluginExecutor {
     audit: (applied: ResolvedLedger, inventory: PluginInventory)? = nil,
     stagedBundleDigest: Data? = nil
   ) -> Plan {
-    // Regular sync reports pending recovery as unverified, like other inventory errors.
+    // Read-only preview reports pending recovery as unverified, like other inventory errors.
     try! plan(
       target, locations: locations, audit: audit, stagedBundleDigest: stagedBundleDigest,
       propagateRecoveryPending: false)
@@ -416,6 +456,9 @@ public enum HostPluginExecutor {
       }
       if target.agent == .codex {
         try HostPluginConfigurationRoute.codex.validateScope(store: store)
+      }
+      if target.claudeScope == .local {
+        try locations.validateClaudeAuthority(.local, scope: target.scope)
       }
       let inventory = try locations.inventory(
         agent: target.agent, scope: target.scope, claudeScope: target.claudeScope,
@@ -713,7 +756,7 @@ public enum HostPluginExecutor {
         if toggle {
           command(.toggle, ["claude", "plugin", enabled ? "enable" : "disable", id] + args)
           change(
-            locations.claudeSettings(scope), key: ["enabledPlugins", id],
+            try locations.claudeSettings(scope), key: ["enabledPlugins", id],
             before: observed?.explicit.map(HostPluginConfigurationValue.boolean),
             after: .boolean(enabled))
         }
@@ -791,14 +834,16 @@ public enum HostPluginExecutor {
     return PathSafety.realPath(rhs.path)?.utf8.elementsEqual(path.utf8) == true
   }
 
-  private static func declaredBundleDigest(_ bundle: URL, physicalPath: String? = nil) throws
+  private static func declaredBundleDigest(
+    _ bundle: URL, physicalPath: String? = nil, filter: BundleTreeFilter? = nil
+  ) throws
     -> Data
   {
     guard let path = physicalPath ?? PathSafety.realPath(bundle.path) else {
       throw CoreError.notFound(bundle.path)
     }
     do {
-      return try HostPluginBundleTree.digest(at: bundle, physicalPath: path)
+      return try HostPluginBundleTree.digest(at: bundle, physicalPath: path, filter: filter)
     } catch is CancellationError {
       throw CancellationError()
     } catch {
@@ -815,16 +860,20 @@ public enum HostPluginExecutor {
       throw CoreError.notFound(installed.path)
     }
     let desired: Data
+    let filter: BundleTreeFilter
     if let declaredDigest {
+      filter = .init()
       desired = declaredDigest
     } else {
       guard let sourcePath = PathSafety.realPath(source.path) else {
         throw CoreError.notFound(source.path)
       }
       if sourcePath.utf8.elementsEqual(installedPath.utf8) { return false }
-      desired = try declaredBundleDigest(source, physicalPath: sourcePath)
+      filter = try BundleTreeFilter(at: source)
+      desired = try declaredBundleDigest(source, physicalPath: sourcePath, filter: filter)
     }
-    return try HostPluginBundleTree.installedCopyDigest(at: installed, physicalPath: installedPath)
+    return try HostPluginBundleTree.installedCopyDigest(
+      at: installed, physicalPath: installedPath, filter: filter)
       != desired
   }
 
@@ -955,7 +1004,7 @@ public enum HostPluginExecutor {
             StateStore(scope: $0, environment: locations.environment)
           } : []
         func runAndReadBack() async throws -> (HostPluginCommandResult, Plan) {
-          if enforceClaudeAuthority, let scope = target.claudeScope {
+          if let scope = target.claudeScope, enforceClaudeAuthority || scope == .local {
             try locations.validateClaudeAuthority(scope, scope: target.scope)
           }
           let result = await runner.run(argv: argv, environment: locations.environment)
@@ -971,7 +1020,11 @@ public enum HostPluginExecutor {
         }
         let observation: (HostPluginCommandResult, Plan)
         do {
-          if codexStores.isEmpty {
+          if target.claudeScope == .local {
+            observation = try await HostPluginConfigurationRoute.withClaudeLocalCommandLock(
+              store: StateStore(scope: target.scope, environment: locations.environment)
+            ) { try await runAndReadBack() }
+          } else if codexStores.isEmpty {
             observation = try await runAndReadBack()
           } else {
             observation = try await HostPluginConfigurationRoute.withCodexCommandLocks(
@@ -986,7 +1039,9 @@ public enum HostPluginExecutor {
         } catch is CancellationError {
           return finish(.failed, "Host plugin synchronization was cancelled.")
         } catch {
-          return finish(.failed, "Codex settings could not be verified before the host command.")
+          return finish(
+            .failed,
+            "\(target.agent.displayName) settings could not be verified before the host command.")
         }
         ran.append(argv)
         let (result, observed) = observation

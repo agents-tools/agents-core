@@ -1,6 +1,6 @@
 import AgentsCore
 
-enum NativeLSPLayoutV1 {
+enum NativeLSPLayout {
   static let openCodeNativeFields: [String: MCPNativeField] = [
     "extensions": .strings, "disabled": .boolean,
   ]
@@ -9,7 +9,7 @@ enum NativeLSPLayoutV1 {
     -> [ReplayedArtifact]
   {
     let name = try input.filename()
-    guard NativePluginFieldsV1.validClaudeName(name) else {
+    guard PluginIdentifier.validClaudeName(name) else {
       throw input.issue(
         ["name"], .invalid, "generated native plugin identifier contains a forbidden character")
     }
@@ -34,7 +34,7 @@ enum NativeLSPLayoutV1 {
       "requestTimeout": .positiveInteger, "restartOnCrash": .boolean, "diagnostics": .boolean,
       "maxRestarts": .nonnegativeInteger, "settings": .object,
     ])
-    config["command"] = try NativeProgramV1.executable(run, input: input)
+    config["command"] = try NativeProgram.executable(run, input: input)
     if let command = config["command"]?.text, command.contains(" ") && !command.hasPrefix("/") {
       throw input.issue(
         ["run", "executable"], .invalid, "native LSP command with spaces must be absolute")
@@ -43,7 +43,7 @@ enum NativeLSPLayoutV1 {
     config["env"] = run["environment"]
     config["extensionToLanguage"] = .init(object: languages)
     config["initializationOptions"] = input.fields["initializationOptions"]
-    try NativeProgramV1.validateLiterals(.init(object: config), input: input, path: [])
+    try NativeProgram.validateLiterals(.init(object: config), input: input, path: [])
     for key in ["command", "args", "env"] {
       if let value = config[key] { try validateExpansion(value, input, path: ["run", key]) }
     }
@@ -92,13 +92,13 @@ enum NativeLSPLayoutV1 {
         "the pinned LSP schema has no working-directory field")
     }
     fields["command"] = .init(
-      array: [try NativeProgramV1.executable(run, input: input)] + (run["arguments"]?.array ?? []))
+      array: [try NativeProgram.executable(run, input: input)] + (run["arguments"]?.array ?? []))
     if let environment = run["environment"]?.object, !environment.isEmpty {
       fields["env"] = .init(object: environment)
     }
     fields["initialization"] = input.fields["initializationOptions"]
     // OpenCode performs raw JSON substitution on every string in the native document.
-    try NativeProgramV1.validateLiterals(.init(object: fields), input: input, path: [])
+    try NativeProgram.validateLiterals(.init(object: fields), input: input, path: [])
     return try input.emitted(
       lowering,
       input.envelope(

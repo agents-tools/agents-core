@@ -3,8 +3,8 @@ import Foundation
 /// Registered agent instruction destinations shared by lifecycle planning and journal validation.
 package enum InstructionLocations {
   package enum Rule: String, CaseIterable {
-    case antigravity = "agents/antigravity-rule@1"
-    case cursor = "agents/cursor-rule@1"
+    case antigravity = "agents/antigravity-rule"
+    case cursor = "agents/cursor-rule"
 
     package var agent: AgentID { self == .antigravity ? .antigravity : .cursor }
     private var fileExtension: String { self == .antigravity ? "md" : "mdc" }
@@ -68,7 +68,7 @@ package enum InstructionLocations {
   }
 
   package static func isInstructionFormat(_ format: String) -> Bool {
-    format == "agents/instructions@1" || format == "agents/claude-import@1"
+    format == "agents/instructions" || format == "agents/claude-import"
       || Rule(rawValue: format) != nil
   }
 

@@ -102,7 +102,7 @@ struct PrivateSourceRecovery {
     let store = try directory(create: true)!
     return try FileLock.withLock(in: store, named: "lock") {
       let reservation = try Reservation(scope)
-      let reserved = try existingKeys(for: reservation, scope: scope, in: store) ?? []
+      let reserved = try existingKeys(for: reservation, in: store) ?? []
       for (index, reference) in (acquiring ?? next).sorted(by: { $0.key < $1.key }).enumerated() {
         let route = try SourceRoute(
           SourceDeclaration(kind: .git, location: reference.transport),
@@ -163,10 +163,10 @@ struct PrivateSourceRecovery {
     else { return }
     try FileLock.withLock(in: store, named: "lock") {
       let reservation = try Reservation(scope)
-      guard let reserved = try existingKeys(for: reservation, scope: scope, in: store) else {
+      guard let reserved = try existingKeys(for: reservation, in: store) else {
         return
       }
-      // Until adoption, a legacy reservation is the only evidence of the prior checkout.
+      // Until adoption, the reservation is the only evidence of the prior checkout.
       let applied = try scope.readCheckoutState()?.appliedLedger
       let references = try scope.retentionReferences(applied: applied)
       try record(
@@ -198,29 +198,18 @@ struct PrivateSourceRecovery {
       guard let physical = PathSafety.realPath(root.path) else {
         throw SourceAccessError.recoveryUnavailable
       }
-      version = 2
+      version = 1
       statePath = (physical == "/" ? "" : physical) + "/" + scope.directory.lastPathComponent
       livenessPath = scope.scope == .project ? physical : statePath
       keys = []
     }
   }
 
-  private func existingKeys(
-    for reservation: Reservation, scope: StateStore, in store: DirectoryHandle
-  ) throws -> [String]? {
-    let name = reservation.name
-    let current = try store.info(name) == nil ? nil : readReservation(name, in: store).keys
-    #if os(macOS)
-      // Publish the union before removing a reservation keyed by Foundation's shorter spelling.
-      let legacy = Reservation.name(for: scope.physicalDirectory.standardizedFileURL.path)
-      if legacy != name, try store.info(legacy) != nil {
-        let keys = try readReservation(legacy, in: store).keys + (current ?? [])
-        try record([], retaining: keys, reservation: reservation, in: store)
-        try store.removeFiles([legacy])
-        return keys
-      }
-    #endif
-    return current
+  private func existingKeys(for reservation: Reservation, in store: DirectoryHandle) throws
+    -> [String]?
+  {
+    guard try store.info(reservation.name) != nil else { return nil }
+    return try readReservation(reservation.name, in: store).keys
   }
 
   private func record(
@@ -247,7 +236,7 @@ struct PrivateSourceRecovery {
   }
 
   private func readReservation(_ name: String, in store: DirectoryHandle) throws -> (
-    keys: [String], live: String?
+    keys: [String], live: String
   ) {
     guard Self.isKey(String(name.dropFirst(6))), let info = try store.info(name),
       info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1,
@@ -256,36 +245,28 @@ struct PrivateSourceRecovery {
     let bytes = try store.read(
       name, matching: info, maximumBytes: LedgerLimits.standard.encodedBytes)
     try LedgerAdmission.check(bytes, limits: .standard)
-    let keys: [String]
-    var live: String?
-    if let legacy = try? JSONDecoder().decode([String].self, from: bytes) {
-      keys = legacy
-    } else {
-      let record = try StateStore.decode(bytes, as: Reservation.self)
-      let path = record.statePath
-      let root = record.livenessPath
-      guard record.version == 2, name == record.name,
-        root.hasPrefix("/"), !root.contains("\0"),
-        root == "/"
-          || root.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
-            .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
-        (path.utf8.elementsEqual(root.utf8) && path.hasSuffix("/.agents"))
-          || path.utf8.elementsEqual((root == "/" ? "/.agent" : root + "/.agent").utf8)
-      else { throw SourceAccessError.recoveryUnavailable }
-      keys = record.keys
-      live = root
-    }
+    let record = try StateStore.decode(bytes, as: Reservation.self)
+    let path = record.statePath
+    let root = record.livenessPath
+    guard record.version == 1, name == record.name,
+      root.hasPrefix("/"), !root.contains("\0"),
+      root == "/"
+        || root.dropFirst().split(separator: "/", omittingEmptySubsequences: false)
+          .allSatisfy({ !$0.isEmpty && $0 != "." && $0 != ".." }),
+      (path.utf8.elementsEqual(root.utf8) && path.hasSuffix("/.agents"))
+        || path.utf8.elementsEqual((root == "/" ? "/.agent" : root + "/.agent").utf8)
+    else { throw SourceAccessError.recoveryUnavailable }
+    let keys = record.keys
     guard keys.count <= LedgerLimits.standard.entries, keys.allSatisfy(Self.isKey) else {
       throw SourceAccessError.recoveryUnavailable
     }
-    return (keys, live)
+    return (keys, root)
   }
 
   private func confirmedMissing(_ path: String) -> Bool {
     var parts = path.split(separator: "/")
     guard let leaf = parts.popLast() else { return false }
     do {
-      // DirectoryHandle admits only immutable macOS root aliases for older records.
       let parent = try DirectoryHandle(
         at: URL(fileURLWithPath: "/" + parts.joined(separator: "/"), isDirectory: true))
       return try parent.info(String(leaf)) == nil
@@ -298,7 +279,7 @@ struct PrivateSourceRecovery {
     var expired = [String]()
     for name in names where name.hasPrefix("scope-") && !name.hasSuffix(".next") {
       let reservation = try readReservation(name, in: store)
-      if let live = reservation.live, confirmedMissing(live) {
+      if confirmedMissing(reservation.live) {
         expired.append(name)
       } else {
         retained.formUnion(reservation.keys)

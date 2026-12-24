@@ -27,6 +27,7 @@ public struct ImportComponentInspection: Sendable {
 }
 
 public struct ImportDiagnosticInspection: Sendable {
+  public let severity: String
   public let code: String
   public let document: String
   public let pointer: String
@@ -294,7 +295,7 @@ public struct SourceImportInspection: Sendable {
     }
     diagnostics = proposal.diagnostics.map {
       .init(
-        code: $0.code.rawValue,
+        severity: $0.severity.rawValue, code: $0.code.rawValue,
         document: $0.location.document, pointer: $0.location.pointer, span: $0.location.span,
         message: $0.message)
     }
@@ -425,7 +426,9 @@ package struct ImportPreparation: Sendable {
   }
 
   func validateConversion() throws {
-    guard proposal.diagnostics.isEmpty, proposal.bindings.isEmpty else {
+    guard !proposal.diagnostics.contains(where: { $0.severity == .blocking }),
+      proposal.bindings.isEmpty
+    else {
       throw CoreError.invalidState(
         "import has unresolved conversion diagnostics or binding requirements")
     }

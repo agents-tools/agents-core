@@ -293,7 +293,7 @@ final class ReconcilePlanStage {
       sourcePolicy: sourcePolicy.effective, verifyPriorSkillLinks: intent.deployPendingMarketplace,
       pinBaseline: retirementBaseline, cold: state == nil && previous.nativeAuthorities == nil,
       prune: selection.shouldPrune(intent) && (!lockMissing || ownership.personal),
-      agents: recipients, hostAgents: selection.hostAgents,
+      agents: recipients, hostAgents: selection.hostAgents, hostTargets: intent.filter.hostTargets,
       lockMissing: lockMissing && !ownership.personal,
       legacy: graph.legacy,
       priorOrphans: state?.driftedOrphans ?? [], priorBundles: state?.bundles ?? [])
@@ -329,6 +329,24 @@ final class ReconcilePlanStage {
       : try CheckoutReconciler.portable(
         graph.repositoryDesired ?? next, pin: previous, applied: reconciliation.ledger, roots: roots
       )
+    if let targets = intent.filter.hostTargets, !intent.filter.excludedHosts.isEmpty {
+      // Keep prior pins for blocked hosts, including retired entries on those hosts.
+      let blockedAgents = Set(intent.filter.excludedHosts.map(\.agent))
+      let retained = previous.lowerings.filter { lowering in
+        guard let surface = lowering.layout.object?["surface"]?.text,
+          let agent = NativeClientSurface(rawValue: surface)?.agent, blockedAgents.contains(agent)
+        else { return false }
+        return lowering.inputs.contains { id in
+          guard let component = previous.components[id] else { return false }
+          return component.isHostPlugin(for: [agent])
+            && !targets.contains(.init(component.name, agent))
+        }
+      }
+      if !retained.isEmpty {
+        let slice = try CheckoutReconciler.slice(previous, lowerings: Set(retained.map(\.id)))
+        portable = try CheckoutReconciler.merge(slice, into: portable, priorArtifacts: [:]).0
+      }
+    }
     portable.nativeAuthorities = nil
     self.next = portable
     try self.next.validate()
@@ -379,7 +397,7 @@ final class ReconcilePlanStage {
       var result: [String: String] = [:]
       for lowering in ledger.lowerings
       where InstructionLocations.isInstructionFormat(lowering.format)
-        || lowering.format == "agents/chatgpt@1"
+        || lowering.format == "agents/chatgpt"
         || lowering.format == LockedLowering.instructionCopyFormat
       {
         for artifact in lowering.artifacts {

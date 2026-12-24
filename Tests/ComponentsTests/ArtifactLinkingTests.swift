@@ -101,7 +101,7 @@ struct ArtifactLinkingTests {
     #endif
     replay.lowerings = replay.components.sorted { $0.key < $1.key }.map { id, component in
       .init(
-        id: component.name, format: "agents/skill@1", inputs: [id],
+        id: component.name, format: "agents/skill", inputs: [id],
         resources: component.resources, deployments: [],
         layout: .init(object: ["name": .init(component.name)]), platform: platform, artifacts: [])
     }

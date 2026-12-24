@@ -302,7 +302,7 @@ extension SourceCatalogTests {
     #expect(entry.graph?.components.filter { $0.key.kind == .skills }.count == 1)
     #expect(
       entry.graph?.components.first?.origins.first?.pluginExpansion?.input.format
-        == "native/agentPluginV1@1")
+        == "native/agentPluginV1")
 
     let proposal = try SourceImport.preview(
       .init(
@@ -395,7 +395,7 @@ extension SourceCatalogTests {
         catalog.choices.allSatisfy { $0.origin.document == "bundle/.claude-plugin/plugin.json" })
       let graph = try fixture.link(expression)
       let expansion = graph.components.first?.origins.first?.pluginExpansion
-      #expect(expansion?.input.format == "native/claudePluginV1@1")
+      #expect(expansion?.input.format == "native/claudePluginV1")
       #expect(expansion?.document == "bundle/.claude-plugin/plugin.json")
     }
   }

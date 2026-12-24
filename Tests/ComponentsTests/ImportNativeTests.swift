@@ -59,6 +59,29 @@ struct ImportNativeTests {
     #expect(try fixture.hash() == before)
   }
 
+  @Test(arguments: [SourceImportProfile.claudePluginV1, .cursorPluginV1])
+  func metadataCannotMaskExecutableOrCredentialFailures(_ profile: SourceImportProfile) throws {
+    let fixture = try NativeImportFixture()
+    let path =
+      profile == .claudePluginV1 ? ".claude-plugin/plugin.json" : ".cursor-plugin/plugin.json"
+    try fixture.write("commands/review.md", "Review")
+    try fixture.write(
+      path,
+      """
+      {"name":"demo","displayName":"Demo","defaultEnabled":true,"author":{"name":"A","url":"https://example.test"},
+       "category":"tools","labels":["a","b"],"extra":{"future":true},"metadata":{"apiToken":"CANARY"},
+       "accessToken":"CANARY","hooks":false,"dependencies":{},"mcpServers":false}
+      """)
+    let proposal = try SourceImport.preview(fixture.input(profile, path))
+    let diagnostics = proposal.diagnostics
+    #expect(diagnostics.filter { $0.severity == .advisory }.count == 2)
+    #expect(
+      diagnostics.filter { $0.code == .credentialBinding && $0.severity == .blocking }.count == 2)
+    #expect(diagnostics.filter { $0.severity == .blocking && $0.code == .unconverted }.count >= 2)
+    #expect(proposal.resources.contains { $0.path == path && $0.requiresBindingRewrite })
+    #expect(!String(reflecting: proposal).contains("CANARY"))
+  }
+
   @Test func nativeProfileProvenanceUsesUpstreamSourcesAndHonestDocumentationStatus() {
     #expect(
       SourceImportProfile.codexConfigV1.producerRevision
@@ -149,7 +172,7 @@ struct ImportNativeTests {
   @Test func geminiPackageMetadataKeepsExactFieldsAndOriginalCoordinates() throws {
     let fixture = try NativeImportFixture()
     let file = "extension/gemini-extension.json"
-    let name = "cafe\u{301}"
+    let name = "cafe"
     let version = "1.2.3-e\u{301}"
     let manifest =
       "{\n  \"version\": \"\(version)\",\n  \"name\": \"\(name)\",\n  \"contextFileName\": \"extra.md\"\n}"

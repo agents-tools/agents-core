@@ -720,7 +720,7 @@ struct NativeDocumentReconciler: ResourceReconciler {
     _ lowering: LockedLowering, at url: URL, ledger: ResolvedLedger, store: StateStore,
     roots: [String: URL]
   ) throws -> (String, String?) {
-    let c = try MCPLayoutV1.contribution(lowering, ledger: ledger)
+    let c = try MCPLayout.contribution(lowering, ledger: ledger)
     let target = try store.nativeTarget(
       for: DeploymentConstruction.physicalRoute(
         DeploymentConstruction.route(c), ledger: ledger, store: store))

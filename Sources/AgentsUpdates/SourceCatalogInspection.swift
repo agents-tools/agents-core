@@ -452,7 +452,7 @@ private func effects(_ value: Components.SourceCatalog.ImportEffects) -> ImportS
     },
     diagnostics: value.diagnostics.map {
       .init(
-        code: $0.code.rawValue, document: $0.location.document,
+        severity: $0.severity.rawValue, code: $0.code.rawValue, document: $0.location.document,
         pointer: $0.location.pointer, span: $0.location.span, message: $0.message)
     })
 }

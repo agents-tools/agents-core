@@ -206,9 +206,9 @@ struct GitErrorTests {
     let id = try source.identity(environment: store.environment)
     try cache.retainWatchRevision(sourceID: id, source: source.location, revision: pin.revision)
     let mirror = cache.mirrorURL(sourceID: id)
-    let hook = mirror.appendingPathComponent("hooks/reference-transaction")
-    try Data("#!/bin/sh\necho 'ref update rejected' >&2\nexit 1\n".utf8).write(to: hook)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
+    _ = try installReferenceTransactionHook(
+      "#!/bin/sh\necho 'ref update rejected' >&2\nexit 1\n",
+      in: mirror.appendingPathComponent("hooks"))
 
     let error = try #require(throws: GitError.self) { try cache.recoverWatchReferences() }
 

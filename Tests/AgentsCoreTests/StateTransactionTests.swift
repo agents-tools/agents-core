@@ -253,19 +253,20 @@ final class TransactionFixture {
 }
 
 extension StateTransactionTests {
-  @Test(.functionalFileSystem) func recoversAnInterruptedInitialJournalWrite() throws {
+  @Test(
+    .functionalFileSystem, arguments: ["transaction.new", "transaction.json"],
+    ["partial journal", #"{"version":4}"#])
+  func retainsUnreadableJournal(_ name: String, _ contents: String) throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }
     let store = StateStore(scope: .project, environment: RuntimeEnvironment(projectDirectory: root))
     try store.save(declaration: Declaration(), resolved: ResolvedState())
     let before = try Data(contentsOf: store.resolvedURL)
-    let staging = store.directory.appendingPathComponent("transaction.new")
-    try Data("partial journal".utf8).write(to: staging)
-    #expect(throws: CoreError.transactionRecovered(store.directory.path)) {
-      try store.withLock {}
-    }
+    let staging = store.directory.appendingPathComponent(name)
+    try Data(contents.utf8).write(to: staging)
+    #expect(throws: CoreError.self) { try store.withLock {} }
     #expect(try Data(contentsOf: store.resolvedURL) == before)
-    #expect(!FileManager.default.fileExists(atPath: staging.path))
+    #expect(try Data(contentsOf: staging) == Data(contents.utf8))
   }
 
   @Test(

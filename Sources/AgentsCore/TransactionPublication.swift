@@ -346,7 +346,6 @@ extension TransactionSession {
           rootIdentity: resource?.identity.orderingKey ?? identity,
           digest: snapshot.digest, access: access, treeAccess: entry.security.stagedTreeAccess,
           nativeArrays: privateNativeArrays[index])
-        if privateNativeArrays[index] != nil { records.version = 2 }
       } else {
         records.targets.removeValue(forKey: recordPath)
       }

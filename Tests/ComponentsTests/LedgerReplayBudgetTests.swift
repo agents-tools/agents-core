@@ -7,7 +7,7 @@ import Testing
 
 @Suite("Ledger replay aggregate budget", .functionalFileSystem)
 struct LedgerReplayBudgetTests {
-  private func fixture(bytes: Int, repeats: Int, format: String = "agents/instructions@1") throws
+  private func fixture(bytes: Int, repeats: Int, format: String = "agents/instructions") throws
     -> (LinkFixture, ResolvedLedger)
   {
     let fixture = try LinkFixture()
@@ -34,7 +34,7 @@ struct LedgerReplayBudgetTests {
     return (fixture, ledger)
   }
 
-  @Test(arguments: ["agents/instructions@1", "agents/chatgpt@1"])
+  @Test(arguments: ["agents/instructions", "agents/chatgpt"])
   func repeatedInputsRejectBeforeResourceAcquisition(_ format: String) throws {
     let (fixture, ledger) = try fixture(bytes: 1024 * 1024, repeats: 50_000, format: format)
     // Invalid content hashes would fail later; the aggregate bound must be the first failure.
@@ -48,7 +48,7 @@ struct LedgerReplayBudgetTests {
   }
 
   @Test func validRepeatsAndRetainedOutputsShareBudget() throws {
-    let (fixture, original) = try fixture(bytes: 3, repeats: 2, format: "test/budget@1")
+    let (fixture, original) = try fixture(bytes: 3, repeats: 2, format: "test/budget")
     var limits = LedgerLimits.standard
     limits.resourceBytes = 12
     var calls = 0
@@ -56,7 +56,7 @@ struct LedgerReplayBudgetTests {
       calls += 1
       return [.init(name: lowering.id, kind: .file, bytes: Data(repeating: 98, count: 6))]
     }
-    let table = ["test/budget@1": renderer]
+    let table = ["test/budget": renderer]
     _ = try LedgerReplay.prepareLowerings(
       original, store: fixture.store, roots: [:], limits: limits, renderers: table)
     #expect(calls == 1)
@@ -71,7 +71,7 @@ struct LedgerReplayBudgetTests {
     }
     #expect(calls == 3)
   }
-  @Test(arguments: ["agents/instructions@1", "agents/chatgpt@1"])
+  @Test(arguments: ["agents/instructions", "agents/chatgpt"])
   func compatibilityOutputsUseRemainingAggregateBudget(_ format: String) throws {
     let content = Data("---\ndescription: Example\n---\n# Example\n\nBody\n".utf8)
     let (fixture, original) = try fixture(bytes: content.count, repeats: 1, format: format)
@@ -81,7 +81,7 @@ struct LedgerReplayBudgetTests {
     ledger.resources["file"]?.hash = hash
     ledger.resources["file"]?.entries[0].object = hash
     let output =
-      try format == "agents/instructions@1"
+      try format == "agents/instructions"
       ? InstructionCompatibility.renderSections([content], ids: ["file"])
       : InstructionCompatibility.renderPrompt([content], ids: ["file"], append: nil)
     var limits = LedgerLimits.standard

@@ -5,8 +5,8 @@ package enum FixtureGit {
   package static func initialize(_ directory: URL, branch: String = "main") throws {
     let config = directory.appendingPathComponent(".git/config")
     guard !FileManager.default.fileExists(atPath: config.path) else { return }
-    _ = try ProcessRunner.run(
-      "/usr/bin/env", arguments: ["git", "init", "--initial-branch=\(branch)", directory.path])
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try run(directory, ["init", "--initial-branch=\(branch)"])
     let file = try FileHandle(forWritingTo: config)
     defer { try? file.close() }
     try file.seekToEnd()
@@ -27,8 +27,14 @@ package enum FixtureGit {
 
   @discardableResult
   package static func run(_ directory: URL, _ arguments: [String]) throws -> String {
-    try ProcessRunner.run("/usr/bin/env", arguments: ["git", "-C", directory.path] + arguments)
-      .stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+    // Git reads the XDG ignore file even when global configuration is disabled.
+    let result = try ProcessRunner.isolatedGit(
+      ["-c", "core.excludesFile=/dev/null"] + arguments, in: directory, localTransport: true)
+    guard result.exitCode == 0 else {
+      throw CoreError.commandFailed(
+        "git " + arguments.joined(separator: " ") + "\n" + result.stderr)
+    }
+    return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
   }
 }
 

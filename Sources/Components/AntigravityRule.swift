@@ -2,7 +2,7 @@ import AgentsCore
 import AgentsInstructions
 import Foundation
 
-enum AntigravityRuleV1 {
+enum AntigravityRule {
   static let byteLimit = 24_000
   static let format = InstructionLocations.Rule.antigravity.rawValue
   private static let include = try! NSRegularExpression(

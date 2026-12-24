@@ -34,6 +34,7 @@ package enum ComponentLinker {
     organization: OrganizationPolicyEvaluator = .init(chains: []),
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     acquisitions: GitAcquisitionCaptures? = nil, inspectingHostPlugins: Bool = false,
+    excludedHosts: Set<HostPluginIdentity> = [],
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
     let document = try linkingDocument(
@@ -43,6 +44,7 @@ package enum ComponentLinker {
       directPins: directPins, retaining: ledger, sourcePolicy: sourcePolicy,
       organization: organization, admitOrganization: admitOrganization,
       acquisitions: acquisitions, inspectingHostPlugins: inspectingHostPlugins,
+      excludedHosts: excludedHosts,
       projected: declaration, budget: LinkBudget(), body)
   }
 
@@ -55,6 +57,7 @@ package enum ComponentLinker {
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
     instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
+    excludedHosts: Set<HostPluginIdentity> = [],
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
     try withLinkedComponents(
@@ -63,6 +66,7 @@ package enum ComponentLinker {
       organization: organization, admitOrganization: admitOrganization,
       stagedLocalSources: stagedLocalSources, acquisitions: acquisitions,
       instructionsOnly: instructionsOnly, inspectingHostPlugins: inspectingHostPlugins,
+      excludedHosts: excludedHosts,
       budget: LinkBudget(), body)
   }
 
@@ -75,6 +79,7 @@ package enum ComponentLinker {
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
     instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
+    excludedHosts: Set<HostPluginIdentity> = [],
     projected: Declaration? = nil,
     budget: LinkBudget,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
@@ -97,6 +102,7 @@ package enum ComponentLinker {
         organization: organization, admitOrganization: admitOrganization,
         instructionsOnly: instructionsOnly, budget: budget)
       linker.inspectingHostPlugins = inspectingHostPlugins
+      linker.excludedHosts = excludedHosts
       let graph = try linker.solve(preserving: pins, projected: projected)
       return try body(graph, session)
     }
@@ -136,6 +142,7 @@ final class Linking {
   let platform: DeclarationPlatform
   let instructionsOnly: Bool
   var inspectingHostPlugins = false
+  var excludedHosts: Set<HostPluginIdentity> = []
   let session: SourceResolutionSession
   let directPins: [ComponentKey: SourceRevision]
   let retainedLedger: ResolvedLedger?

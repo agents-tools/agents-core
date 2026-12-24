@@ -13,8 +13,7 @@ enum HostPluginLayout {
     -> [ReplayedArtifact]
   {
     _ = try input.checkedNative([:])
-    // "native" is accepted only when replaying pre-migration lockfiles.
-    guard ["host", "native"].contains(input.fields["mode"]?.text ?? "") else {
+    guard input.fields["mode"]?.text == "host" else {
       throw input.issue(["mode"], .invalid, "host registration requires a host plugin")
     }
     if input.request.scope == .project,
@@ -74,31 +73,15 @@ enum HostPluginLayout {
     else {
       throw input.issue(["path"], .invalid, "native plugin manifest is not an exact JSON object")
     }
-    if input.request.surface == .geminiCLI {
-      for (key, value) in manifestFields {
-        guard ["name", "version"].contains(key) else {
-          throw input.issue(
-            ["manifest", key], .unverified,
-            "this native manifest field's registration/path semantics are not captured by the fixed profile"
-          )
-        }
-        guard case .string(let text) = value, !text.utf8.contains(0) else {
-          throw input.issue(["manifest", key], .invalid, "native metadata must be a string")
-        }
-      }
-    } else {
-      try NativePluginFieldsV1(input: input, resource: record, root: root).validate(manifestFields)
-    }
-    guard try document.read(.init(keys: ["name"]))?.value == .string(name) else {
-      throw input.issue(
-        ["name"], .invalid, "native manifest name does not match the frozen component")
+    guard PluginIdentifier.valid(name, for: input.request.surface),
+      case .string(let declared) = manifestFields["name"], declared.utf8.elementsEqual(name.utf8)
+    else {
+      throw input.issue(["name"], .invalid, "invalid or mismatched native plugin identifier")
     }
     if input.request.surface == .geminiCLI {
-      guard name.range(of: #"^[a-zA-Z0-9-]+$"#, options: .regularExpression) != nil else {
-        throw input.issue(
-          ["name"], .invalid, "native extension name requires alphanumeric characters and hyphens")
-      }
-      guard case .string(let version) = manifestFields["version"], !version.isEmpty else {
+      guard case .string(let version) = manifestFields["version"], !version.isEmpty,
+        !version.utf8.contains(0)
+      else {
         throw input.issue(
           ["manifest", "version"], .invalid, "native extension requires a version string")
       }

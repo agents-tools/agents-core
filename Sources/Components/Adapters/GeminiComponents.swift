@@ -19,7 +19,7 @@ extension GeminiAdapter {
           path: name + ".toml", selection: "file", value: .init(file)))
     case "subagent":
       let native = try input.checkedNative(
-        NativeComponentFieldsV1.markdownRules(.geminiCLI, kind: "subagent"))
+        NativeComponentFields.markdownRules(.geminiCLI, kind: "subagent"))
       let name = try input.filename()
       guard name.range(of: #"^[a-z0-9_-]+$"#, options: .regularExpression) != nil else {
         throw input.issue(["name"], .invalid, "Gemini agent names must be lowercase slugs")
@@ -52,10 +52,10 @@ extension GeminiAdapter {
         input.envelope(
           route: .geminiAgent,
           path: name + ".md", selection: "file", value: .init(file)))
-    case "hook": return try NativeHookLayoutV1.render(lowering, input)
+    case "hook": return try NativeHookLayout.render(lowering, input)
     case "ignore":
       _ = try input.checkedNative([:])
-      let patterns = try NativeIgnoreLayoutV1.patterns(input)
+      let patterns = try NativeIgnoreLayout.patterns(input)
       return try input.emitted(
         lowering,
         input.envelope(

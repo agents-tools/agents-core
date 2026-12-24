@@ -41,6 +41,12 @@ package enum SourceImport {
   package static func preview(
     _ input: SourceImportInput, limits: SourceImportLimits = .init()
   ) throws -> SourceImportProposal {
+    try preview(input, limits: limits, forPluginExpansion: false)
+  }
+
+  static func preview(
+    _ input: SourceImportInput, limits: SourceImportLimits = .init(), forPluginExpansion: Bool
+  ) throws -> SourceImportProposal {
     try Task.checkCancellation()
     let origin = ImportLocation(document: input.document, pointer: "")
     var diagnostics = ImportDiagnostics(
@@ -78,6 +84,15 @@ package enum SourceImport {
     } catch {
       diagnostics.add(
         .invalidInput, origin, "Input is not an admitted, readable producer document.")
+    }
+    // Expanded members already carry symbolic runtime bindings. Only a successfully
+    // emitted typed slot can be supplied by the deployment provider. Metadata and
+    // unconverted fields have no such slot and must still block expansion.
+    if forPluginExpansion {
+      for binding in diagnostics.proposal.bindings where binding.canonicalSlot && binding.key != nil
+      {
+        diagnostics.resolvedBindings.insert(binding.location)
+      }
     }
     diagnostics.finalizeBindings()
     return diagnostics.proposal

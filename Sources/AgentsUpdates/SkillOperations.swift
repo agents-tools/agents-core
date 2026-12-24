@@ -87,7 +87,7 @@ extension SkillOperations {
     let names = available.map { PathSafety.sanitizeName($0.name) }
     let recipients = options.agents ?? declaration.defaultAgents
     for deployment in ledger.deployments.sorted(by: { $0.id < $1.id })
-    where deployment.route == "agents/skill@1" {
+    where deployment.route == "agents/skill" {
       let target = InstructionLocations.physical(
         try deployment.target.resolve(roots: store.ledgerRoots))
       guard let owner = deployment.owners.first.flatMap({ ledger.components[$0] }),

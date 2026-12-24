@@ -178,7 +178,19 @@ Use `kind: plugin` with a name and one of the following
   `path`. Use `select` for component kinds and `exclude` for individual members.
 - `mode: host` registers a bundle with explicit `agents`. A `pluginId` selects
   a catalog entry for one agent and implies host mode. Claude Code supports
-  `claudeScope: local` for project-local settings.
+  `claudeScope: local` for settings shared with the primary checkout.
+  Installation records remain specific to each worktree.
+
+Host mode verifies the bundle boundary, manifest object and registration
+identifier. Gemini extensions also need a nonempty string version and must
+omit `.env` and `.gemini-extension-install.json`. Host-owned fields pass
+through unchanged.
+
+Component expansion and import validate executable fields and scan metadata
+for credentials. Unknown scalar values and lists of strings produce advisory
+diagnostics. Unknown objects, other arrays, unsafe inputs and credentials
+block conversion. Generated plugin metadata is limited to `version` and
+`description`. Use `agents manifest migrate` for legacy YAML declarations.
 
 ## Instruction recipients
 
@@ -290,7 +302,7 @@ bytes. Dump output is bounded at 33,554,432 bytes. Public edit batches admit 100
 requests, with 200,000 comparison pairs and 1,000,000 editing steps. Private
 composition retains finite total work and bounded internal batches.
 
-`ManifestDump` uses schema version 2, `format: "yaml"`, manifest version 1,
+`ManifestDump` uses schema version 1, `format: "yaml"`, manifest version 1,
 source digest, complete typed IR and indexed locations. Decimal records retain
 `{kind: "decimal", value: "<exact text>"}`; arbitrary native object keys cannot
 collide with this dump-only envelope.

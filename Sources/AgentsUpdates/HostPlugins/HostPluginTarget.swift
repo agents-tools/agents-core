@@ -24,8 +24,11 @@ struct HostPluginTarget: Sendable {
   func checkVendorTarget(in store: StateStore) throws {
     guard personal, !fileOnly, agent == .codex || agent == .claudeCode else { return }
     let resolver = try GitWorktreeResolver(checkoutRoot: store.environment.projectDirectory)
-    try resolver.requireUntrackedTarget(
-      agent == .codex ? ".codex/config.toml" : ".claude/settings.local.json")
+    if agent == .claudeCode {
+      try resolver.requireUntrackedPrimaryTarget(".claude/settings.local.json")
+    } else {
+      try resolver.requireUntrackedTarget(".codex/config.toml")
+    }
   }
   var manifestDisabled = false
   var cursorGit: CursorPluginGitSource?

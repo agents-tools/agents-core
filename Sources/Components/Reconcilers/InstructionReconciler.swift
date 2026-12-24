@@ -24,7 +24,7 @@ struct InstructionReconciler: ResourceReconciler {
       plan.fingerprints.append(try ResolvedLedgerCodec.digest([path: observed]))
     }
     var after = rendering.artifact.bytes
-    if deployment.route == "agents/instructions@1", let after {
+    if deployment.route == "agents/instructions", let after {
       try InstructionTargets(store: store).validateRenderedLinks(after, at: url)
     }
     if deployment.ownership == .importBlock {

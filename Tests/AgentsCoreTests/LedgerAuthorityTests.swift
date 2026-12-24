@@ -7,7 +7,7 @@ import Testing
 struct LedgerAuthorityTests {
   private let hash = "sha256:" + String(repeating: "a", count: 64)
   private var semantic: LedgerNativeArrayEvidence {
-    .semantic(format: "native-array@1", digest: hash)
+    .semantic(format: "native-array", digest: hash)
   }
 
   private func fixture() -> ResolvedLedger {
@@ -19,12 +19,12 @@ struct LedgerAuthorityTests {
     let target = LedgerLocation(kind: .registered, root: "native-claude-project", path: ".mcp.json")
     ledger.deployments = [
       .init(
-        id: "deployment", target: target, route: "test/native@1", owners: ["hook"],
+        id: "deployment", target: target, route: "test/native", owners: ["hook"],
         recipients: [.claudeCode], ownership: .ownedValues, expectedHash: hash, created: false)
     ]
     ledger.lowerings = [
       .init(
-        id: "lowering", format: "test/native@1", inputs: ["hook"], resources: [],
+        id: "lowering", format: "test/native", inputs: ["hook"], resources: [],
         deployments: ["deployment"], layout: .init(), platform: "macos", artifacts: [])
     ]
     ledger.nativeAuthorities = [
@@ -204,7 +204,7 @@ struct LedgerAuthorityTests {
           index: 0, evidence: .semantic(format: "native-array@2", digest: hash))
       case 5:
         ledger.nativeAuthorities![0].regions[0].path[1] = .position(
-          index: 0, evidence: .semantic(format: "native-array@1", digest: "bad"))
+          index: 0, evidence: .semantic(format: "native-array", digest: "bad"))
       default:
         ledger.nativeAuthorities![0].target = .init(
           kind: .authoringRelative, root: "project", path: "x")

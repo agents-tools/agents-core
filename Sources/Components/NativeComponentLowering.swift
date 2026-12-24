@@ -75,7 +75,7 @@ package enum NativeComponentLowering {
         component: linked.key.name, field: ["platform"], reason: .invalid,
         detail: "frozen occurrence does not target the requested output platform")
     }
-    let format = NativeComponentLayoutsV1.format(request.surface)
+    let format = NativeComponentLayouts.format(request.surface)
     let record = frozen.ledger.components[owner.id]!
     let input = ComponentRenderInput(
       record: record, component: owner.id, request: request,
@@ -189,7 +189,7 @@ struct ComponentRenderInput {
     try literal(record.name, field: ["name"])
     for key in ["model", "tools", "matcher"] {
       if let value = fields[key] {
-        try NativeProgramV1.validateLiterals(value, input: self, path: [key])
+        try NativeProgram.validateLiterals(value, input: self, path: [key])
       }
     }
     guard let kind = DeclaredComponentKind(rawValue: record.kind) else {
@@ -209,7 +209,7 @@ struct ComponentRenderInput {
           ["native", request.surface.agent.rawValue, key], .unverified,
           "no verified field mapping in this native schema")
       }
-      try NativeProgramV1.validateLiterals(
+      try NativeProgram.validateLiterals(
         value, input: self, path: ["native", request.surface.agent.rawValue, key])
       guard rule.accepts(try nativeValue(value)) else {
         throw issue(

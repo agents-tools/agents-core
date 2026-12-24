@@ -56,7 +56,7 @@ struct IndependentYAMLAcceptanceTests {
         name: "server", run: ExecutableDeclaration(executable: "missing-program"),
         languages: [".swift": "swift"],
         initializationOptions: ["nested": .array(values), "<<": .object(["text": .string("1")])],
-        native: ["example/lsp@1": ["values": .object(["nested": .array(values)])]]),
+        native: ["example/lsp": ["values": .object(["nested": .array(values)])]]),
       .ignore(name: "second", patterns: ["private/**"]),
     ])
     let bytes = try #require(try yamlPlan(Declaration(), desired, nil))
@@ -71,7 +71,7 @@ struct IndependentYAMLAcceptanceTests {
     #expect(languages == [".swift": "swift"])
     #expect(options["nested"] == .array(values))
     #expect(options["<<"] == .object(["text": .string("1")]))
-    #expect(native["example/lsp@1"]?["values"] == .object(["nested": .array(values)]))
+    #expect(native["example/lsp"]?["values"] == .object(["nested": .array(values)]))
     #expect(actual.components[1] == .ignore(name: "second", patterns: ["private/**"]))
     #expect(try yamlPlan(actual, desired, text) == nil)
   }

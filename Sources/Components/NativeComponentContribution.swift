@@ -139,11 +139,11 @@ package struct NativeComponentValue {
   package func stagedValue(
     bindings: RuntimeBindingValues, environment: RuntimeEnvironment,
     resourcePaths: [String: String], budget: NativeDocumentBudget,
-    codexCommandShell: NativeProgramV1.CommandShell? = nil,
-    cursorCommandShell: NativeProgramV1.CommandShell? = nil
+    codexCommandShell: NativeProgram.CommandShell? = nil,
+    cursorCommandShell: NativeProgram.CommandShell? = nil
   ) throws -> NativeValue {
     if requiresProgramConversion {
-      let converted = try NativeProgramV1.stagedValue(
+      let converted = try NativeProgram.stagedValue(
         envelope, bindings: bindings, environment: environment, resourcePaths: resourcePaths,
         budget: budget, codexCommandShell: codexCommandShell,
         cursorCommandShell: cursorCommandShell)
