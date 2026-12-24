@@ -251,6 +251,34 @@ struct OpenWorldAndCleanBaselineSDTTests {
     #expect(await runner.calls.isEmpty)
   }
 
+  @Test func linkedClaudeLocalAcceptsMissingPrimarySettingsDirectory() throws {
+    let fixture = try HostPluginFixture()
+    let linked = fixture.root.appendingPathComponent("linked")
+    try FixtureGit.initialize(fixture.project)
+    try FixtureGit.run(fixture.project, ["commit", "--allow-empty", "-m", "fixture"])
+    try FixtureGit.run(fixture.project, ["worktree", "add", "--detach", linked.path])
+
+    var environment = fixture.environment
+    environment.projectDirectory = linked
+    let primaryPath = try #require(PathSafety.realPath(fixture.project.path))
+    let settingsDirectory = primaryPath + "/.claude"
+    #if os(macOS)
+      #expect(primaryPath.hasPrefix("/private/"))
+    #endif
+    try #require(!FileManager.default.fileExists(atPath: settingsDirectory))
+    let locations = HostPluginLocations(environment: environment)
+    #expect(try locations.claudeSettings(.local).path == settingsDirectory + "/settings.local.json")
+    try locations.validateClaudeAuthority(.local, scope: .project)
+
+    environment.environment["CLAUDE_CONFIG_DIR"] = settingsDirectory
+    #expect(
+      throws: CoreError.unsupported("Claude Code settings resolve outside project authority.")
+    ) {
+      try HostPluginLocations(environment: environment).validateClaudeAuthority(
+        .local, scope: .project)
+    }
+  }
+
   @Test(arguments: [false, true])
   func linkedClaudeLocalUsesSharedPrimaryAndPreservesToggle(_ primary: Bool) async throws {
     let fixture = try HostPluginFixture()
