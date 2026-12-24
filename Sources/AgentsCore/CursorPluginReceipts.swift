@@ -45,10 +45,12 @@ extension HostPluginConfigurationRoute {
     let route: NativeTargetRoute
     let sourcePath: String
     let source: FileObjectIdentity?
+    package var refreshReceipt = false
   }
 
   package static func cursorPublication(
-    for target: MaterializationTarget, source: URL?, capture: TargetPrecondition,
+    for target: MaterializationTarget, source: URL?, previousSource: URL?,
+    capture: TargetPrecondition,
     retiring: Bool, store: StateStore
   ) throws -> (publication: CursorPublication?, owned: Bool) {
     guard NativeTargetRoute.targetRoute(target.path)?.isCursorLocalPlugin == true else {
@@ -78,6 +80,17 @@ extension HostPluginConfigurationRoute {
       else { throw conflict }
       identity = try DirectoryHandle(at: URL(fileURLWithPath: path)).objectIdentity
       if let receipt, owned {
+        // An empty Git receipt can be rebound only from the same locked checkout and intact copy.
+        if receipt.source == nil, receipt.sourcePath.isEmpty,
+          capture.snapshot?.digest == receipt.digest, let previousSource, let source,
+          previousSource.path.utf8.elementsEqual(source.path.utf8)
+        {
+          return (
+            .init(
+              target: target, route: route, sourcePath: path, source: identity,
+              refreshReceipt: true), true
+          )
+        }
         guard receipt.source == identity, receipt.sourcePath.utf8.elementsEqual(path.utf8) else {
           throw conflict
         }
@@ -188,13 +201,13 @@ extension HostPluginConfigurationRoute {
 
   package static func cursorBundleStatus(
     id: String, source: URL, enabled: Bool, store: StateStore,
-    distinguishReceiptDrift: Bool = false
+    committedBundle: TargetPrecondition? = nil, distinguishReceiptDrift: Bool = false
   ) throws -> CursorBundleStatus {
     let route = try cursorBundleRoute(id: id)
     func observe() throws -> CursorBundleStatus {
       try reconcileCursorBundle(
         route, source: source, enabled: enabled, store: store,
-        distinguishReceiptDrift: distinguishReceiptDrift)
+        committedBundle: committedBundle, distinguishReceiptDrift: distinguishReceiptDrift)
     }
     if let context = TransactionLockContext.current(store) {
       if context.writable { try store.validateHeldScope() }
@@ -230,7 +243,7 @@ extension HostPluginConfigurationRoute {
   private static func reconcileCursorBundle(
     _ route: NativeTargetRoute, source: URL, enabled: Bool, store: StateStore,
     transaction: FileTransaction? = nil, checkCancellation: Bool = false,
-    distinguishReceiptDrift: Bool = false
+    committedBundle: TargetPrecondition? = nil, distinguishReceiptDrift: Bool = false
   ) throws -> CursorBundleStatus {
     let target = try store.nativeTarget(for: route)
     let id = route.basename
@@ -297,8 +310,10 @@ extension HostPluginConfigurationRoute {
       guard let receipt else { return false }
       if receipt.source == nil {
         let cache = store.cacheDirectory.appendingPathComponent("materialized")
-          .resolvingSymlinksInPath()
-        return receipt.sourcePath.isEmpty && PathSafety.isContained(sourcePath, in: cache.path)
+        guard receipt.sourcePath.isEmpty, let root = PathSafety.realPath(cache.path) else {
+          return false
+        }
+        return PathSafety.isContained(sourcePath, in: root)
       }
       return receipt.source == identity && receipt.sourcePath.utf8.elementsEqual(sourcePath.utf8)
     }
@@ -320,15 +335,18 @@ extension HostPluginConfigurationRoute {
       return .init(destination: target.url, installed: true, change: .remove)
     }
 
-    let sourceEvidence = try TargetPrecondition(origin)
+    // A local Git checkout owns the copy, but only committed bytes are deployed.
+    let sourceEvidence = try committedBundle ?? TargetPrecondition(origin)
     guard let snapshot = sourceEvidence.snapshot, snapshot.identity.isDirectory else {
       throw CoreError.notFound(sourcePath)
     }
-    guard
-      installed == nil
-        || matchesSource(snapshot.identity)
-    else { throw conflict }
-    try PathSafety.validateCopyLinks(origin)
+    if installed != nil {
+      let owner =
+        try committedBundle == nil
+        ? snapshot.identity : DirectoryHandle(at: origin).objectIdentity
+      guard matchesSource(owner) else { throw conflict }
+    }
+    if committedBundle == nil { try PathSafety.validateCopyLinks(origin) }
     if installed != nil, destination.snapshot?.digest == snapshot.digest,
       receipt?.digest == snapshot.digest
     {

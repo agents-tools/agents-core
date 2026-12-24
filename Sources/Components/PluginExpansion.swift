@@ -34,9 +34,7 @@ extension Expansion {
           alias == "." && !context.producer && linking.store.scope == .project
           && recipients.isSubset(of: [.antigravity])
         let localInspection =
-          linking.inspectingHostPlugins
-          && (linking.store.environment.localSourcesOnly || alias == "."
-            || context.declaration.sources[alias]?.kind == .local)
+          try inspectLiveBundle(alias, component: declaration, context: context)
           && context.view.pin == nil
         if !live && !localInspection {
           let address = try linking.address(alias, in: context, chain: chain)

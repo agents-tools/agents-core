@@ -75,15 +75,31 @@ struct NativeContainerReconciler: ResourceReconciler {
     var cursor: HostPluginConfigurationRoute.CursorPublication?
     var ownsCursor = false
     if (next.first ?? old.first)?.output.route == .cursorLocalPlugin {
-      var source: URL?
-      if let entry = next.first, case .nativePlugin(_, let id, _) = entry.output.content,
-        let resource = ledger.resources[id], resource.kind == .embedded,
-        let origin = ledger.sources[resource.source]?.location
+      func checkout(_ entry: ComponentOutputEntry?, in state: ResolvedLedger, gitOnly: Bool = false)
+        throws -> URL?
       {
-        source = try origin.appendingAuthoredPath(resource.path).resolve(roots: roots)
+        guard let entry, case .nativePlugin(_, let id, _) = entry.output.content,
+          let resource = state.resources[id], let producer = state.sources[resource.source],
+          let origin = producer.location
+        else { return nil }
+        if gitOnly || resource.kind != .embedded {
+          guard resource.kind == .git, producer.kind == .local,
+            let path = state.components[entry.contribution.component]?.payload.object?["path"]?.text
+          else { return nil }
+          // Resource paths already include the discovery root. Requirements belong to uses.
+          let uses = try state.sourceUses.filter { use in
+            guard use.source == resource.source else { return false }
+            return try PathSafety.sanitizeSubpath(use.root + "/" + path) == resource.path
+          }
+          guard !uses.isEmpty, uses.allSatisfy({ $0.requirement == nil }) else { return nil }
+        }
+        return try origin.appendingAuthoredPath(resource.path).resolve(roots: roots)
       }
       (cursor, ownsCursor) = try HostPluginConfigurationRoute.cursorPublication(
-        for: target, source: source, capture: capture, retiring: next.isEmpty, store: store)
+        for: target, source: checkout(next.first, in: ledger),
+        previousSource: next.isEmpty ? nil : checkout(old.first, in: previous, gitOnly: true),
+        capture: capture,
+        retiring: next.isEmpty, store: store)
       if capture.exists, !ownsCursor, let entry = old.first,
         previous.components[entry.contribution.component]?.payload.object?["mode"]?.text == "host"
       {
@@ -223,7 +239,7 @@ struct NativeContainerReconciler: ResourceReconciler {
           != FileHash.executableFlags(tree, filter: .init())
         || (entry.output.route == .antigravityLocalPlugin
           && !HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: target.url))
-        || (cursor != nil && !ownsCursor)
+        || (cursor != nil && !ownsCursor) || cursor?.refreshReceipt == true
       if let privatePlan {
         switch entry.output.content {
         case .generatedLSPPlugin(_, let manifestPath, let manifest):

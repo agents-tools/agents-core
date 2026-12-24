@@ -31,6 +31,7 @@ struct HostPluginTarget: Sendable {
     }
   }
   var manifestDisabled = false
+  var cursorSnapshot: TargetPrecondition?
   var cursorGit: CursorPluginGitSource?
   var unresolvedCursorBundle: URL?
 
@@ -114,7 +115,16 @@ struct HostPluginTarget: Sendable {
             var sources = context.sources
             var root = context.root
             var selected = spec
-            if let snapshot = context.snapshotRoot, let resource = component.resources.first {
+            let local: SourceDeclaration? =
+              if case .bundle(let alias, _) = spec.selector {
+                context.sources[alias]
+              } else { nil }
+            let useSnapshot =
+              context.snapshotRoot != nil
+              && (agent == .cursor || local?.kind != .local || scope != .user)
+            if useSnapshot, let snapshot = context.snapshotRoot,
+              let resource = component.resources.first
+            {
               root = snapshot
               if agent == .cursor && scope == .project, let url = context.gitOrigin,
                 let pin = component.pin
@@ -133,13 +143,22 @@ struct HostPluginTarget: Sendable {
               target.marketplaceSource = origin
               target.bundle = nil
             }
-            if context.snapshotRoot != nil, let resource = component.resources.first,
-              target.bundle != nil
+            if useSnapshot, let resource = component.resources.first,
+              let bundle = target.bundle
             {
               let cache = SourceCache(store: store).materializedURL(
                 sourceID: resource.snapshot.source,
                 revision: resource.snapshot.revision)
-              target.bundle = cache.appendingPathComponent(resource.path)
+              if agent == .cursor, scope == .user, let local, local.kind == .local,
+                local.requirement == nil
+              {
+                try PathSafety.validateCopyLinks(bundle)
+                target.cursorSnapshot = try TargetPrecondition(bundle)
+                target.bundle = try PathSafety.resolvedChild(
+                  base: local.localURL(environment: environment), subpath: resource.path)
+              } else {
+                target.bundle = cache.appendingPathComponent(resource.path)
+              }
               if agent == .antigravity, scope == .user {
                 target.antigravityUserBundlePath = target.bundle?.path
               }
@@ -169,7 +188,7 @@ struct HostPluginTarget: Sendable {
                 }
               }
             }
-            target.revision = component.pin?.revision
+            target.revision = useSnapshot ? component.pin?.revision : nil
             target.originComponentIndex = index
             result.append(target)
           }

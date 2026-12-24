@@ -225,10 +225,7 @@ final class Expansion {
       }
       guard includes(component) else { continue }
       for resource in component.resources {
-        if linking.inspectingHostPlugins,
-          linking.store.environment.localSourcesOnly || resource.source == "."
-            || resource.source.flatMap({ context.declaration.sources[$0] })?.kind == .local
-        {
+        if try inspectLiveBundle(resource.source, component: component, context: context) {
           continue
         }
         try constrainResource(
@@ -240,6 +237,22 @@ final class Expansion {
         component, in: context, group: group, condition: effective,
         chain: chain, position: position, dependencies: dependencies, pointer: pointer)
     }
+  }
+
+  func inspectLiveBundle(
+    _ alias: String?, component: ComponentDeclaration, context: LinkingDocument
+  ) throws -> Bool {
+    guard linking.inspectingHostPlugins else { return false }
+    guard let alias, alias != ".", let source = context.declaration.sources[alias] else {
+      return true
+    }
+    guard source.kind == .local else { return linking.store.environment.localSourcesOnly }
+    if linking.store.scope == .user, case .plugin(.host(let spec)) = component,
+      spec.agents.contains(.cursor), try linking.session.isGitSource(source)
+    {
+      return false
+    }
+    return true
   }
 
   private func includes(_ component: ComponentDeclaration) -> Bool {

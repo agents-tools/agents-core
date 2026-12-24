@@ -206,6 +206,114 @@ struct UnifiedPluginContractTests {
     #expect(try String(contentsOf: foreign, encoding: .utf8) == "external")
   }
 
+  @Test(arguments: [false, true])
+  func cursorLocalGitSharesOwnershipAcrossUpdateAndSync(_ syncFirst: Bool) async throws {
+    let fixture = try HostPluginFixture()
+    let repo = fixture.project
+    let bundle = repo.appendingPathComponent("catalog/plugins/review")
+    let destination = fixture.home.appendingPathComponent(".cursor/plugins/local/review")
+    let receipt = fixture.home.appendingPathComponent(".agents/cursor-host-plugins.json")
+    try FixtureGit.initialize(repo, branch: "main")
+    try fixture.write(
+      #"{"name":"review"}"#, at: bundle.appendingPathComponent(".cursor-plugin/plugin.json"))
+    try fixture.write("committed", at: bundle.appendingPathComponent("content"))
+    try FixtureGit.run(repo, ["add", "catalog"])
+    try FixtureGit.run(repo, ["commit", "-m", "Add plugin"])
+    func declare(_ root: URL) throws {
+      let source = syncFirst ? "path: \(root.path), subpath: catalog" : "path: \(root.path)"
+      let path = syncFirst ? "plugins/review" : "catalog/plugins/review"
+      try fixture.declare(
+        """
+        sources: {pack: {\(source)}}
+        components:
+          - {kind: plugin, mode: host, name: review, source: pack, path: \(path), agents: [cursor]}
+        """, scope: .user)
+    }
+    func update() throws {
+      _ = try UpdateOperations.withPreparedUpdate(scope: .user, environment: fixture.environment) {
+        try $0.apply()
+      }
+    }
+    func sync() async throws -> HostPluginSyncResult {
+      let results = try await HostPluginExecutor.sync(
+        scope: .user, apply: true, environment: fixture.environment)
+      return try #require(results.first)
+    }
+    try declare(repo)
+    if syncFirst {
+      try fixture.write("dirty", at: bundle.appendingPathComponent("content"))
+      let first = try await sync()
+      #expect(first.outcome == .installed, "\(first)")
+    }
+    try update()
+    let original = try Data(contentsOf: receipt)
+    let result = try await sync()
+    #expect(result.outcome == .unchanged)
+    #expect(result.status.drift == .current)
+    try checkAudit(fixture, scope: .user)
+    #expect(try Data(contentsOf: receipt) == original)
+    #expect(
+      try String(contentsOf: destination.appendingPathComponent("content"), encoding: .utf8)
+        == "committed")
+
+    var records = try #require(
+      JSONSerialization.jsonObject(with: original) as? [String: [String: Any]])
+    #expect(records["review"]?["sourcePath"] as? String == PathSafety.realPath(bundle.path))
+    records["review"]?["source"] = nil
+    records["review"]?["sourcePath"] = ""
+    let legacy = try JSONSerialization.data(withJSONObject: records)
+    try legacy.write(to: receipt)
+
+    let other = fixture.root.appendingPathComponent("other")
+    try FileManager.default.copyItem(at: repo, to: other)
+    try declare(other)
+    let conflict = try await sync()
+    #expect(conflict.outcome == .unsupported)
+    #expect(
+      conflict.status.diagnostic
+        == "A different Cursor plugin already uses directory name 'review'.")
+    #expect(throws: (any Error).self) { try update() }
+    #expect(try Data(contentsOf: receipt) == legacy)
+    try declare(repo)
+    try update()
+    let repaired = try await sync()
+    #expect(repaired.outcome == .unchanged)
+
+    try fixture.declare("components: []", scope: .user)
+    try update()
+    #expect(!FileManager.default.fileExists(atPath: destination.path))
+    #expect(!FileManager.default.fileExists(atPath: receipt.path))
+  }
+
+  @Test func cursorPinnedLocalGitUsesCommittedMaterialization() async throws {
+    let fixture = try HostPluginFixture()
+    let repo = fixture.project
+    try FixtureGit.initialize(repo, branch: "main")
+    let manifest = repo.appendingPathComponent("review/.cursor-plugin/plugin.json")
+    try fixture.write(#"{"name":"review"}"#, at: manifest)
+    try FixtureGit.run(repo, ["add", "review"])
+    try FixtureGit.run(repo, ["commit", "-m", "Add plugin"])
+    try fixture.write(#"{"name":"dirty"}"#, at: manifest)
+    try fixture.declare(
+      """
+      sources: {pack: {path: \(repo.path), requirement: {branch: main}}}
+      components:
+        - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [cursor]}
+      """, scope: .user)
+    _ = try UpdateOperations.withPreparedUpdate(scope: .user, environment: fixture.environment) {
+      try $0.apply()
+    }
+    let results = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment)
+    #expect(results.first?.outcome == .unchanged)
+    try checkAudit(fixture, scope: .user)
+    let store = StateStore(scope: .user, environment: fixture.environment)
+    #expect(throws: CoreError.self) {
+      try HostPluginConfigurationRoute.cursorBundleStatus(
+        id: "review", source: repo.appendingPathComponent("review"), enabled: true, store: store)
+    }
+  }
+
   @Test func cursorCopiesHostOwnedManifestFieldsIntact() async throws {
     let fixture = try HostPluginFixture()
     let source = fixture.home.appendingPathComponent(".agents/example/.cursor-plugin/plugin.json")

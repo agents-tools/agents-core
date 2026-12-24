@@ -438,7 +438,8 @@ public enum HostPluginExecutor {
           )
         }
         let state = try HostPluginConfigurationRoute.cursorBundleStatus(
-          id: id, source: bundle, enabled: enabled, store: store)
+          id: id, source: bundle, enabled: enabled, store: store,
+          committedBundle: target.cursorSnapshot)
         observed = .init(
           id: id, name: id, installed: state.installed, effective: state.installed,
           locations: state.installed ? [state.destination] : [])
