@@ -3,6 +3,25 @@ import Foundation
 import NativeDocuments
 
 enum HostPluginLayout {
+  static let marketplaceManifests: [(AgentID, String)] = [
+    (.claudeCode, ".claude-plugin/marketplace.json"),
+    (.codex, ".agents/plugins/marketplace.json"),
+  ]
+
+  static func validPluginResources(_ input: ComponentRenderInput) -> String? {
+    guard let id = input.record.resources.first, let bundle = input.ledger.resources[id]
+    else { return nil }
+    var allowed = Set(marketplaceManifests.map(\.1))
+    for companion in input.record.resources.dropFirst() {
+      guard let resource = input.ledger.resources[companion], resource.source == bundle.source,
+        allowed.remove(resource.path) != nil, resource.support.isEmpty,
+        resource.entries.count == 1, resource.entries[0].path == ".",
+        resource.entries[0].kind == .file
+      else { return nil }
+    }
+    return id
+  }
+
   static func cursorManifest(_ resource: LedgerResource) throws -> String {
     for name in PluginManifestSelection.hostManifests(for: .cursor)
     where resource.entries.contains(where: { $0.path == name && $0.kind == .file }) { return name }
@@ -48,7 +67,7 @@ enum HostPluginLayout {
         "native container registration/loading is not established for this surface/scope")
     }
     let name = try input.bundleID ?? input.filename()
-    guard input.record.resources.count == 1, let id = input.record.resources.first,
+    guard let id = validPluginResources(input),
       let record = input.ledger.resources[id], let root = input.resources[id],
       let entry = record.entries.first(where: { $0.path == manifest }), entry.kind == .file,
       let size = entry.byteCount, size <= input.limits.resourceBytes

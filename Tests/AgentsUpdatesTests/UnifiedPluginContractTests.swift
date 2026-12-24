@@ -1,4 +1,5 @@
 import AgentsManifest
+import Components
 import Foundation
 import StateTestSupport
 import Testing
@@ -283,6 +284,91 @@ struct UnifiedPluginContractTests {
     try update()
     #expect(!FileManager.default.fileExists(atPath: destination.path))
     #expect(!FileManager.default.fileExists(atPath: receipt.path))
+  }
+
+  @Test func userGitPluginSharesBundleWithVendorMarketplaces() async throws {
+    let fixture = try HostPluginFixture()
+    let repo = fixture.project
+    let bundle = repo.appendingPathComponent("review")
+    let manifests = [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"]
+    try FixtureGit.initialize(repo, branch: "main")
+    for path in manifests {
+      try fixture.write(
+        #"{"name":"work","plugins":[{"name":"review","source":"./review"}]}"#,
+        at: repo.appendingPathComponent(path))
+    }
+    for path in [
+      "plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json",
+      ".cursor-plugin/plugin.json",
+    ] {
+      try fixture.write(
+        #"{"name":"review","version":"1"}"#, at: bundle.appendingPathComponent(path))
+    }
+    try FixtureGit.run(repo, ["add", "."])
+    try FixtureGit.run(repo, ["commit", "-m", "Add shared plugin and marketplaces"])
+    try fixture.declare(
+      """
+      sources: {pack: {path: \(repo.path)}}
+      components:
+        - kind: plugin
+          mode: host
+          name: review
+          source: pack
+          path: review
+          agents: [antigravity, claude-code, codex, cursor]
+      """, scope: .user)
+    _ = try UpdateOperations.withPreparedUpdate(scope: .user, environment: fixture.environment) {
+      try $0.apply()
+    }
+    let store = StateStore(scope: .user, environment: fixture.environment)
+    var ledger = try store.loadLedger()
+    let lowering = try #require(ledger.lowerings.first { $0.format == "agents/cursor-components" })
+    #expect(lowering.resources.compactMap { ledger.resources[$0]?.path } == ["review"] + manifests)
+    let installed = fixture.home.appendingPathComponent(".cursor/plugins/local/review")
+    #expect(try FileHash.folderHash(installed) == FileHash.folderHash(bundle))
+
+    try fixture.write(
+      #"{"work":{"source":{"source":"directory","path":"\#(repo.path)"}}}"#,
+      at: fixture.home.appendingPathComponent(".claude/plugins/known_marketplaces.json"))
+    try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: bundle, version: "1")])
+    try fixture.write(
+      #"{"enabledPlugins":{"review@work":true}}"#,
+      at: fixture.home.appendingPathComponent(".claude/settings.json"))
+    try fixture.write(
+      """
+      [marketplaces.work]
+      source_type = "local"
+      source = "\(repo.path)"
+      [plugins."review@work"]
+      enabled = true
+      """, at: fixture.home.appendingPathComponent(".codex/config.toml"))
+    for path in [".codex/plugins/cache/work/review/1", ".gemini/config/plugins/review"] {
+      let target = fixture.home.appendingPathComponent(path)
+      try FileManager.default.createDirectory(
+        at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+      try FileManager.default.copyItem(at: bundle, to: target)
+    }
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let results = try await HostPluginExecutor.sync(
+      scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    #expect(Set(results.map(\.status.agent)) == [.antigravity, .claudeCode, .codex, .cursor])
+    #expect(await runner.calls.isEmpty)
+    for result in results {
+      #expect(result.status.drift == .current, "\(result)")
+    }
+
+    let render = try #require(NativeComponentLayouts.renderers(limits: .standard)[lowering.format])
+    let roots = ledger.resources.mapValues { repo.appendingPathComponent($0.path) }
+    let artifacts = try render(lowering, ledger, roots)
+    let companion = try #require(lowering.resources.last)
+    ledger.resources[companion]?.path = "unrelated.json"
+    #expect(throws: NativeComponentIssue.self) {
+      try render(lowering, ledger, roots)
+    }
+    #expect(throws: NativeComponentIssue.self) {
+      try NativeComponentLayouts.contribution(
+        lowering, ledger: ledger, artifacts: artifacts, limits: .standard)
+    }
   }
 
   @Test func cursorPinnedLocalGitUsesCommittedMaterialization() async throws {

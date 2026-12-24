@@ -195,8 +195,7 @@ private struct NativeComponentDecoder {
       guard kind == .plugin, input.fields["mode"]?.text == "host",
         PluginIdentifier.valid(directory, for: input.request.surface),
         path == directory, keys.isEmpty,
-        input.record.resources.count == 1,
-        let resource = input.record.resources.first,
+        let resource = HostPluginLayout.validPluginResources(input),
         let frozen = input.ledger.resources[resource],
         input.record.recipients.contains(input.request.surface.agent)
       else { throw invalid() }
