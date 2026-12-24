@@ -155,10 +155,14 @@ public struct GitWorktreeResolver: Sendable {
   /// Resolve only the parent. A managed skill link belongs to the checkout even
   /// when its referent lives in a cache outside the worktree.
   package func relativeTarget(_ url: URL) throws -> String? {
+    let name = url.lastPathComponent
+    guard name != ".", name != ".." else { return nil }
     let parent = try PathSafety.resolvedDirectoryBoundary(url.deletingLastPathComponent())
-    let target = parent.appendingPathComponent(url.lastPathComponent)
+    let target = parent.appendingPathComponent(name)
     let root = try PathSafety.resolvedDirectoryBoundary(checkoutRoot)
-    guard PathSafety.isContained(target.path, in: root.path) else { return nil }
+    guard target.path != root.path, PathSafety.isContained(target.path, in: root.path) else {
+      return nil
+    }
     return String(decoding: target.path.utf8.dropFirst(root.path.utf8.count + 1), as: UTF8.self)
   }
 

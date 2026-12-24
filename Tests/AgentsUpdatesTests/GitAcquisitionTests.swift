@@ -559,13 +559,17 @@ private final class GitHTTPSFixture {
 private final class GitFixtureBundle: NSObject {}
 
 extension GitAcquisitionTests {
-  @Test func offlineHostBundlesUseOnlyCachedGitAndLocalMarketplaceCommands() async throws {
+  @Test(arguments: [false, true])
+  func offlineHostBundlesUseOnlyCachedGitAndLocalMarketplaceCommands(_ antigravityFirst: Bool)
+    async throws
+  {
     let git = try GitHTTPSFixture()
     defer { git.remove() }
     let fixture = try HostPluginFixture()
     let origin = git.url("package")
     let source = SourceDeclaration(kind: .git, location: origin, requirement: .branch("main"))
-    for manifest in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"] {
+    let manifests = [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"]
+    for manifest in manifests {
       try fixture.write(
         #"{"name":"work","plugins":[{"name":"review","source":"./review"}]}"#,
         at: git.repository.appendingPathComponent(manifest))
@@ -581,12 +585,16 @@ extension GitAcquisitionTests {
     let identity = try source.identity(environment: fixture.environment)
     let market = cache.materializedURL(sourceID: identity, revision: revision)
     let bundle = market.appendingPathComponent("review")
-    try fixture.declare(
-      """
-      sources: {pack: {url: \(origin), requirement: {branch: main}}}
-      components:
-        - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [antigravity, cursor, claude-code, codex]}
-      """)
+    func declare(_ agents: String) throws {
+      try fixture.declare(
+        """
+        sources: {pack: {url: \(origin), requirement: {branch: main}}}
+        components:
+          - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [\(agents)]}
+        """)
+    }
+    let allHosts = "antigravity, cursor, claude-code, codex"
+    try declare(antigravityFirst ? "antigravity" : allHosts)
     let runner = RecordingHostRunner { argv, _ in
       do {
         let config = fixture.home.appendingPathComponent(".codex/config.toml")
@@ -628,6 +636,47 @@ extension GitAcquisitionTests {
       _ = try UpdateOperations.preview(environment: fixture.environment)
       let requests = try git.requests()
       #expect(!requests.isEmpty)
+      #expect(!FileManager.default.fileExists(atPath: market.path))
+      if antigravityFirst {
+        let first = try await HostPluginExecutor.sync(
+          apply: true, offline: true, environment: fixture.environment, runner: runner)
+        #expect(first.map(\.status.drift) == [.current])
+        #expect(FileManager.default.fileExists(atPath: bundle.path))
+        try declare(allHosts)
+      }
+      let vendors: [AgentID] = [.claudeCode, .codex]
+      let preview = try HostPluginExecutor.preview(
+        agents: vendors, offline: true, environment: fixture.environment)
+      let dryRun = try await HostPluginExecutor.sync(
+        agents: vendors, apply: false, offline: true, environment: fixture.environment,
+        runner: runner)
+      #expect(preview.map(\.status.drift) == [.missing, .missing])
+      #expect(dryRun.map(\.preview) == preview)
+      #expect(
+        preview.flatMap(\.commands) == [
+          ["claude", "plugin", "marketplace", "add", market.path],
+          ["claude", "plugin", "install", "review@work", "--scope", "project"],
+          ["claude", "plugin", "enable", "review@work", "--scope", "project"],
+          ["codex", "plugin", "marketplace", "add", market.path],
+          ["codex", "plugin", "add", "review@work", "--json"],
+        ])
+      #expect(await runner.calls.isEmpty)
+      #expect(try git.requests() == requests)
+      #expect(FileManager.default.fileExists(atPath: market.path) == antigravityFirst)
+      for manifest in manifests {
+        #expect(
+          !FileManager.default.fileExists(atPath: market.appendingPathComponent(manifest).path))
+      }
+      if antigravityFirst {
+        let added = try await HostPluginExecutor.sync(
+          apply: true, vendorOnly: true, offline: true, environment: fixture.environment,
+          runner: runner)
+        #expect(added.map(\.status.drift) == [.current, .current])
+        for manifest in manifests {
+          #expect(
+            FileManager.default.fileExists(atPath: market.appendingPathComponent(manifest).path))
+        }
+      }
       let results = try await HostPluginExecutor.sync(
         apply: true, offline: true, environment: fixture.environment, runner: runner)
       #expect(results.count == 4)

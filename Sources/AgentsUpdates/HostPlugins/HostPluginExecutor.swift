@@ -171,11 +171,8 @@ public enum HostPluginExecutor {
     var fileFailure: String?
     var abortAll: String?
     var appliedFiles = false
-    let pendingBundles = targets.indices.filter { index in
-      let target = targets[index]
-      return environment.offline && !target.fileOnly && target.revision != nil
-        && target.issue == nil
-        && target.bundle.map { !FileManager.default.fileExists(atPath: $0.path) } == true
+    let pendingBundles = targets.indices.filter {
+      targets[$0].pendingBundleDigest != nil && !excluded.contains(identity($0))
     }
     selected.formUnion(pendingBundles.map(identity))
     if !runnableFiles.isEmpty || retired || !pendingBundles.isEmpty {
@@ -185,8 +182,9 @@ public enum HostPluginExecutor {
           names: adding ? targets.map(\.name) : [], agents: agents)
         filter.hostTargets = selected
         filter.excludedHosts = excluded
+        // A vendor-only publication must preserve existing file-host registrations and receipts.
         var request = ExecutionIntent.update(
-          .init(filter: filter), options: .init(pruneObsolete: !adding))
+          .init(filter: filter), options: .init(pruneObsolete: !adding && !vendorOnly))
         if adding && targets.allSatisfy(\.personal) {
           filter.hostTargetIDs = Set(runnableFiles.compactMap { targets[$0].id })
           request = .restore(
@@ -537,7 +535,9 @@ public enum HostPluginExecutor {
               .unsupported, "A different Antigravity plugin already uses directory name '\(id)'.")
           }
           if !live, let conventional,
-            try vendorCopyDiffers(bundle, from: conventional, declaredDigest: stagedBundleDigest)
+            try vendorCopyDiffers(
+              bundle, from: conventional,
+              declaredDigest: stagedBundleDigest ?? target.pendingBundleDigest)
           {
             refresh = bundleDrift
           }
@@ -624,11 +624,14 @@ public enum HostPluginExecutor {
       }
       if let bundle = declaredBundle {
         if missing && (target.agent != .antigravity || target.scope == .user) {
-          if stagedBundleDigest == nil { _ = try declaredBundleDigest(bundle) }
+          if stagedBundleDigest == nil, target.pendingBundleDigest == nil {
+            _ = try declaredBundleDigest(bundle)
+          }
         } else if !missing {
           if target.agent == .codex && target.scope == .user {
             if let installed = observed?.locations.first,
-              try vendorCopyDiffers(bundle, from: installed)
+              try vendorCopyDiffers(
+                bundle, from: installed, declaredDigest: target.pendingBundleDigest)
             {
               refresh = bundleDrift
             }
@@ -687,12 +690,14 @@ public enum HostPluginExecutor {
           if let origin, origin.hasPrefix("/"),
             origins.allSatisfy({ $0.map { sameMarketplace($0, as: origin) } == true })
           {
-            let manifest =
-              target.agent == .codex
-              ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
-            let catalog = try HostMarketplace.read(
-              at: URL(fileURLWithPath: origin), manifest: manifest)
-            local = try catalog?.localBundle(for: id) != nil
+            if target.pendingBundleDigest != nil {
+              local = true
+            } else {
+              let catalog = try HostMarketplace.read(
+                at: URL(fileURLWithPath: origin),
+                manifest: HostPluginTarget.marketplaceManifest(for: target.agent))
+              local = try catalog?.localBundle(for: id) != nil
+            }
           }
         }
         guard local else {
@@ -850,7 +855,7 @@ public enum HostPluginExecutor {
     return PathSafety.realPath(rhs.path)?.utf8.elementsEqual(path.utf8) == true
   }
 
-  private static func declaredBundleDigest(
+  static func declaredBundleDigest(
     _ bundle: URL, physicalPath: String? = nil, filter: BundleTreeFilter? = nil
   ) throws
     -> Data
@@ -960,6 +965,9 @@ public enum HostPluginExecutor {
     _ target: HostPluginTarget, locations: HostPluginLocations, runner: any HostPluginCommandRunner,
     enforceClaudeAuthority: Bool = false
   ) async -> HostPluginSyncResult {
+    // Revalidate the published bundle and directory marketplace before running host commands.
+    var target = target
+    target.pendingBundleDigest = nil
     let initial = plan(target, locations: locations)
     var current = initial
     var ran: [[String]] = []
@@ -1027,7 +1035,7 @@ public enum HostPluginExecutor {
           await beforeCommandReadbackForTesting?()
           let observed =
             Task.isCancelled
-            ? await Task.detached {
+            ? await Task.detached { [target] in
               plan(target, locations: locations, stagedBundleDigest: stagedDigest)
             }
             .value

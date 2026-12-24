@@ -12,6 +12,9 @@ struct HostPluginTarget: Sendable {
   let claudeScope: ClaudePluginScope?
   let id: String?
   var bundle: URL?
+  /// The borrowed snapshot verified this bundle and any matching directory marketplace.
+  /// Only preflight may use this evidence before the transaction publishes the files.
+  var pendingBundleDigest: Data?
   var antigravityUserBundlePath: String?
   let marketplaceName: String?
   var marketplaceSource: String?
@@ -37,6 +40,10 @@ struct HostPluginTarget: Sendable {
   var unresolvedCursorBundle: URL?
 
   var fileOnly: Bool { HostPluginSpec.usesFileTransaction(agent: agent, scope: scope) }
+
+  static func marketplaceManifest(for agent: AgentID) -> String {
+    agent == .codex ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
+  }
 
   var ownershipScope: [String] {
     [agent.rawValue, claudeScope?.rawValue ?? scope.rawValue]
@@ -166,10 +173,26 @@ struct HostPluginTarget: Sendable {
                 target.bundle = try PathSafety.resolvedChild(
                   base: local.localURL(environment: environment), subpath: resource.path)
               } else {
-                target.bundle = cache.appendingPathComponent(resource.path)
+                let destination = cache.appendingPathComponent(resource.path)
+                target.bundle = destination
                 if environment.offline, target.marketplaceName != nil {
                   target.marketplaceSource = cache.path
                   target.gitMarketplaceOrigin = context.gitOrigin
+                }
+                if environment.offline, !target.fileOnly, component.pin != nil {
+                  let files = FileManager.default
+                  let needsManifest =
+                    target.marketplaceName != nil
+                    && !files.fileExists(
+                      atPath: cache.appendingPathComponent(marketplaceManifest(for: agent)).path)
+                  if needsManifest || !files.fileExists(atPath: destination.path) {
+                    do {
+                      target.pendingBundleDigest = try HostPluginExecutor.declaredBundleDigest(
+                        bundle)
+                    } catch CoreError.unsupported(let reason) {
+                      target.issue = (.unsupported, reason)
+                    }
+                  }
                 }
               }
               if agent == .antigravity, scope == .user {
@@ -508,9 +531,7 @@ struct HostPluginTarget: Sendable {
             id: id, bundle: bundle, antigravityUserBundlePath: scope == .user ? real : nil,
             manifestDisabled: disabled)
         }
-        let manifest =
-          agent == .codex
-          ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
+        let manifest = marketplaceManifest(for: agent)
         for directory in discovery.path == sourceRoot.path ? [sourceRoot] : [discovery, sourceRoot]
         {
           guard let catalog = try HostMarketplace.read(at: directory, manifest: manifest) else {

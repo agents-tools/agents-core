@@ -44,7 +44,9 @@ extension Expansion {
             let pinKey = spec.agents.map(componentKey.forHost).first {
               linking.directPins[$0] != nil
             }
-            if linking.store.environment.offline, address.source?.kind == .git {
+            if linking.inspectingHostPlugins, linking.store.environment.offline,
+              address.source?.kind == .git
+            {
               view = try selectedView(address, key: nil)
             } else if pinKey == nil,
               let selected = try linking.view(address, pin: choices[address.id])
