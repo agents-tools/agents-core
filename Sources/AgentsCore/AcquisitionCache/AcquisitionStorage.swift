@@ -109,6 +109,57 @@ extension AcquisitionCache {
     return try withExtendedLifetime(lease) { try body(verified(entry)) }
   }
 
+  /// Borrows an immutable public source tree until the callback returns.
+  /// Only unbound, public acquisition inputs are eligible for this store.
+  package func withPublicBundle<T>(
+    at source: URL, now: Date = Date(),
+    _ body: (URL) throws -> T
+  ) throws -> T {
+    let origin = try DirectoryHandle(at: source)
+    let filter = try BundleTreeFilter(at: source)
+    let tree = try HostPluginBundleTree.measure(origin, filter: filter)
+    let key = tree.digest
+    let (url, lease) = try withRoot(mutate: true) { root -> (URL, Lease) in
+      guard let root else { throw AcquisitionCacheError.rootChanged }
+      let parent = try directory(AcquisitionCacheStore.bundles.rawValue, in: root, create: true)!
+      guard let permissions = try parent.info("."), permissions.st_mode & 0o7777 == 0o700,
+        !PathSafety.isContained(
+          parent.url.resolvingSymlinksInPath(), in: source.resolvingSymlinksInPath())
+      else { throw AcquisitionCacheError.invalidEntry }
+      if try parent.info(key) == nil {
+        let writer = try entryLease(.bundles, key: key, root: root, create: true, exclusive: true)
+        try withExtendedLifetime(writer) {
+          let record = Record(
+            store: .bundles, key: key, object: key, digest: key,
+            size: tree.bytes, metadata: Data(), publication: UUID(), created: now)
+          _ = try parent.publishDirectory(
+            named: key, beforeCommit: { try requireRootIdentity(root) }
+          ) { staging in
+            let payload = try staging.makeDirectory(Self.payload, syncParent: false)
+            for name in try origin.names(maximumCount: 100_000)
+            where !filter.excludes(name, prefix: "") {
+              try payload.copy(
+                name, from: origin, named: name, syncParent: false, readOnlyFiles: true,
+                bundleFilter: filter)
+            }
+            guard try HostPluginBundleTree.measure(payload).digest == key else {
+              throw AcquisitionCacheError.invalidEntry
+            }
+            try payload.sync()
+            try staging.write(Self.manifest, data: Self.encode(record), syncParent: false)
+          }
+        }
+      }
+      let reader = try entryLease(.bundles, key: key, root: root, create: false, exclusive: false)
+      guard let winner = try entry(.bundles, key: key, in: parent) else {
+        throw AcquisitionCacheError.invalidEntry
+      }
+      try touch(winner, now: now)
+      return (winner.directory.url.appendingPathComponent(Self.payload), reader)
+    }
+    return try withExtendedLifetime(lease) { try body(url) }
+  }
+
   private func touch(_ entry: Entry, now: Date) throws {
     let access = Access(generation: UUID(), time: max(now, entry.summary.lastUsed))
     try entry.directory.replaceFile(
@@ -130,7 +181,8 @@ extension AcquisitionCache {
     metadata: Data = Data(), condition: WriteCondition = .absent, now: Date = Date(),
     totalLimit: Int64? = nil
   ) throws -> Bool {
-    try withRoot(mutate: true) { root in
+    guard store != .bundles else { throw AcquisitionCacheError.invalidEntry }
+    return try withRoot(mutate: true) { root in
       guard let root else { throw AcquisitionCacheError.rootChanged }
       try Self.requireKey(key)
       let parent = try directory(store.rawValue, in: root, create: true)!
@@ -257,7 +309,9 @@ extension AcquisitionCache {
             guard let parent = try directory(path, in: root),
               let entry = try entry(candidate.store, key: candidate.id, in: parent),
               entry.summary == candidate,
-              preview.cutoff.map({ candidate.lastUsed < $0 && candidate.store == .git }) ?? true
+              preview.cutoff.map({
+                candidate.lastUsed < $0 && (candidate.store == .git || candidate.store == .bundles)
+              }) ?? true
             else {
               skipped.append(candidate)
               continue
@@ -341,8 +395,9 @@ extension AcquisitionCache {
       try directory.info(Self.access) == nil
       ? Access(generation: record.publication, time: record.created)
       : Self.decode(Access.self, in: directory, named: Self.access)
-    let files = try members(directory)
-    guard let payload = files.stats[Self.payload], payload.st_size == record.size,
+    let files = try members(directory, record: record)
+    guard let payload = files.stats[Self.payload],
+      store == .bundles || payload.st_size == record.size,
       files.stats[Self.manifest] != nil
     else { throw AcquisitionCacheError.invalidEntry }
     let summary = AcquisitionCacheEntry(
@@ -378,7 +433,7 @@ extension AcquisitionCache {
     var files: [String: AcquisitionFileGeneration] = [:]
     var bytes: Int64 = 0
     if let entry = try directory(name + ".entry", in: trash) {
-      let remaining = try members(entry)
+      let remaining = try members(entry, record: receipt.record, disposing: true)
       guard remaining.identities.allSatisfy({ receipt.identities[$0.key] == $0.value }) else {
         throw AcquisitionCacheError.invalidEntry
       }
@@ -426,6 +481,13 @@ extension AcquisitionCache {
           FileObjectIdentity(info) == expected.identities[file],
           try entry.objectIdentity == expected.identities["."]
         else { throw AcquisitionCacheError.invalidEntry }
+        if expected.store == .bundles && file == Self.payload {
+          let tree = try entry.child(file, matching: info)
+          let size = try HostPluginBundleTree.measure(tree, disposing: true).bytes
+          try entry.remove(file, identity: FileObjectIdentity(info))
+          reclaimed += Int64(size)
+          continue
+        }
         guard unlinkat(entry.descriptor, file, 0) == 0 else {
           throw FileSystem.posixError(
             errno, at: entry.url.appendingPathComponent(file),
@@ -443,16 +505,33 @@ extension AcquisitionCache {
     try trash.remove(name + ".json", identity: expected.identities["receipt"])
   }
 
-  private func members(_ directory: DirectoryHandle) throws -> (
-    stats: [String: stat], identities: [String: FileObjectIdentity], bytes: Int64
-  ) {
+  private func members(_ directory: DirectoryHandle, record: Record, disposing: Bool = false) throws
+    -> (
+      stats: [String: stat], identities: [String: FileObjectIdentity], bytes: Int64
+    )
+  {
     var stats: [String: stat] = [:]
     var identities = [".": try directory.objectIdentity]
     var bytes: Int64 = 0
     for name in try directory.names() {
-      guard Self.typedFiles.contains(name),
-        let info = try directory.info(name), Self.owned(info, kind: S_IFREG), info.st_size >= 0
-      else { throw AcquisitionCacheError.invalidEntry }
+      guard Self.typedFiles.contains(name), let info = try directory.info(name) else {
+        throw AcquisitionCacheError.invalidEntry
+      }
+      if name == Self.payload && record.store == .bundles {
+        guard Self.owned(info, kind: S_IFDIR) else { throw AcquisitionCacheError.invalidEntry }
+        let tree = try HostPluginBundleTree.measure(
+          directory.child(name, matching: info), disposing: disposing)
+        guard disposing || (tree.digest == record.key && tree.bytes == record.size) else {
+          throw AcquisitionCacheError.invalidEntry
+        }
+        stats[name] = info
+        identities[name] = FileObjectIdentity(info)
+        bytes += Int64(tree.bytes)
+        continue
+      }
+      guard Self.owned(info, kind: S_IFREG), info.st_size >= 0 else {
+        throw AcquisitionCacheError.invalidEntry
+      }
       if name != Self.payload, info.st_size > Self.recordLimit {
         throw AcquisitionCacheError.invalidEntry
       }
@@ -674,6 +753,11 @@ extension AcquisitionCache {
     case .git: limit = record.object.hasPrefix("ref:") ? 1024 : GitAcquisition.packLimit
     case .http: limit = registryResponseLimit
     case .deployed: limit = deployedFileLimit
+    case .bundles:
+      guard record.digest == key, record.object == key else {
+        throw AcquisitionCacheError.invalidEntry
+      }
+      limit = Int.max - recordLimit * typedFiles.count
     }
     guard record.store == store, record.key == key, (0...limit).contains(record.size),
       !record.object.isEmpty, record.object.utf8.count <= 256,

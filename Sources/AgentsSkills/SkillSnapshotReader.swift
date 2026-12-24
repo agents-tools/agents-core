@@ -14,6 +14,12 @@ package struct SnapshotSkill: Equatable, Sendable {
 }
 
 package enum SkillSnapshotReader {
+  package static func localNames(at root: URL, subpath: String?) throws -> [String] {
+    var options = DiscoveryOptions(fullDepth: true)
+    options.strict = true
+    return try Discovery.discover(in: root, subpath: subpath, options: options).map { $0.name }
+  }
+
   package static func manifestName(_ bytes: Data, path: String) throws -> String {
     guard let content = String(data: bytes, encoding: .utf8),
       let skill = try Discovery.parseSkill(

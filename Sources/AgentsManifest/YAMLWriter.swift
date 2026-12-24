@@ -25,6 +25,10 @@ enum YAMLWriter {
     if !value.watch.isEmpty {
       result += "watch: " + flow(YAMLConstruction.strings(value.watch)) + "\n"
     }
+    if !value.profiles.isEmpty { result += namedBlock("profiles", value.profiles) }
+    if !value.disableProfiles.isEmpty {
+      result += "disableProfiles: " + flow(YAMLConstruction.strings(value.disableProfiles)) + "\n"
+    }
     return Array(result.utf8)
   }
 
@@ -62,7 +66,7 @@ enum YAMLWriter {
     case .dictionary(let values):
       return mapping(values.keys.sorted(by: utf8Less).map { ($0, flow(values[$0]!, field: $0)) })
     case .array(let values):
-      if ["sources", "packages", "groups", "overrides", "chatGPT"].contains(field) {
+      if ["sources", "packages", "groups", "profiles", "overrides", "chatGPT"].contains(field) {
         return mapping(
           values.map { value in
             let record = value.record!
@@ -110,7 +114,8 @@ enum YAMLWriter {
       if ["allow", "ask", "deny"].contains(record.kind) {
         pairs.append(("effect", quote(record.kind)))
       }
-      let named = ["sources", "packages", "groups", "overrides", "chatGPT"].contains(field)
+      let named = ["sources", "packages", "groups", "profiles", "overrides", "chatGPT"].contains(
+        field)
       let order = [
         "name", "source", "url", "path", "index", "requirement", "subpath", "select", "exclude",
         "mode", "pluginId", "marketplace", "enabled", "claudeScope", "overrides", "sections",

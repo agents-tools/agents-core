@@ -387,6 +387,34 @@ struct NativeDocumentReconciler: ResourceReconciler {
     }
     var desired = try keyed(desiredItems)
     var prior = try keyed(oldItems)
+    for entry in components {
+      guard case .registration(let path, _) = entry.output.content,
+        let receipt = plan.priorBundles.first(where: { $0.registrationPath == path })
+      else { continue }
+      let identity = try LedgerImpact.identity(
+        ledger.components[entry.contribution.component]!, ledger: ledger, roots: roots)
+      for (field, value) in Self.registrationValues(
+        path, receipt.excluded ? (path as NSString).lastPathComponent : nil)
+      {
+        let key = field + ":" + identity
+        guard prior[key] == nil else { continue }
+        let array = NativeRegion(keys: [field])
+        guard let parent = try document.read(array), case .array(let items) = parent.value else {
+          continue
+        }
+        let matches = items.indices.filter { items[$0] == value }
+        guard matches.count <= 1 else {
+          throw CoreError.invalidState("Ambiguous plugin registration at " + path)
+        }
+        guard let index = matches.first else { continue }
+        let region = NativeRegion(array.steps + [.occurrence(parent.occurrences[index])])
+        prior[key] = .init(
+          key: key, region: region, deployments: [entry.id], bindings: [],
+          symbolic: ledger.components[entry.contribution.component]!.payload, render: { _ in value }
+        )
+        desired[key]?.region = region
+      }
+    }
     let keys = Set(desired.keys).union(prior.keys).sorted()
     let receiptArrays = try store.materializationReceipt(for: target)?.nativeArrays ?? []
     let authority = previous.nativeAuthorities?.first {

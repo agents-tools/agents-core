@@ -237,7 +237,8 @@ struct ProducerPatchInputs {
     organization = try OrganizationPolicySnapshot(store: store, offline: true)
     try organization.admit()
     let document = try DeclarationDocument(
-      bytes: Array(declaration), identity: .init(store.declarationURL.path))
+      bytes: Array(declaration), identity: .init(store.declarationURL.path),
+      role: store.manifestRole)
     declared = try ManifestProjection.declaration(of: document, environment: store.environment)
     var deployedDeclaration = declared
     deployedDeclaration.marketplaceRoots = ledger.marketplaceGraph?.roots.map(\.intent) ?? []

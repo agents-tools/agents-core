@@ -28,7 +28,7 @@ extension ComponentDeclaration {
     }
   }
 
-  var condition: DeclarationCondition? {
+  package var condition: DeclarationCondition? {
     switch self {
     case .plugin(.host(let value)): value.condition
     case .plugin(.components(let value)): value.condition

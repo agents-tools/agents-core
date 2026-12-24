@@ -5,8 +5,12 @@ import Components
 import Foundation
 
 extension SkillOperations {
-  public static func add(_ options: AddOptions) throws -> AddOutcome {
-    try add(options, checkpoint: { _ in })
+  public static func add(_ options: AddOptions, localOverlay: Bool = false) throws -> AddOutcome {
+    try GitAcquisitionCaptures.withCaptures {
+      try add(
+        options, checkpoint: { _ in }, acquisitions: $0,
+        destination: localOverlay ? .localOverlay : .repository)
+    }
   }
 
   package static func add(_ supplied: AddOptions, checkpoint: @escaping (String) throws -> Void)
@@ -19,7 +23,7 @@ extension SkillOperations {
 
   private static func add(
     _ supplied: AddOptions, checkpoint: @escaping (String) throws -> Void,
-    acquisitions: GitAcquisitionCaptures
+    acquisitions: GitAcquisitionCaptures, destination: DeclarationDestination = .repository
   ) throws -> AddOutcome {
     var options = supplied
     let argument = try SourceArgument(options.source)
@@ -30,10 +34,11 @@ extension SkillOperations {
       if !options.skillNames.contains(name) { options.skillNames.append(name) }
     }
     let store = StateStore(scope: options.scope, environment: options.environment)
+    let local = try destination == .localOverlay ? LocalDeclarationEdit(store) : nil
     let organization = try OrganizationPolicySnapshot(store: store)
     let automatic = options.skillNames.isEmpty && !options.all
     let (declaration, digest, ledger, source, id, available, alias) = try store.withReadLock {
-      let declaration = try store.readDeclaration()
+      let declaration = try local.map { try $0.visible($0.plan.local) } ?? store.readDeclaration()
       let digest = try store.declarationDocument(prepared: nil)?.digest ?? "absent"
       let selection = try argument.selection(
         in: declaration, requirement: options.sourceRequirement, path: options.path,
@@ -142,6 +147,25 @@ extension SkillOperations {
             select: options.all ? .all : .names(names), agents: options.agents, mode: options.mode))
       )
     }
+    if let local {
+      next.sourceDeclarations.removeAll {
+        local.plan.external[$0.name] != nil && local.plan.local.sources[$0.name] == nil
+      }
+      if let binding = local.plan.external[alias],
+        !binding.equivalent(to: source, environment: options.environment)
+      {
+        throw CoreError.invalidSource("Cannot replace an inherited source alias.")
+      }
+      try local.publish(next)
+      let result = try UpdateOperations.withDomainUpdate(
+        .restore(.init(kinds: [.skills], names: names)), scope: .project,
+        environment: options.environment
+      ) { try $0.apply() }
+      var outcome = AddOutcome(
+        source: source, sourceID: id, availableSkills: available, installed: result.installedSkills)
+      outcome.editedPath = local.url
+      return outcome
+    }
     let filter = ExecutionFilter(kinds: [.skills], names: names)
     let request: ExecutionIntent =
       automatic
@@ -200,9 +224,33 @@ extension SkillOperations {
   @discardableResult
   public static func remove(
     skillNames: [String], scope: InstallScope = .project, agents: [AgentID]? = nil,
-    environment: RuntimeEnvironment = RuntimeEnvironment()
+    environment: RuntimeEnvironment = RuntimeEnvironment(), localOverlay: Bool = false
   ) throws -> [String] {
     let names = skillNames.map(PathSafety.sanitizeName)
+    if localOverlay {
+      let store = StateStore(scope: scope, environment: environment)
+      let edit = try LocalDeclarationEdit(store)
+      let ledger = try store.withReadLock {
+        try store.readCheckoutState()?.appliedLedger ?? ResolvedLedger()
+      }
+      let selection = ResolvedSelection(
+        .remove(.init(kinds: [.skills], names: names, agents: agents)))
+      var next = try GraphLinkStage.removing(
+        selection, from: edit.visible(edit.plan.local), ledger: ledger, store: store,
+        roots: store.ledgerRoots(recordedIn: ledger), selectedInstructionReferences: nil)
+      next.sourceDeclarations = edit.plan.local.sourceDeclarations
+      next.components.removeAll {
+        if case .skills(_, let s) = $0, case .names(let n) = s.select { return n.isEmpty }
+        return false
+      }
+      guard next != edit.plan.local else { throw CoreError.notFound("No matching local skill.") }
+      try edit.publish(next)
+      _ = try UpdateOperations.withDomainUpdate(
+        .restore(.init(kinds: [.skills], names: names), options: .init(pruneObsolete: true)),
+        scope: scope, environment: environment
+      ) { try $0.apply() }
+      return names.sorted()
+    }
     return try UpdateOperations.withDomainUpdate(
       ExecutionIntent.remove(.init(kinds: [.skills], names: names, agents: agents)),
       scope: scope, environment: environment

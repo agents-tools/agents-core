@@ -18,6 +18,7 @@ package final class FileTransaction {
     var hash: String?
     /// Complete byte-identified subtree content and execute intent, independent of inode copies.
     var objectDigest: String?
+    var bundleDigest: String?
     var executableFlags: [String: Bool]?
     var kind: mode_t?
     var mode: mode_t?
@@ -77,9 +78,11 @@ package final class FileTransaction {
     switch source {
     case .copy(let url):
       if NativeTargetRoute.targetRoute(path)?.isAntigravityLocalPlugin == true {
-        try PathSafety.validateCopyLinks(url)
+        expectation.kind = S_IFDIR
+        expectation.bundleDigest = try HostPluginBundleTree.canonicalDigest(at: url)
+      } else {
+        expectation = try Self.copyExpectation(url, hash: expectedHash, flags: executableFlags)
       }
-      expectation = try Self.copyExpectation(url, hash: expectedHash, flags: executableFlags)
     case .link(let url):
       expectation.linkDestination = Self.linkDestination(
         url, parent: destination.deletingLastPathComponent(), store: store)
@@ -451,6 +454,16 @@ package final class FileTransaction {
   ) {
     let path = try TransactionPaths(store: store).path(
       for: destination, skillInitialization: skillInitialization, installation: skillInstallation)
+    if path == "state/" + StateStore.localDeclarationFileName {
+      let root = store.environment.projectDirectory
+      if try DirectoryHandle(at: root).info(".git") != nil {
+        let checkout = try GitWorktreeResolver(checkoutRoot: root)
+        guard checkout.checkoutRoot == checkout.primaryRoot else {
+          throw CoreError.unsafePath("Write the personal overlay in the primary checkout.")
+        }
+        try checkout.requireUntrackedTarget(".agent/" + StateStore.localDeclarationFileName)
+      }
+    }
     guard path != "state/" + MaterializationReceipts.fileName else {
       throw CoreError.unsafePath("materialization receipts are transaction-owned")
     }
@@ -611,6 +624,13 @@ package final class FileTransaction {
             }
             try session.requirePreimage(index)
             try session.advance(index, to: .skipped)
+          }
+        } else if case .copy(let url) = request.source,
+          NativeTargetRoute.targetRoute(request.path)?.isAntigravityLocalPlugin == true,
+          !request.security.isPrivate
+        {
+          try AcquisitionCache(environment: store.environment).withPublicBundle(at: url) { cached in
+            try session.stage(index, source: .copy(cached), expectation: request.expectation)
           }
         } else if let state = receiptIndices[index] {
           try session.stage(index, source: request.source, expectation: request.expectation) {

@@ -59,6 +59,13 @@ private func runAsync(
 
 private func run(_ arguments: [String], functionalSync: Bool) throws {
   let root = URL(fileURLWithPath: arguments[1])
+  if arguments[2] == "verify-checkout" {
+    let tree = try GitWorktreeResolver(checkoutRoot: root)
+    guard tree.checkoutRoot.path == PathSafety.realPath(root.path),
+      tree.primaryRoot.path == tree.checkoutRoot.path
+    else { exit(EXIT_FAILURE) }
+    return
+  }
   if arguments[2] == "codex-host-sync" {
     let environment = RuntimeEnvironment(
       projectDirectory: root.appendingPathComponent("project"),

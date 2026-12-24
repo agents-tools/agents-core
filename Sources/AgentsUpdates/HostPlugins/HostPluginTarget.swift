@@ -19,6 +19,14 @@ struct HostPluginTarget: Sendable {
   var issue: (HostPluginDrift, String)?
   var revision: String?
   var externalBundle = false
+  var personal = false
+
+  func checkVendorTarget(in store: StateStore) throws {
+    guard personal, !fileOnly, agent == .codex || agent == .claudeCode else { return }
+    let resolver = try GitWorktreeResolver(checkoutRoot: store.environment.projectDirectory)
+    try resolver.requireUntrackedTarget(
+      agent == .codex ? ".codex/config.toml" : ".claude/settings.local.json")
+  }
   var manifestDisabled = false
   var cursorGit: CursorPluginGitSource?
   var unresolvedCursorBundle: URL?
@@ -34,11 +42,25 @@ struct HostPluginTarget: Sendable {
   ]
 
   static func load(
-    scope: InstallScope, agents: [AgentID]?, environment: RuntimeEnvironment
+    scope: InstallScope, agents: [AgentID]?, environment: RuntimeEnvironment, pure: Bool = false
   ) throws -> [Self] {
     let store = StateStore(scope: scope, environment: environment)
-    return try load(
-      declaration: store.loadDeclaration(), scope: scope, agents: agents, environment: environment)
+    return try store.withReadLock {
+      try effective(store: store, agents: agents, pure: pure)
+    }
+  }
+
+  static func effective(store: StateStore, agents: [AgentID]?, pure: Bool) throws -> [Self] {
+    let overlay = try EffectivePlan(store: store, repository: store.readDeclaration(), pure: pure)
+    try overlay.requireValid()
+    var targets = try load(
+      declaration: overlay.effective, ledger: store.readLedger(), store: store, agents: agents)
+    for i in targets.indices {
+      if let index = targets[i].originComponentIndex {
+        targets[i].personal = index >= overlay.repository.components.count
+      }
+    }
+    return targets
   }
 
   static func load(
@@ -65,17 +87,12 @@ struct HostPluginTarget: Sendable {
     var targets = try linkedTargets()
     func linkedTargets() throws -> [Self] {
       let identity = DocumentIdentity(store.declarationURL.path)
-      let bytes =
-        try DeclarationEditPlan.bytes(
-          replacing: Declaration(), with: declaration,
-          in: nil, identity: identity, environment: environment) ?? Array("version: 1\n".utf8)
-      let document = try DeclarationDocument(bytes: bytes, identity: identity)
       let policy = try SourcePolicySnapshot(store: store)
       let impact = try LedgerImpact(
         ledger: ledger, roots: store.ledgerRoots(recordedIn: ledger),
         kinds: [], names: [], updating: false)
       return try ComponentLinker.withLinkedComponents(
-        document: document, store: store,
+        declaration: declaration, identity: identity, role: store.manifestRole, store: store,
         platform: platform, preserving: impact.pins, directPins: impact.directPins,
         retaining: ledger, sourcePolicy: policy.effective, inspectingHostPlugins: true
       ) { graph, _ in
@@ -357,6 +374,10 @@ struct HostPluginTarget: Sendable {
         return target(id: id, marketplaceName: catalog, marketplaceSource: source)
       case .bundle(let alias, let path):
         let source = sources[alias]
+        if environment.localSourcesOnly, alias != ".", source?.kind != .local {
+          return target(
+            issue: (.unsupported, "Offline mode cannot install a remote plugin bundle."))
+        }
         if agent == .cursor, scope == .project {
           guard alias != ".", let source, source.kind == .git else {
             return target(

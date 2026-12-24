@@ -20,6 +20,7 @@ enum FixedNativeTargetRoute: String, Codable, Sendable, CaseIterable {
   case openCodeMCPUserJSONC = "opencode.mcp.user.jsonc"
 
   case cursorSettingsProject = "cursor.settings.project"
+  case claudeSettingsLocal = "claude.settings.local"
   case claudeSettingsProject = "claude.settings.project"
   case claudeSettingsUser = "claude.settings.user"
   case codexHooksProject = "codex.hooks.project"
@@ -58,6 +59,7 @@ enum FixedNativeTargetRoute: String, Codable, Sendable, CaseIterable {
   var metadata: String { root == Self.globalRoot ? Self.metadataRoot : root + "-metadata" }
   var basename: String {
     switch self {
+    case .claudeSettingsLocal: "settings.local.json"
     case .claudeSettingsProject, .claudeSettingsUser, .cursorSettingsProject: "settings.json"
     case .codexHooksProject, .codexHooksUser, .cursorHooksProject, .cursorHooksUser: "hooks.json"
     case .antigravityHooksProject, .antigravityHooksUser: "hooks.json"
@@ -105,7 +107,7 @@ enum FixedNativeTargetRoute: String, Codable, Sendable, CaseIterable {
       return URL(fileURLWithPath: value).standardizedFileURL
     }
     switch self {
-    case .claudeSettingsProject:
+    case .claudeSettingsProject, .claudeSettingsLocal:
       return try Self.absoluteDirectory(environment.projectDirectory).appendingPathComponent(
         ".claude")
     case .claudeSettingsUser:
@@ -275,6 +277,7 @@ package struct NativeTargetRoute: RawRepresentable, Hashable, Codable, Sendable 
   package static let openCodeMCPProjectJSONC = Self(.openCodeMCPProjectJSONC)
   package static let openCodeMCPUserJSON = Self(.openCodeMCPUserJSON)
   package static let openCodeMCPUserJSONC = Self(.openCodeMCPUserJSONC)
+  package static let claudeSettingsLocal = Self(.claudeSettingsLocal)
   package static let claudeSettingsProject = Self(.claudeSettingsProject)
   package static let claudeSettingsUser = Self(.claudeSettingsUser)
   package static let codexHooksProject = Self(.codexHooksProject)

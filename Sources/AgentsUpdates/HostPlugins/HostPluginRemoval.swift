@@ -402,22 +402,8 @@ extension HostPluginRemoval {
     guard let document, let entry = try document.read(.init(keys: key)) else { return settings }
     settings.explicit = try HostPluginDocuments.boolean(
       document.hostValue(key + ["enabled"]))
-    settings.remove(entry, key: key)
-    do {
-      _ = try settings.bytes(in: document)
-    } catch NativeDocumentError.unsupportedEdit(.wouldRewriteUnownedStructure, _, _) {
-      let parent = NativeRegion(keys: ["plugins"])
-      guard let plugins = try document.read(parent),
-        try HostPluginDocuments.fields(plugins.value).keys.map({ $0 }) == [id],
-        plugins.valueRange == nil, plugins.entryRanges == entry.entryRanges
-      else {
-        throw CoreError.unsupported(
-          "The Codex plugin entry cannot be removed without rewriting unrelated settings.")
-      }
-      settings.edits = []
-      settings.changes = []
-      settings.remove(plugins, key: ["plugins"])
-    }
+    let removal = try HostPluginDocuments.codexRemoval(document, id: id, entry: entry)
+    settings.remove(removal.entry, key: removal.key)
     return settings
   }
 
@@ -726,6 +712,28 @@ extension HostPluginRemoval {
         return finish(.unsupported, error.description)
       }
       return finish(.failed, String(describing: error))
+    }
+  }
+}
+
+extension HostPluginDocuments {
+  static func codexRemoval(_ document: NativeDocument, id: String, entry: NativeObservation) throws
+    -> (key: [String], entry: NativeObservation)
+  {
+    let key = ["plugins", id]
+    do {
+      _ = try document.prepare([.remove(region: .init(keys: key), expected: .owned(entry))])
+      return (key, entry)
+    } catch NativeDocumentError.unsupportedEdit(.wouldRewriteUnownedStructure, _, _) {
+      let parent = NativeRegion(keys: ["plugins"])
+      guard let plugins = try document.read(parent),
+        try fields(plugins.value).keys.map({ $0 }) == [id],
+        plugins.valueRange == nil, plugins.entryRanges == entry.entryRanges
+      else {
+        throw CoreError.unsupported(
+          "The Codex plugin entry cannot be removed without rewriting unrelated settings.")
+      }
+      return (["plugins"], plugins)
     }
   }
 }

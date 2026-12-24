@@ -353,6 +353,9 @@ struct YAMLPatches {
     guard let container = document.locations[pointer] else {
       throw readOnly(pointer, "missing collection")
     }
+    if pointer == "/disableProfiles", container.items?.count == 1 {
+      return try set(pointer, nil)
+    }
     let children = try children(pointer)
     guard children.indices.contains(index) else { throw readOnly(pointer, "missing occurrence") }
     return try removeEntry(children[index], container: container, retainComments: retainComments)
@@ -526,7 +529,7 @@ struct YAMLPatches {
     return parts.last ?? ""
   }
   private func isNamed(_ pointer: String) -> Bool {
-    ["sources", "packages", "groups", "overrides", "chatGPT"].contains(field(pointer))
+    ["sources", "packages", "groups", "profiles", "overrides", "chatGPT"].contains(field(pointer))
   }
   private func yamlKey(_ field: String, parent: String) -> String {
     if field == "chatGPT" { return "chatgpt" }

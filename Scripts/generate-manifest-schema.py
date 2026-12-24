@@ -103,10 +103,15 @@ def emit(value, definitions, *, root=False):
         bounds = (', minimum: ' + minimum if minimum is not None else '') + ', maximum: ' + maximum
         return '.array(' + emit(value['items'], definitions) + bounds + ')'
     if kind == 'object':
-        allow({'type', 'properties', 'required', 'additionalProperties', 'maxProperties'})
+        allow({'type', 'properties', 'required', 'additionalProperties', 'minProperties', 'maxProperties'})
         maximum = integer(value['maxProperties'], 'maxProperties', 0) if 'maxProperties' in value else 'nil'
+        minimum = integer(value.get('minProperties', 0), 'minProperties', 0)
+        if maximum != 'nil' and int(minimum) > int(maximum):
+            raise ValueError('minProperties cannot exceed maxProperties')
         additional = value.get('additionalProperties')
         if isinstance(additional, dict):
+            if 'minProperties' in value:
+                raise ValueError('minProperties requires fixed fields')
             if 'properties' in value or 'required' in value:
                 raise ValueError('dictionary shapes cannot also declare fixed fields or required keys')
             return '.dictionary(' + emit(additional, definitions) + ', maximum: ' + maximum + ')'
@@ -121,7 +126,7 @@ def emit(value, definitions, *, root=False):
             raise ValueError('required must contain unique declared field names')
         fields = ', '.join(q(k) + ': ' + emit(v, definitions) for k, v in properties.items())
         return ('.object([' + (fields or ':') + '], required: [' + ', '.join(q(x) for x in required)
-                + '], maximum: ' + maximum + ')')
+                + ']' + (', minimum: ' + minimum if minimum != '0' else '') + ', maximum: ' + maximum + ')')
     raise ValueError('unsupported field shape: ' + str(kind))
 
 
@@ -171,6 +176,8 @@ def field_help(value, level=3):
     if value.get('examples'):
         text += 'Examples: ' + examples(value) + '\n\n'
     if 'properties' in value:
+        if 'minProperties' in value:
+            text += f"Minimum number of fields is {value['minProperties']}.\n\n"
         if 'maxProperties' in value:
             text += describe(value) + '\n\n'
         text += '| Field | Required | Shape | Description |\n| --- | --- | --- | --- |\n'

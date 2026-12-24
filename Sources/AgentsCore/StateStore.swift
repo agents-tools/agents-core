@@ -20,6 +20,9 @@ public struct StateStore: Sendable {
     return base.resolvingSymlinksInPath().appendingPathComponent(directory.lastPathComponent)
   }
   public var declarationURL: URL { directory.appendingPathComponent(Self.declarationFileName) }
+  public var localDeclarationURL: URL {
+    directory.appendingPathComponent(Self.localDeclarationFileName)
+  }
   public var resolvedURL: URL { directory.appendingPathComponent(Self.resolvedFileName) }
   public var watchURL: URL { directory.appendingPathComponent(Self.watchFileName) }
   public var installedStateURL: URL { cacheDirectory.appendingPathComponent("installed.json") }
@@ -44,13 +47,15 @@ public struct StateStore: Sendable {
   public var cacheDirectory: URL { directory.appendingPathComponent("cache") }
 
   package static let declarationFileName = "agents.yaml"
+  package static let localDeclarationFileName = "agents.local.yaml"
   package static let resolvedFileName = "agents.resolved"
   package static let watchFileName = "agents.watch"
   /// The scope files a state transaction may replace.
   package static let marketplaceDirectoryFileName = "marketplaces.yaml"
   package static let sourcePolicyFileName = "source-policy.yaml"
   package static let stateFileNames: Set<String> = [
-    declarationFileName, resolvedFileName, watchFileName, MaterializationReceipts.fileName,
+    declarationFileName, localDeclarationFileName, resolvedFileName, watchFileName,
+    MaterializationReceipts.fileName,
   ]
 
   /// The declaration's bytes, or nil when the scope has no declaration and no lock or watch

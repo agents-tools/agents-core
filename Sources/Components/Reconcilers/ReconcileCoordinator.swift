@@ -95,6 +95,9 @@ package final class ReconcileCoordinator: PreparedEvidence {
   package private(set) var ledger: ResolvedLedger
   package internal(set) var changes: [AggregatedChange] = []
   package internal(set) var fingerprints: [String] = []
+  let priorBundles: [CheckoutBundleReceipt]
+  package internal(set) var currentBundles = [String: CheckoutBundleReceipt]()
+  package var supplementalChanges = false
   var antigravityConflicts: [String] = []
   private(set) var orphanIDs = Set<String>()
   private var priorArtifacts = [String: ReplayedArtifact]()
@@ -155,8 +158,9 @@ package final class ReconcileCoordinator: PreparedEvidence {
     prune: Bool = true,
     agents: Set<AgentID>? = nil, hostAgents: Set<AgentID>? = nil, lockMissing: Bool = false,
     legacy: [SkillLinkAudit.Finding] = [],
-    priorOrphans: [DriftedOrphanRecord] = []
+    priorOrphans: [DriftedOrphanRecord] = [], priorBundles: [CheckoutBundleReceipt] = []
   ) throws {
+    self.priorBundles = priorBundles
     self.ledger = ledger
     self.store = store
     self.roots = roots
@@ -736,7 +740,8 @@ extension ReconcileCoordinator {
               try document.read(.init(keys: ["permissions", $0.0]))?.value == $0.1
             }
           case .nativePlugin(_, let resource, _):
-            let observed = try LedgerResources.capture(url, embed: false, limits: .standard)
+            let observed = try LedgerResources.capture(
+              url, embed: false, limits: .standard, filter: .init())
             matches =
               observed.hash == ledger.resources[resource]?.hash
               && observed.entries.map(\.executable)
@@ -836,5 +841,51 @@ extension ReconcileCoordinator {
         "unverified", "managed target could not be verified; inspect ownership, format and access"
       )
     }
+  }
+}
+
+extension ReconcileCoordinator {
+  /// Compose sibling document keys with the already prepared native write.
+  package func editSettings(_ url: URL, transform: (Data?) throws -> Data?) throws {
+    let capture = try TargetPrecondition.readingFile(url)
+    let path = url.path
+    let before: Data?
+    if case .data(let bytes) = writes[path] {
+      before = bytes
+    } else if deletes.contains(path) {
+      before = nil
+    } else {
+      before = capture.bytes
+    }
+    guard let after = try transform(before), after != before else { return }
+    guard !changes.contains(where: { $0.url.path == path && $0.privateMaterialization }) else {
+      throw CoreError.invalidState("Cannot combine plugin settings with private materialization.")
+    }
+    targets[path] = capture.evidence
+    deletes.remove(path)
+    writes[path] = .data(after)
+    supplementalChanges = true
+    fingerprints.append(try capture.evidence.displayEvidence(includeContent: false))
+    fingerprints.append(FileHash.sha256Hex(data: after))
+  }
+
+  package func retireBundle(_ receipt: CheckoutBundleReceipt) throws -> Bool {
+    let url = URL(fileURLWithPath: receipt.destinationPath)
+    let target = try HostPluginConfigurationRoute.plannedAntigravityBundleURL(
+      id: url.lastPathComponent, store: store)
+    guard target.path == receipt.destinationPath,
+      receipt.registrationPath == HostPluginConfigurationRoute.antigravityLocalPluginsPath + "/"
+        + url.lastPathComponent
+    else { throw CoreError.unsafePath("Invalid bundle receipt destination.") }
+    let capture = try TargetPrecondition(target)
+    targets[target.path] = capture
+    fingerprints.append(try capture.displayEvidence(includeContent: false))
+    guard capture.exists else { return true }
+    guard !capture.isSymbolicLink,
+      (try? HostPluginBundleTree.installedDigest(at: target)) == receipt.bundleDigest
+    else { return false }
+    deletes.insert(target.path)
+    supplementalChanges = true
+    return true
   }
 }

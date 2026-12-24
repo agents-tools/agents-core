@@ -4,6 +4,7 @@ public enum AcquisitionCacheStore: String, CaseIterable, Codable, Sendable {
   case git
   case http
   case deployed
+  case bundles
 }
 
 public enum AcquisitionCacheMaintenance: Equatable, Sendable {
@@ -112,7 +113,7 @@ public struct AcquisitionCache: Sendable {
       let scan = try inventory(directory)
       let candidates = scan.report.entries.filter { entry in
         guard let cutoff else { return true }
-        return entry.store == .git
+        return (entry.store == .git || entry.store == .bundles)
           && (entry.pendingDisposal || (!entry.isGitObservation && entry.lastUsed < cutoff))
       }
       return AcquisitionCachePreview(

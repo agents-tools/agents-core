@@ -13,6 +13,8 @@ enum IRTree {
       "uses": .array(ir.uses.map(DeclarationValue.record)),
       "exports": YAMLConstruction.strings(ir.exports),
       "watch": YAMLConstruction.strings(ir.watch),
+      "profiles": .array(ir.profiles.map(DeclarationValue.record)),
+      "disableProfiles": YAMLConstruction.strings(ir.disableProfiles),
     ]
     fields["lifecycle"] = ir.lifecycle
     return .record(DeclarationRecord(kind: "declaration", fields: fields))
@@ -31,7 +33,8 @@ enum IRTree {
       defaultAgents: f["defaultAgents"]?.elements.map { $0.map { $0.string! } },
       exports: strings("exports"), sources: records("sources"), components: records("components"),
       groups: records("groups"), uses: records("uses"), watch: strings("watch"),
-      packages: records("packages"), lifecycle: f["lifecycle"])
+      packages: records("packages"), lifecycle: f["lifecycle"], profiles: records("profiles"),
+      disableProfiles: strings("disableProfiles"))
   }
   static func segments(_ pointer: String) -> [String] {
     guard !pointer.isEmpty else { return [] }
@@ -150,6 +153,13 @@ struct IRDiff {
       return
     }
     if try equal(old, new) { return }
+    // A single when mapping and a sequence share the same semantic array.
+    if pointer.hasPrefix("/profiles/"), pointer.hasSuffix("/when"),
+      IRTree.segments(pointer).count == 3
+    {
+      edits.append(.set(pointer, new))
+      return
+    }
     switch (old, new) {
     case (.record(let a), .record(let b))
     where a.kind == "package" && b.kind == "package"

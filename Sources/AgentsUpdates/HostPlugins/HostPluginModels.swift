@@ -148,6 +148,7 @@ public struct HostPluginAddRequest: Equatable, Sendable {
 }
 
 public struct HostPluginAddResult: Equatable, Sendable {
+  public internal(set) var editedPath: URL?
   public let declaration: HostPluginSpec
   public let declarationAction: HostPluginDeclarationAction
   public let applied: Bool
@@ -197,6 +198,7 @@ public struct HostPluginRemoveRequest: Equatable, Sendable {
 }
 
 public struct HostPluginRemoveResult: Equatable, Sendable {
+  public internal(set) var editedPath: URL?
   public let declaration: HostPluginSpec
   public let removedAgents: [AgentID]
   public let remainingDeclaration: HostPluginSpec?

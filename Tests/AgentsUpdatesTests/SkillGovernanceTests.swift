@@ -336,7 +336,9 @@ extension SkillGovernanceTests {
       path: cached.appendingPathComponent("skills/old"), name: "old", description: "Cached")
     try fixture.skill(
       path: bundle.appendingPathComponent("skills/fresh"), name: "fresh", description: "Live")
-    try fixture.writeClaudeRows([fixture.claudeRow(.user, installed: cached, version: "1")])
+    try fixture.writeClaudeRows([
+      fixture.claudeRow(.user, installed: kind == "directory" ? bundle : cached, version: "1")
+    ])
     let standalone = fixture.project.appendingPathComponent(".claude/skills/fresh")
     try fixture.skill(path: standalone, name: "live:fresh", description: "Standalone")
     let report = try SkillGovernance.inspect(

@@ -3,6 +3,8 @@ import Foundation
 
 /// A fully admitted, schema-checked and domain-valid immutable YAML declaration snapshot.
 public struct DeclarationDocument: Sendable {
+  public let role: ManifestRole
+  package let externalSources: [String: SourceDeclaration]
   public let declaration: DeclarationIR
   public let diagnostics: [ManifestDiagnostic]
   public let sourceMap: DeclarationSourceMap
@@ -15,16 +17,24 @@ public struct DeclarationDocument: Sendable {
   let defaulted: Set<String>
   let comments: [Range<Int>]
 
-  public init(bytes: [UInt8], identity: DocumentIdentity) throws {
-    try self.init(bytes: bytes, identity: identity, validateDomain: true)
+  public init(
+    bytes: [UInt8], identity: DocumentIdentity, role: ManifestRole = .repository,
+    externalSources: [String: SourceDeclaration] = [:]
+  ) throws {
+    try self.init(
+      bytes: bytes, identity: identity, role: role, externalSources: externalSources,
+      validateDomain: true)
   }
 
   /// Private drafts remain parser/schema/budget checked; only the edit composer can construct
   /// them, and it validates the complete final domain before any bytes leave preparation.
   init(
-    bytes: [UInt8], identity: DocumentIdentity, validateDomain: Bool,
+    bytes: [UInt8], identity: DocumentIdentity, role: ManifestRole = .repository,
+    externalSources: [String: SourceDeclaration] = [:], validateDomain: Bool,
     observe: ((FrontEndStage, FrontEndMetrics) -> Void)? = nil
   ) throws {
+    self.role = role
+    self.externalSources = role == .localOverlay ? externalSources : [:]
     source = SourceText(Array(bytes.prefix(ManifestLimits.Input.bytes + 1)), identity: identity)
     let parsed = try YAMLParser.parse(source, observe: observe)
     let validation = YAMLValidation(source: source)
@@ -32,7 +42,7 @@ public struct DeclarationDocument: Sendable {
       throw ManifestFailure(failure.diagnostics, metrics: parsed.metrics, stage: .decoding)
     }
     observe?(.lowering, parsed.metrics)
-    let projection = YAMLProjection(source: source)
+    let projection = YAMLProjection(source: source, role: role)
     declaration = try projection.declaration(parsed.root)
     try validateIRBudget(IRTree.root(declaration), source: source)
     observe?(.domain, parsed.metrics)
@@ -40,7 +50,11 @@ public struct DeclarationDocument: Sendable {
     if validateDomain {
       do {
         diagnostics = try YAMLDomainValidation(
-          declaration: declaration, source: source, locations: projection.locations
+          declaration: declaration, source: source, locations: projection.locations, role: role,
+          inherited: Dictionary(
+            uniqueKeysWithValues: self.externalSources.map {
+              ($0.key, YAMLConstruction.source(.init(name: $0.key, source: $0.value)))
+            })
         ).validate()
       } catch let failure as ManifestFailure {
         throw ManifestFailure(failure.diagnostics[0], metrics: parsed.metrics, stage: .domain)

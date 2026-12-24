@@ -579,22 +579,24 @@ checkout, including active exported groups from local producers. Stored bundle
 exports come from a verified snapshot. Existing registrations are
 reconciled against the host marketplace origin or registered project bundle
 path. Conflicting enablement declarations for one host, scope and plugin ID
-are surfaced before execution. Freshness of vendor-managed installations is
-checked when the declaration requests enablement:
+are surfaced before execution. Installed user copies
+refresh even when disabled. Cursor user disablement removes the copy.
+Offline preview and sync allow local registrations, directory-based installs
+and settings changes. A remote installation or marketplace registration
+receives an offline diagnostic.
 
 - Antigravity user registrations that point directly to the declared directory
   are live. Conventional user copies and single-version Codex user caches are
   compared with their declared bundles by entry names, types, file bytes, and
-  executable bits. Internal symbolic links are expanded for this comparison;
-  escaping, dangling, and cyclic links in a declared copy source are rejected.
+  executable bits. Internal symbolic links are expanded for this comparison.
   Codex project sync does not refresh user caches.
-- For source-backed Claude Code bundles in directory marketplaces, freshness
-  uses the source plugin manifest version, falling back to the marketplace
-  entry's version. A same-version directory plugin is live even when its skill
-  files change. If neither declares a version and the marketplace has a
-  resolvable Git `HEAD`, freshness compares that commit with the selected
-  installation row's `gitCommitSha` or its 12-character commit version.
-  Installation matching uses the exact scope and project.
+- Claude Code directory installations must match a unique row for the selected
+  scope and project. A matching physical path is live. For copies, a version
+  mismatch triggers refresh and a matching version still requires matching
+  tree content. An unavailable installation path falls back to the version or,
+  for versionless plugins, the marketplace commit. Sync runs the scoped update
+  command and checks the result. If drift persists, it reports how to recover
+  while preserving stored options and secrets.
 
 Antigravity project discovery only admits bundles that resolve inside the
 project. Sync registers in-project bundles by relative path and copies

@@ -182,16 +182,15 @@ package struct SourceCatalog: Sendable {
           sources: [alias: source], components: component.map { [$0] } ?? [],
           uses: use.map { [$0] } ?? [])
         let identity = DocumentIdentity("catalog/agents.yaml")
-        let bytes =
-          try DeclarationEditPlan.bytes(
-            replacing: Declaration(), with: declaration, in: nil, identity: identity,
-            environment: store.environment) ?? Array("version: 1\n".utf8)
+        let document = try ComponentLinker.linkingDocument(
+          for: declaration, identity: identity, store: store, role: store.manifestRole)
         let linker = Linking(
-          document: try DeclarationDocument(bytes: bytes, identity: identity), store: store,
+          document: document, store: store,
           platform: platform, session: session, directPins: [:], retainedLedger: nil,
           organization: organization, admitOrganization: admitOrganization, budget: budget
         )
-        return try linker.solve(preserving: view.pin.map { [view.snapshot.source: $0] } ?? [:])
+        return try linker.solve(
+          preserving: view.pin.map { [view.snapshot.source: $0] } ?? [:], projected: declaration)
       }
       func resolved(
         _ unit: Unit, component: ComponentDeclaration? = nil, use: GroupUseDeclaration? = nil,
@@ -410,11 +409,8 @@ extension SourceCatalog {
         .skills(source: alias, .init(select: .names([skill.name])))
       ])
     let identity = DocumentIdentity("catalog/agents.yaml")
-    let bytes =
-      try DeclarationEditPlan.bytes(
-        replacing: Declaration(), with: declaration,
-        in: nil, identity: identity, environment: store.environment) ?? Array("version: 1\n".utf8)
-    let document = try DeclarationDocument(bytes: bytes, identity: identity)
+    let document = try ComponentLinker.linkingDocument(
+      for: declaration, identity: identity, store: store, role: store.manifestRole)
     let root = store.scope == .user ? store.directory : store.environment.projectDirectory
     let consumer = try SourceSnapshot(
       snapshot: .init(source: "local:" + root.path, revision: "live"),
@@ -427,7 +423,7 @@ extension SourceCatalog {
       declaration: declaration, document: document, view: consumer,
       manifestPath: store.scope == .user ? "agents.yaml" : ".agent/agents.yaml", producer: false,
       importedSources: [alias: view])
-    try budget.manifest(consumer.snapshot, path: context.manifestPath, bytes: bytes.count)
+    try budget.manifest(consumer.snapshot, path: context.manifestPath, bytes: document.bytes.count)
     let linking = Linking(
       document: document, store: store, platform: platform, session: session,
       directPins: [:], retainedLedger: nil, budget: budget)

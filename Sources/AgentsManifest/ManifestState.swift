@@ -5,6 +5,8 @@ import Foundation
 /// declaration rule and publication; this module parses, projects and plans edits. Parse, projection
 /// and edit failures are `ManifestFailure` diagnostics identified by the declaration path.
 extension StateStore {
+  package var manifestRole: ManifestRole { scope == .user ? .user : .repository }
+
   /// The complete declaration, or an empty one when the scope has no state.
   package func readDeclaration(prepared: StatePrecondition? = nil) throws -> Declaration {
     guard let document = try declarationDocument(prepared: prepared) else { return Declaration() }
@@ -24,7 +26,7 @@ extension StateStore {
     do {
       output = try DeclarationEditPlan.bytes(
         replacing: previous, with: next, in: bytes.map(Array.init), identity: declarationIdentity,
-        environment: environment)
+        environment: environment, role: manifestRole)
     } catch let failure as ManifestFailure
       where failure.diagnostics.contains(where: { $0.code == "manifest.edit.baseline" })
     {
@@ -48,7 +50,7 @@ extension StateStore {
 
   package func declarationDocument(prepared: StatePrecondition?) throws -> DeclarationDocument? {
     try declarationBytes(prepared: prepared).map {
-      try DeclarationDocument(bytes: Array($0), identity: declarationIdentity)
+      try DeclarationDocument(bytes: Array($0), identity: declarationIdentity, role: manifestRole)
     }
   }
 }

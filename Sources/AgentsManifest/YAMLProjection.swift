@@ -9,7 +9,11 @@ final class YAMLProjection {
   private var budget = SourceMapBudget()
   private var entryIndexes: [String: Int] = [:]
 
-  init(source: SourceText) { self.source = source }
+  private let role: ManifestRole
+  init(source: SourceText, role: ManifestRole = .repository) {
+    self.source = source
+    self.role = role
+  }
 
   func declaration(_ root: YAMLNode) throws -> DeclarationIR {
     try mark(root, "")
@@ -28,7 +32,11 @@ final class YAMLProjection {
       defaultAgents: defaults.elements.map { $0.map { $0.string! } },
       exports: exports.elements!.map { $0.string! }, sources: sources, components: components,
       groups: groups, uses: uses, watch: watch.elements!.map { $0.string! }, packages: packages,
-      lifecycle: try fields["lifecycle"].map { try plain($0, at: "/lifecycle", lifecycle: true) })
+      lifecycle: try fields["lifecycle"].map { try plain($0, at: "/lifecycle", lifecycle: true) },
+      profiles: try named(fields["profiles"], at: "/profiles", owner: root, role: "profile"),
+      disableProfiles: try field(
+        fields["disableProfiles"], at: "/disableProfiles", owner: root, default: .array([])
+      ).elements!.map { $0.string! })
   }
 
   private func fields(_ node: YAMLNode) -> [String: YAMLNode] {
@@ -154,6 +162,7 @@ final class YAMLProjection {
       defaults = ["agents": .null, "condition": .null, "native": .dictionary([:])]
     }
     switch role == "component" ? kind : role {
+    case "profile": defaults = ["sources": .array([])]
     case "source": defaults = ["subpath": .null, "requirement": .null]
     case "condition": defaults = ["agents": .null, "scopes": .null, "platforms": .null]
     case "group": defaults = ["components": .array([]), "uses": .array([]), "condition": .null]
@@ -184,7 +193,9 @@ final class YAMLProjection {
     case "plugin" where input["pluginId"] != nil || input["mode"]?.text == "host":
       defaults = [
         "mode": .string("host"), "condition": .null, "enabled": .boolean(true),
-        "claudeScope": .null,
+        "claudeScope": (self.role == .localOverlay || pointer.hasPrefix("/profiles/"))
+          && input["agents"]?.items?.contains(where: { $0.text == "claude-code" }) == true
+          ? .string("local") : .null,
       ]
       if input["pluginId"] != nil { defaults["marketplace"] = .null }
     case "plugin":
@@ -207,6 +218,15 @@ final class YAMLProjection {
       let path = pointer + "/" + pointerEscape(field)
       switch name {
       case "condition": output[field] = try .record(record(value, at: path, role: "condition"))
+      case "sources" where role == "profile":
+        output[field] = try .array(
+          named(value, at: path, owner: node, role: "source").map(DeclarationValue.record))
+      case "when" where role == "profile":
+        try mark(value, path)
+        output[field] = try .array(
+          (value.items ?? [value]).enumerated().map {
+            try plain($0.element, at: path + "/" + String($0.offset))
+          })
       case "components":
         output[field] = try .array(
           records(value, at: path, owner: node, role: "component").map(DeclarationValue.record))

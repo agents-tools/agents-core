@@ -221,3 +221,89 @@ import Testing
 
   private func key(_ letter: String) -> String { String(repeating: letter, count: 64) }
 }
+
+extension AcquisitionCacheTests {
+  @Test func bundlePublicationVerifiesCopiesAndRetainsNoDeploymentLinks() async throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let cache = fixtureCache(root)
+    let source = try DirectoryHandle(at: root).makeDirectory("plugin")
+    try source.write("tool", data: Data("run".utf8), mode: 0o755)
+    try source.write(".git", data: Data("ignore".utf8))
+    try source.link("link", destination: "tool")
+    let key = try HostPluginBundleTree.canonicalDigest(at: source.url)
+    let input = source.url
+    let now = Date(timeIntervalSince1970: 123)
+    try await withThrowingTaskGroup(of: String.self) { group in
+      for _ in 0..<4 {
+        group.addTask {
+          try cache.withPublicBundle(at: input, now: now) {
+            try HostPluginBundleTree.canonicalDigest(at: $0)
+          }
+        }
+      }
+      for try await digest in group { #expect(digest == key) }
+    }
+    let review = try cache.preview(.prune(days: 1))
+    #expect(review.candidates.map(\.id) == [key])
+    let owner = try DirectoryHandle(at: cache.root)
+    #expect(try owner.info("bundles")!.st_mode & 0o777 == 0o700)
+    try cache.withPublicBundle(at: input) { url in
+      let tree = try DirectoryHandle(at: url)
+      #expect(try tree.info(".git") == nil)
+      #expect(try tree.readLink("link") == "tool")
+      #expect(try tree.info("tool")!.st_mode & 0o777 == 0o555)
+      #expect(try cache.apply(cache.preview(.clean)).failures.count == 1)
+      try source.copy("copy", from: tree, named: "tool", readOnlyFiles: true)
+    }
+    #expect(try cache.apply(review).skipped.count == 1)
+    #expect(try cache.apply(cache.preview(.clean)).removed.count == 1)
+    #expect(try source.read("copy") == Data("run".utf8))
+    #expect(try cache.inspect().entries.isEmpty)
+  }
+
+  @Test(arguments: ["../outside", "missing", ".", "link"])
+  func bundleRejectsInvalidLinks(_ target: String) throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let source = try DirectoryHandle(at: root).makeDirectory("plugin")
+    try source.link("link", destination: target)
+    #expect(throws: CoreError.self) { try HostPluginBundleTree.canonicalDigest(at: source.url) }
+  }
+}
+
+extension AcquisitionCacheTests {
+  @Test func subpathFreshnessFiltersGitIgnoredAndFinderFiles() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let repo = root.appendingPathComponent("producer")
+    try FixtureGit.initialize(repo)
+    let bundle = repo.appendingPathComponent("plugins/demo")
+    try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+    try Data("node_modules/\n.build/\n".utf8).write(to: repo.appendingPathComponent(".gitignore"))
+    let file = bundle.appendingPathComponent("plugin.json")
+    try Data("{}".utf8).write(to: file)
+    try FixtureGit.run(repo, ["add", "."])
+    try FixtureGit.run(repo, ["commit", "-m", "fixture"])
+    let digest = try HostPluginBundleTree.canonicalDigest(at: bundle)
+    let tree = try #require(try BundleTreeFilter(at: bundle).cleanTree)
+    try Data().write(to: repo.appendingPathComponent("outside"))
+    for name in ["node_modules", ".build"] {
+      let dir = bundle.appendingPathComponent(name)
+      try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false)
+      try Data().write(to: dir.appendingPathComponent("noise"))
+    }
+    for name in [".DS_Store", "._vendor", "Thumbs.db", "Desktop.ini"] {
+      try Data().write(to: bundle.appendingPathComponent(name))
+    }
+    #expect(try BundleTreeFilter(at: bundle).cleanTree == tree)
+    #expect(try HostPluginBundleTree.canonicalDigest(at: bundle) == digest)
+    try fixtureCache(root).withPublicBundle(at: bundle) { cached in
+      let contents = try FileManager.default.contentsOfDirectory(atPath: cached.path)
+      #expect(contents == ["plugin.json"])
+    }
+    try Data("edited".utf8).write(to: file)
+    #expect(try BundleTreeFilter(at: bundle).cleanTree == nil)
+    #expect(try HostPluginBundleTree.canonicalDigest(at: bundle) != digest)
+  }
+}

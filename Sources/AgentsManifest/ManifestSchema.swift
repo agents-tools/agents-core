@@ -10,6 +10,8 @@ enum ManifestSchema {
       "groups": .dictionary(.named("group"), maximum: 10000),
       "uses": .array(.named("use"), maximum: 10000), "exports": .array(.string, maximum: 10000),
       "lifecycle": .named("lifecycle"), "watch": .array(.string, maximum: 10000),
+      "profiles": .dictionary(.named("profile"), maximum: 10000),
+      "disableProfiles": .array(.string, minimum: 1, maximum: 10000),
     ], required: ["version"], maximum: nil)
   static let definitions: [String: YAMLRule] = [
     "lifecycle": .object(
@@ -261,6 +263,27 @@ enum ManifestSchema {
         "components": .array(.named("component"), maximum: 10000),
         "uses": .array(.named("use"), maximum: 10000), "condition": .named("condition"),
       ], required: [], maximum: nil),
+    "whenLeafClause": .object(
+      [
+        "path": .array(.string, minimum: 1, maximum: 10000),
+        "remote": .array(.string, minimum: 1, maximum: 10000),
+        "has": .array(.string, minimum: 1, maximum: 10000),
+        "hasAll": .array(.string, minimum: 1, maximum: 10000),
+      ], required: [], minimum: 1, maximum: nil),
+    "whenClause": .object(
+      [
+        "path": .array(.string, minimum: 1, maximum: 10000),
+        "remote": .array(.string, minimum: 1, maximum: 10000),
+        "has": .array(.string, minimum: 1, maximum: 10000),
+        "hasAll": .array(.string, minimum: 1, maximum: 10000), "not": .named("whenLeafClause"),
+      ], required: [], minimum: 1, maximum: nil),
+    "profile": .object(
+      [
+        "when": .oneOf([
+          .named("whenClause"), .array(.named("whenClause"), minimum: 1, maximum: 10000),
+        ]), "sources": .dictionary(.named("source"), maximum: 10000),
+        "components": .array(.named("component"), maximum: 10000),
+      ], required: ["when", "components"], maximum: nil),
     "component_plugin": .object(
       [
         "kind": .constant("plugin"), "name": .string, "condition": .named("condition"),

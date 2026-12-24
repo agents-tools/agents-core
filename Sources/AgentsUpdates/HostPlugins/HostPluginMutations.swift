@@ -6,13 +6,21 @@ extension HostPluginExecutor {
   /// Validate the complete candidate before publishing the declaration or running host commands.
   public static func add(
     _ request: HostPluginAddRequest, scope: InstallScope = .project,
-    environment: RuntimeEnvironment = .init(),
+    environment: RuntimeEnvironment = .init(), localOverlay: Bool = false,
     runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
   ) async throws -> HostPluginAddResult {
-    let candidate = try requestedPlugin(request, scope: scope)
+    var candidate = try requestedPlugin(request, scope: scope)
+    if localOverlay && candidate.agents.contains(.claudeCode) {
+      guard candidate.claudeScope != .project else {
+        throw CoreError.invalidState("Use claudeScope: local for personal plugins.")
+      }
+      candidate.claudeScope = .local
+    }
     let store = StateStore(scope: scope, environment: environment)
-    let (baseline, previous) = try mutationBaseline(store, apply: request.apply)
-    let evidence = try baseline.evidence(for: store.declarationURL)
+    let local = try localOverlay ? LocalDeclarationEdit(store) : nil
+    let (baseline, repository) = try mutationBaseline(store, apply: request.apply && !localOverlay)
+    let previous = local?.plan.local ?? repository
+    let evidence = try local?.evidence ?? baseline.evidence(for: store.declarationURL)
     var next = previous
     let index: Int
     let declaration: HostPluginSpec
@@ -40,8 +48,12 @@ extension HostPluginExecutor {
       declaration = candidate
       action = .added
     }
-    _ = try store.planDeclaration(next, replacing: previous, prepared: baseline)
-    let all = try mutationTargets(next, store: store)
+    if let local {
+      try local.publish(next, apply: false)
+    } else {
+      _ = try store.planDeclaration(next, replacing: previous, prepared: baseline)
+    }
+    let all = try mutationTargets(local?.visible(next) ?? next, store: store)
     let selected = all.filter { $0.originComponentIndex == index }
     let locations = HostPluginLocations(environment: environment)
     let previews = try selected.map { target in
@@ -59,6 +71,11 @@ extension HostPluginExecutor {
       if let claudeScope = target.claudeScope {
         try locations.validateClaudeAuthority(claudeScope, scope: scope)
       }
+      if localOverlay && request.sync {
+        var personalTarget = target
+        personalTarget.personal = true
+        try personalTarget.checkVendorTarget(in: store)
+      }
       let preview = try mutationPreview(target, locations: locations)
       if preview.status.drift == .unsupported {
         throw CoreError.unsupported(
@@ -69,14 +86,18 @@ extension HostPluginExecutor {
     func result(_ syncResults: [HostPluginSyncResult], diagnostic: String? = nil)
       -> HostPluginAddResult
     {
-      .init(
+      var result = HostPluginAddResult(
         declaration: declaration, declarationAction: action, applied: request.apply,
         synced: request.sync, expectedTargetCount: request.sync ? declaration.agents.count : 0,
         syncResults: syncResults, diagnostic: diagnostic)
+      result.editedPath = local?.url
+      return result
     }
     guard request.apply else { return result(request.sync ? previews.map(previewResult) : []) }
 
-    if action == .added {
+    if let local {
+      try local.publish(next)
+    } else if action == .added {
       do {
         try store.withLock {
           try publishDeclaration(next, replacing: previous, evidence: evidence, store: store)
@@ -87,9 +108,13 @@ extension HostPluginExecutor {
     }
     guard request.sync else { return result([]) }
 
-    let committedTargets = try mutationTargets(next, store: store)
+    let committedTargets =
+      try localOverlay
+      ? HostPluginTarget.load(scope: scope, agents: declaration.agents, environment: environment)
+        .filter { $0.name == declaration.name && $0.selector == declaration.selector }
+      : mutationTargets(next, store: store).filter { $0.originComponentIndex == index }
     let results = try await synchronize(
-      committedTargets.filter { $0.originComponentIndex == index },
+      committedTargets,
       scope: scope, agents: declaration.agents, environment: environment, runner: runner,
       adding: true)
     return result(
@@ -99,7 +124,7 @@ extension HostPluginExecutor {
   /// Vendor commands run first. File cleanup commits with the declaration and checkout.
   public static func remove(
     _ request: HostPluginRemoveRequest, scope: InstallScope = .project,
-    environment: RuntimeEnvironment = .init(),
+    environment: RuntimeEnvironment = .init(), localOverlay: Bool = false,
     runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
   ) async throws -> HostPluginRemoveResult {
     guard !request.target.isEmpty else { throw CoreError.invalidState("Specify a host plugin.") }
@@ -107,34 +132,88 @@ extension HostPluginExecutor {
       throw CoreError.invalidState("Specify distinct host plugin agents.")
     }
     let store = StateStore(scope: scope, environment: environment)
-    let (baseline, previous) = try mutationBaseline(store, apply: request.apply)
-    let evidence = try baseline.evidence(for: store.declarationURL)
+    let local = try localOverlay ? LocalDeclarationEdit(store) : nil
+    let (baseline, repository) = try mutationBaseline(store, apply: request.apply && !localOverlay)
+    let previous = local?.plan.local ?? repository
+    let evidence = try local?.evidence ?? baseline.evidence(for: store.declarationURL)
     let (index, declaration) = try matchPlugin(request, in: previous, scope: scope)
     let removed = declaration.agents.filter { request.agents?.contains($0) ?? true }
     var remaining = declaration
     remaining.agents.removeAll { removed.contains($0) }
     if !remaining.agents.contains(.claudeCode) { remaining.claudeScope = nil }
-    let remainingDeclaration = remaining.agents.isEmpty ? nil : remaining
+    let disabling = localOverlay && request.cleanup == .disable
+    var disabled = declaration
+    if disabling {
+      disabled.enabled = false
+      disabled.agents = removed
+      if !removed.contains(.claudeCode) { disabled.claudeScope = nil }
+    }
+    let remainingDeclaration = remaining.agents.isEmpty ? (disabling ? disabled : nil) : remaining
     let action: HostPluginDeclarationAction = remainingDeclaration == nil ? .removed : .updated
     var next = previous
     if let remainingDeclaration {
       next.components[index] = .plugin(.host(remainingDeclaration))
+      if disabling && !remaining.agents.isEmpty { next.components.append(.plugin(.host(disabled))) }
     } else {
       next.components.remove(at: index)
     }
-    _ = try store.planDeclaration(next, replacing: previous, prepared: baseline)
+    if let local {
+      try local.publish(next, apply: false)
+    } else {
+      _ = try store.planDeclaration(next, replacing: previous, prepared: baseline)
+    }
     let count = request.cleanup == .unmanage ? 0 : removed.count
     func result(
       _ results: [HostPluginSyncResult], action: HostPluginDeclarationAction,
       diagnostic: String? = nil
     ) -> HostPluginRemoveResult {
-      .init(
+      var result = HostPluginRemoveResult(
         declaration: declaration, removedAgents: removed,
         remainingDeclaration: remainingDeclaration,
         declarationAction: action, cleanup: request.cleanup, applied: request.apply,
         expectedTargetCount: count, hostResults: results, diagnostic: diagnostic)
+      result.editedPath = local?.url
+      return result
     }
 
+    if let local {
+      let targetIndex = disabling && !remaining.agents.isEmpty ? next.components.count - 1 : index
+      let targets = try mutationTargets(local.visible(disabling ? next : previous), store: store)
+        .filter {
+          $0.originComponentIndex == targetIndex && removed.contains($0.agent)
+        }
+      let previews = try targets.map {
+        try previewResult(
+          mutationPreview($0, locations: HostPluginLocations(environment: environment)))
+      }
+      guard request.apply else {
+        return result(request.cleanup == .unmanage ? [] : previews, action: action)
+      }
+      try local.publish(next)
+      if request.cleanup != .unmanage {
+        _ = try UpdateOperations.withDomainUpdate(
+          .restore(
+            .hostPlugins(
+              names: [declaration.name], agents: removed, targetIDs: Set(targets.compactMap(\.id))),
+            options: .init(pruneObsolete: true)), scope: scope, environment: environment
+        ) { try $0.apply() }
+      }
+      return result(
+        request.cleanup == .unmanage
+          ? []
+          : try zip(targets, previews).map { target, before in
+            let status = try mutationPreview(
+              target, locations: HostPluginLocations(environment: environment)
+            ).status
+            return .init(
+              preview: before.preview, status: status,
+              outcome: disabling && status.effectiveEnabled == false
+                ? .disabled
+                : status.installed == false
+                  ? .uninstalled : status == before.status ? .unchanged : .updated,
+              commandsRun: [], diagnostic: nil)
+          }, action: action)
+    }
     var results: [HostPluginSyncResult] = []
     var files: [HostPluginRemoval] = []
     if request.cleanup != .unmanage {

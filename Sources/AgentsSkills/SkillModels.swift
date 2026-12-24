@@ -38,6 +38,7 @@ public struct AddOptions: Sendable {
 }
 
 public struct AddOutcome: Sendable {
+  public package(set) var editedPath: URL?
   public var source: SourceDeclaration
   public var sourceID: String
   public var availableSkills: [Skill]

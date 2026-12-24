@@ -87,7 +87,8 @@ public struct ManifestMigration: Sendable {
       start = range.upperBound
     }
     result += bytes[start...]
-    let document = try DeclarationDocument(bytes: result, identity: identity)
+    let document = try DeclarationDocument(
+      bytes: result, identity: identity, role: scope == .user ? .user : .repository)
     let declaration = try ManifestProjection.declaration(of: document, environment: environment)
     for node in claude {
       guard
@@ -167,6 +168,9 @@ extension YAMLNode {
 
   var pluginCandidates: [YAMLNode] {
     (field("components")?.items ?? [])
+      + (field("profiles")?.pairs ?? []).flatMap {
+        $0.value.field("components")?.items ?? []
+      }
       + (field("groups")?.pairs ?? []).flatMap {
         $0.value.field("components")?.items ?? []
       }

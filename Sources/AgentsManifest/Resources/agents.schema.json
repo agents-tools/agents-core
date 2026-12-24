@@ -81,6 +81,23 @@
       },
       "maxItems": 10000,
       "description": "Source aliases subscribed independently of installations. Names must be unique and refer to declared source aliases. Omission and an empty sequence are equivalent; watch order has set-like semantics."
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      },
+      "maxProperties": 10000,
+      "description": "Named personal profiles in the user declaration. Each inherits user sources and default recipients."
+    },
+    "disableProfiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "maxItems": 10000,
+      "description": "Profile names or * to disable in the local project overlay."
     }
   },
   "required": [
@@ -1858,6 +1875,127 @@
       "required": [],
       "additionalProperties": false,
       "description": "A reusable group of direct components and nested uses. Definition alone does not activate it. Local use cycles are rejected, and unused or inactive contents are still validated."
+    },
+    "whenLeafClause": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "remote": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "has": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "hasAll": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        }
+      },
+      "additionalProperties": false
+    },
+    "whenClause": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "remote": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "has": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "hasAll": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "not": {
+          "$ref": "#/$defs/whenLeafClause"
+        }
+      },
+      "additionalProperties": false
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/whenClause"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/whenClause"
+              },
+              "minItems": 1,
+              "maxItems": 10000
+            }
+          ],
+          "description": "Match any clause. Within each clause all predicates must match."
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/source"
+          },
+          "maxProperties": 10000
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
+          },
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "when",
+        "components"
+      ],
+      "additionalProperties": false
     },
     "component_plugin": {
       "type": "object",

@@ -17,6 +17,7 @@ struct ObservedHostPlugin {
   var ambiguousCache = false
   var hasCodexConfigEntry = false
   var claudeInstallationCount = 0
+  var claudeSelectedInstallPath: URL?
   var claudeInstalledVersion: String?
   var claudeInstalledRowVersion: String?
   var claudeInstalledGitCommitSha: String?
@@ -370,7 +371,12 @@ struct HostPluginLocations: Sendable {
       let configured = try scopes.reversed().lazy.compactMap {
         try HostPluginDocuments.boolean(settings[$0]?[id])
       }.first
-      let installed = selected.contains { $0.path != nil }
+      let directoryRow =
+        selected.count == 1
+        && marketplace(for: id).flatMap {
+          result.claudeMarketplaces[$0]?.kind
+        } == .directory
+      let installed = directoryRow || selected.contains { $0.path != nil }
       let manifest = try (liveBundle ?? locations.first).flatMap {
         try Self.claudeManifest(at: $0)
       }
@@ -378,7 +384,7 @@ struct HostPluginLocations: Sendable {
         try manifest?.hostValue(["name"])?.hostString
         ?? String(id.split(separator: "@").first ?? Substring(id))
       let effective: Bool? =
-        try locations.isEmpty
+        try locations.isEmpty && !directoryRow
         ? nil
         : configured ?? marketplaceDefault(for: id)
           ?? HostPluginDocuments.boolean(manifest?.hostValue(["defaultEnabled"])) ?? true
@@ -391,6 +397,7 @@ struct HostPluginLocations: Sendable {
       result.plugins[id] = .init(
         id: id, name: name, installed: installed, explicit: explicit, effective: effective,
         locations: locations, claudeInstallationCount: selected.count,
+        claudeSelectedInstallPath: selectedRow?.path,
         claudeInstalledVersion: selectedVersion, claudeInstalledRowVersion: selectedRow?.version,
         claudeInstalledGitCommitSha: HostPluginDocuments.claudeCommit(selectedRow?.gitCommitSha),
         claudeDirectoryBundle: liveBundle)

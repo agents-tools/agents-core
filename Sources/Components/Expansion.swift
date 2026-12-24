@@ -226,7 +226,7 @@ final class Expansion {
       guard includes(component) else { continue }
       for resource in component.resources {
         if linking.inspectingHostPlugins,
-          resource.source == "."
+          linking.store.environment.localSourcesOnly || resource.source == "."
             || resource.source.flatMap({ context.declaration.sources[$0] })?.kind == .local
         {
           continue
@@ -787,7 +787,9 @@ final class Expansion {
     return try self.resource(resource.path, in: view, chain: chain)
   }
 
-  func resource(_ resourcePath: String, in view: SourceSnapshot, chain: [SourceSpan]) throws
+  func resource(
+    _ resourcePath: String, in view: SourceSnapshot, chain: [SourceSpan], bundle: Bool = false
+  ) throws
     -> LinkedResource
   {
     let root = try view.directory(requiringContents: false)
@@ -799,11 +801,12 @@ final class Expansion {
       throw LinkError.missing("resource '\(resourcePath)'", chain)
     }
     if directory.boolValue {
-      try view.validateResourceTree(target)
+      let filter = try bundle ? BundleTreeFilter(at: target) : nil
+      try view.validateResourceTree(target, filter: filter)
       return try LinkedResource(
         snapshot: view.snapshot, path: path,
-        hash: "sha256:" + FileHash.folderHash(target),
-        executableFlags: FileHash.executableFlags(target))
+        hash: "sha256:" + FileHash.folderHash(target, filter: filter),
+        executableFlags: FileHash.executableFlags(target, filter: filter))
     }
     let info = try FileManager.default.attributesOfItem(atPath: target.path)
     return try LinkedResource(

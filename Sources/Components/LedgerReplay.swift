@@ -65,6 +65,11 @@ package typealias LedgerRenderer = (
 
 /// A snapshot root is present when the borrowed file retains its locked source coordinates.
 package struct ReplayedResources {
+  package init(files: [String: URL], snapshotRoots: [String: URL]) {
+    self.files = files
+    self.snapshotRoots = snapshotRoots
+  }
+
   package let files: [String: URL]
   package let snapshotRoots: [String: URL]
 }

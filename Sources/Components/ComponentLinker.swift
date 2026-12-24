@@ -5,6 +5,47 @@ import Foundation
 /// Links symbolic declarations to exact, ordered contributions. The caller owns the read lock
 /// and consumes borrowed resources inside `withLinkedComponents`; no state is published here.
 package enum ComponentLinker {
+  /// Build a source map for a typed graph spanning several authoring roots.
+  /// Only the synthetic document needs absolute coordinates. The linker consumes
+  /// the original declaration, including each alias's declaring environment.
+  static func linkingDocument(
+    for declaration: Declaration, identity: DocumentIdentity, store: StateStore, role: ManifestRole
+  ) throws -> DeclarationDocument {
+    let environment = store.environment
+    var syntax = declaration
+    for index in syntax.sourceDeclarations.indices {
+      let source = syntax.sourceDeclarations[index].source
+      guard source.kind == .local, source.environment != nil else { continue }
+      syntax.sourceDeclarations[index].source.location =
+        source.localURL(environment: environment).path
+    }
+    let bytes =
+      try DeclarationEditPlan.bytes(
+        replacing: Declaration(), with: syntax, in: nil, identity: identity,
+        environment: environment, role: role) ?? Array("version: 1\n".utf8)
+    return try DeclarationDocument(bytes: bytes, identity: identity, role: role)
+  }
+
+  package static func withLinkedComponents<T>(
+    declaration: Declaration, identity: DocumentIdentity, role: ManifestRole,
+    store: StateStore, platform: DeclarationPlatform,
+    preserving pins: [String: SourceRevision], directPins: [ComponentKey: SourceRevision],
+    retaining ledger: ResolvedLedger, sourcePolicy: EffectiveSourcePolicy,
+    organization: OrganizationPolicyEvaluator = .init(chains: []),
+    admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
+    acquisitions: GitAcquisitionCaptures? = nil, inspectingHostPlugins: Bool = false,
+    _ body: (LinkedComponents, SourceResolutionSession) throws -> T
+  ) throws -> T {
+    let document = try linkingDocument(
+      for: declaration, identity: identity, store: store, role: role)
+    return try withLinkedComponents(
+      document: document, store: store, platform: platform, preserving: pins,
+      directPins: directPins, retaining: ledger, sourcePolicy: sourcePolicy,
+      organization: organization, admitOrganization: admitOrganization,
+      acquisitions: acquisitions, inspectingHostPlugins: inspectingHostPlugins,
+      projected: declaration, budget: LinkBudget(), body)
+  }
+
   package static func withLinkedComponents<T>(
     document: DeclarationDocument, store: StateStore, platform: DeclarationPlatform,
     preserving pins: [String: SourceRevision] = [:],
@@ -34,6 +75,7 @@ package enum ComponentLinker {
     admitOrganization: @escaping @Sendable ([OrganizationPolicyFinding]) throws -> Void = { _ in },
     stagedLocalSources: [String: URL] = [:], acquisitions: GitAcquisitionCaptures? = nil,
     instructionsOnly: Bool = false, inspectingHostPlugins: Bool = false,
+    projected: Declaration? = nil,
     budget: LinkBudget,
     _ body: (LinkedComponents, SourceResolutionSession) throws -> T
   ) throws -> T {
@@ -55,7 +97,7 @@ package enum ComponentLinker {
         organization: organization, admitOrganization: admitOrganization,
         instructionsOnly: instructionsOnly, budget: budget)
       linker.inspectingHostPlugins = inspectingHostPlugins
-      let graph = try linker.solve(preserving: pins)
+      let graph = try linker.solve(preserving: pins, projected: projected)
       return try body(graph, session)
     }
   }
@@ -191,7 +233,9 @@ final class Linking {
     throw CoreError.invalidState("missing pinned artifact resource for source")
   }
 
-  func solve(preserving pins: [String: SourceRevision]) throws -> LinkedComponents {
+  func solve(preserving pins: [String: SourceRevision], projected: Declaration? = nil) throws
+    -> LinkedComponents
+  {
     try budget.step(document.metrics.evaluationSteps)
     // Recorded commits preserve local Git provenance independently of current working-tree metadata.
     if let ledger = retainedLedger {
@@ -203,8 +247,10 @@ final class Linking {
         }
       }
     }
-    let declaration = try ManifestProjection.declaration(
-      of: document, environment: store.environment)
+    let declaration =
+      try projected
+      ?? ManifestProjection.declaration(
+        of: document, environment: store.environment)
     let packageRoot =
       store.scope == .user ? store.directory : store.environment.projectDirectory
     let root = try SourceSnapshot(
@@ -478,7 +524,7 @@ final class Linking {
       view.snapshot, path: relative, bytes: bytes.count)
     let coordinates = try JSONEncoder().encode([view.snapshot.source, view.discoveryPath, relative])
     let identity = DocumentIdentity("source:" + String(decoding: coordinates, as: UTF8.self))
-    let document = try DeclarationDocument(bytes: Array(bytes), identity: identity)
+    let document = try DeclarationDocument(bytes: Array(bytes), identity: identity, role: .producer)
     let environment = RuntimeEnvironment(
       projectDirectory: view.localEnvironment.map {
         $0.projectDirectory.appendingPathComponent(view.discoveryPath)

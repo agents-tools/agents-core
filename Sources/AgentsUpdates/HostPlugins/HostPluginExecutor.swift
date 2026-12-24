@@ -9,10 +9,11 @@ public enum HostPluginExecutor {
 
   public static func inspect(
     scope: InstallScope = .project, agents: [AgentID]? = nil,
-    environment: RuntimeEnvironment = .init(), includeUnmanaged: Bool = true
+    environment: RuntimeEnvironment = .init(), includeUnmanaged: Bool = true, pure: Bool = false
   ) throws -> [HostPluginStatus] {
     try ScopeAuditOperations.inspectHostPlugins(
-      scope: scope, agents: agents, environment: environment, includeUnmanaged: includeUnmanaged)
+      scope: scope, agents: agents, environment: environment, includeUnmanaged: includeUnmanaged,
+      pure: pure)
   }
 
   static func inspect(observation: ScopeAuditOperations.Observation, inventory: PluginInventory)
@@ -90,22 +91,30 @@ public enum HostPluginExecutor {
 
   public static func preview(
     scope: InstallScope = .project, agents: [AgentID]? = nil,
-    environment: RuntimeEnvironment = .init()
+    offline: Bool = false, pure: Bool = false, environment: RuntimeEnvironment = .init()
   ) throws -> [HostPluginPreview] {
+    var environment = environment
+    environment.localSourcesOnly = offline
     let locations = HostPluginLocations(environment: environment)
-    return try HostPluginTarget.load(scope: scope, agents: agents, environment: environment)
-      .map { plan($0, locations: locations).preview }
+    return try HostPluginTarget.load(
+      scope: scope, agents: agents, environment: environment, pure: pure
+    )
+    .map { plan($0, locations: locations).preview }
   }
 
   /// Cancellation reconciles any in-flight command and returns the targets already attempted.
   public static func sync(
     scope: InstallScope = .project, agents: [AgentID]? = nil, apply: Bool = false,
     vendorOnly: Bool = false,
-    environment: RuntimeEnvironment = .init(),
+    offline: Bool = false, pure: Bool = false, environment: RuntimeEnvironment = .init(),
     runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
   ) async throws -> [HostPluginSyncResult] {
-    let targets = try HostPluginTarget.load(scope: scope, agents: agents, environment: environment)
-      .filter { !vendorOnly || !$0.fileOnly }
+    var environment = environment
+    environment.localSourcesOnly = offline
+    let targets = try HostPluginTarget.load(
+      scope: scope, agents: agents, environment: environment, pure: pure
+    )
+    .filter { !vendorOnly || !$0.fileOnly }
     let locations = HostPluginLocations(environment: environment)
     if !apply {
       return targets.map {
@@ -117,13 +126,13 @@ public enum HostPluginExecutor {
 
     return try await synchronize(
       targets, scope: scope, agents: agents, environment: environment,
-      runner: runner, vendorOnly: vendorOnly)
+      runner: runner, vendorOnly: vendorOnly, pure: pure)
   }
 
   static func synchronize(
     _ targets: [HostPluginTarget], scope: InstallScope, agents: [AgentID]?,
     environment: RuntimeEnvironment, runner: any HostPluginCommandRunner, vendorOnly: Bool = false,
-    adding: Bool = false
+    adding: Bool = false, pure: Bool = false
   ) async throws -> [HostPluginSyncResult] {
     let locations = HostPluginLocations(environment: environment)
     var previews = targets.map { plan($0, locations: locations).preview }
@@ -132,13 +141,15 @@ public enum HostPluginExecutor {
     let retired =
       try !vendorOnly && !adding
       && store.withReadLock {
-        try store.readCheckoutState()?.appliedLedger.components.values.contains { component in
-          component.kind == "plugin" && component.payload.object?["mode"]?.text == "host"
-            && component.recipients.contains {
-              (agents?.contains($0) ?? true)
-                && HostPluginSpec.usesFileTransaction(agent: $0, scope: scope)
-            }
-        } == true
+        let state = try store.readCheckoutState()
+        return (state?.bundles.isEmpty == false && (agents?.contains(.antigravity) ?? true))
+          || state?.appliedLedger.components.values.contains { component in
+            component.kind == "plugin" && component.payload.object?["mode"]?.text == "host"
+              && component.recipients.contains {
+                (agents?.contains($0) ?? true)
+                  && HostPluginSpec.usesFileTransaction(agent: $0, scope: scope)
+              }
+          } == true
       }
     var readbacks: [Int: (status: HostPluginStatus, updated: Bool)] = [:]
     var failure: String?
@@ -147,9 +158,18 @@ public enum HostPluginExecutor {
         failure = previews[invalid].status.diagnostic ?? "Unsupported plugin target."
       } else {
         do {
-          let request = ExecutionIntent.update(
+          var request = ExecutionIntent.update(
             .init(filter: .hostPlugins(names: adding ? targets.map(\.name) : [], agents: agents)),
             options: .init(pruneObsolete: !adding))
+          if adding && targets.allSatisfy(\.personal) {
+            request = .restore(
+              .hostPlugins(
+                names: targets.map(\.name), agents: agents, targetIDs: Set(targets.compactMap(\.id))
+              ),
+              offline: environment.localSourcesOnly, options: .init(pruneObsolete: false))
+          }
+          request.options.offlineHostSync = environment.localSourcesOnly
+          request.options.pure = pure
           // A disabled bundle can be absent from both ledgers but still needs a locked read.
           let routes = try files.flatMap { try targets[$0].fileRoutes() }
           let checkpoint: (String) throws -> Void = { _ in }
@@ -168,9 +188,7 @@ public enum HostPluginExecutor {
             }
             _ = try update.apply()
             guard !files.isEmpty else { return }
-            var committed = try HostPluginTarget.load(
-              declaration: store.readDeclaration(), ledger: store.readLedger(), store: store,
-              agents: agents)
+            var committed = try HostPluginTarget.effective(store: store, agents: agents, pure: pure)
             for index in files {
               let original = targets[index]
               guard
@@ -217,12 +235,44 @@ public enum HostPluginExecutor {
             preview: preview, status: status, outcome: status.drift == .current ? outcome : .failed,
             commandsRun: [], diagnostic: status.diagnostic))
       } else {
-        result.append(
-          await applyTarget(
-            target, locations: locations, runner: runner, enforceClaudeAuthority: adding))
+        try target.checkVendorTarget(in: store)
+        let outcome = await applyTarget(
+          target, locations: locations, runner: runner, enforceClaudeAuthority: adding)
+        if target.personal, let id = target.id, let enabled = target.enabled,
+          outcome.outcome?.isSuccess == true, outcome.status.explicitEnabled == enabled,
+          target.agent == .codex || target.agent == .claudeCode
+        {
+          try recordToggle(
+            store: store, agent: target.agent, id: id, enabled: enabled,
+            previous: outcome.preview.status.explicitEnabled)
+        }
+        result.append(outcome)
       }
     }
     return result
+  }
+
+  private static func recordToggle(
+    store: StateStore, agent: AgentID, id: String, enabled: Bool, previous: Bool?
+  ) throws {
+    try store.withLock {
+      let baseline = try StatePrecondition(store: store)
+      let old = try store.readCheckoutState(prepared: baseline)
+      var state = try old ?? CheckoutState(appliedLedger: store.readLedger(prepared: baseline))
+      if let index = state.vendorPlugins.firstIndex(where: { $0.agent == agent && $0.id == id }) {
+        state.vendorPlugins[index].enabled = enabled
+      } else {
+        state.vendorPlugins.append(
+          .init(agent: agent, id: id, enabled: enabled, previous: previous, owners: [.personal]))
+        state.vendorPlugins.sort { ($0.agent.rawValue, $0.id) < ($1.agent.rawValue, $1.id) }
+      }
+      guard state != old else { return }
+      let transaction = FileTransaction(store: store)
+      transaction.requireUnchanged(since: baseline)
+      try transaction.stageCheckoutState(
+        state, expecting: baseline.evidence(for: store.installedStateURL))
+      try transaction.commit()
+    }
   }
 
   private enum CommandRole: Sendable {
@@ -372,12 +422,16 @@ public enum HostPluginExecutor {
         verifyMarketplace: target.marketplaceSource != nil)
       observed = inventory.plugins[id] ?? .init(id: id, name: id, installed: false)
       if target.agent == .codex, target.scope == .user, observed?.ambiguousCache == true,
-        observed?.installed != true || (enabled && target.bundle != nil)
+        observed?.installed != true || target.bundle != nil
       {
         return report(
           .unverified,
           "Multiple cached versions exist for this Codex plugin; freshness could not be verified."
         )
+      }
+      if target.agent == .claudeCode, let count = observed?.claudeInstallationCount, count > 1 {
+        return report(
+          .unverified, "Multiple Claude Code installations match the selected scope and project.")
       }
       var needsMarketplace = false
       if let source = target.marketplaceSource, let catalog = target.marketplaceName {
@@ -425,7 +479,7 @@ public enum HostPluginExecutor {
             return report(
               .unsupported, "A different Antigravity plugin already uses directory name '\(id)'.")
           }
-          if enabled, !live, let conventional,
+          if !live, let conventional,
             try vendorCopyDiffers(bundle, from: conventional, declaredDigest: stagedBundleDigest)
           {
             refresh = bundleDrift
@@ -505,10 +559,16 @@ public enum HostPluginExecutor {
       }
 
       let missing = observed?.installed != true
-      if let bundle = target.bundle {
+      var declaredBundle = target.bundle
+      if declaredBundle == nil, target.agent == .claudeCode, let catalog = target.marketplaceName,
+        inventory.claudeMarketplaces[catalog]?.kind == .directory
+      {
+        declaredBundle = try inventory.claudeDirectoryCatalogs[catalog]?.localBundle(for: id)
+      }
+      if let bundle = declaredBundle {
         if missing && (target.agent != .antigravity || target.scope == .user) {
           if stagedBundleDigest == nil { _ = try declaredBundleDigest(bundle) }
-        } else if !missing && enabled {
+        } else if !missing {
           if target.agent == .codex && target.scope == .user {
             if let installed = observed?.locations.first,
               try vendorCopyDiffers(bundle, from: installed)
@@ -519,46 +579,73 @@ public enum HostPluginExecutor {
           if target.agent == .claudeCode, let catalog = target.marketplaceName,
             let marketplace = inventory.claudeMarketplaces[catalog], marketplace.kind == .directory
           {
-            let manifest = try HostPluginLocations.claudeManifest(at: bundle)
-            let desired =
-              try manifest?.hostValue(["version"])?.pluginVersion
-              ?? inventory.claudeDirectoryCatalogs[catalog]?.versions[id]
-            if let desired {
-              guard observed?.claudeInstallationCount == 1,
-                let installed = observed?.claudeInstalledVersion
-              else {
-                return report(
-                  .unverified, "The installed Claude Code plugin version could not be verified.")
-              }
-              if installed != desired {
-                _ = try declaredBundleDigest(bundle)
+            if !samePhysicalPath(bundle, observed?.claudeSelectedInstallPath) {
+              let manifest = try HostPluginLocations.claudeManifest(at: bundle)
+              let desired =
+                try manifest?.hostValue(["version"])?.pluginVersion
+                ?? inventory.claudeDirectoryCatalogs[catalog]?.versions[id]
+              let installed = observed?.claudeInstalledVersion
+              if let desired, let installed, desired != installed {
                 refresh =
                   "Installed version \(installed) does not match declared version \(desired)."
-              }
-            } else if let origin = marketplace.origin,
-              let headCommit = claudeMarketplaceHead(origin)
-            {
-              let headShort = String(headCommit.prefix(12))
-              guard observed?.claudeInstallationCount == 1,
-                let installed = observed?.claudeInstalledGitCommitSha
-                  ?? HostPluginDocuments.claudeCommit(
-                    observed?.claudeInstalledRowVersion, length: 12)
-              else {
+              } else if let path = observed?.claudeSelectedInstallPath,
+                let matches = try claudeCopyMatches(bundle, installed: path)
+              {
+                if !matches { refresh = bundleDrift }
+              } else if desired != nil {
+                if installed == nil {
+                  return report(
+                    .unverified, "The installed Claude Code plugin version could not be verified.")
+                }
+              } else if let origin = marketplace.origin,
+                let headCommit = claudeMarketplaceHead(origin)
+              {
+                guard
+                  let commit = observed?.claudeInstalledGitCommitSha
+                    ?? HostPluginDocuments.claudeCommit(
+                      observed?.claudeInstalledRowVersion, length: 12)
+                else {
+                  return report(
+                    .unverified, "The installed Claude Code plugin commit could not be verified.")
+                }
+                let short = String(headCommit.prefix(12))
+                if commit != headCommit && commit != short {
+                  refresh =
+                    "Installed commit \(commit.prefix(12)) does not match marketplace commit \(short)."
+                }
+              } else {
                 return report(
-                  .unverified, "The installed Claude Code plugin commit could not be verified.")
-              }
-              if installed != headCommit && installed != headShort {
-                _ = try declaredBundleDigest(bundle)
-                let installedShort = String(installed.prefix(12))
-                refresh =
-                  "Installed commit \(installedShort) does not match marketplace commit \(headShort)."
+                  .unverified,
+                  "The Claude Code installation has no readable tree or version evidence.")
               }
             }
           }
         }
       }
+      if locations.environment.localSourcesOnly && (missing || refresh != nil) && !target.fileOnly {
+        var local = target.bundle != nil
+        if !local, let name = target.marketplaceName {
+          let origins = inventory.marketplaces[name] ?? []
+          let origin = target.marketplaceSource ?? origins.first ?? nil
+          if let origin, origin.hasPrefix("/"), origins.allSatisfy({ $0 == origin }) {
+            let manifest =
+              target.agent == .codex
+              ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
+            let catalog = try HostMarketplace.read(
+              at: URL(fileURLWithPath: origin), manifest: manifest)
+            local = try catalog?.localBundle(for: id) != nil
+          }
+        }
+        guard local else {
+          return report(
+            .unsupported,
+            "Offline mode requires a local marketplace and plugin bundle for installation or refresh."
+          )
+        }
+      }
       let toggle =
-        observed?.effective != enabled || observed?.explicit.map { $0 != enabled } == true
+        (!enabled && (missing || refresh != nil)) || observed?.effective != enabled
+        || observed?.explicit.map { $0 != enabled } == true
       if target.agent == .codex {
         let mutation = missing || refresh != nil || toggle
         if let audit {
@@ -737,7 +824,8 @@ public enum HostPluginExecutor {
       if sourcePath.utf8.elementsEqual(installedPath.utf8) { return false }
       desired = try declaredBundleDigest(source, physicalPath: sourcePath)
     }
-    return try HostPluginBundleTree.digest(at: installed, physicalPath: installedPath) != desired
+    return try HostPluginBundleTree.installedCopyDigest(at: installed, physicalPath: installedPath)
+      != desired
   }
 
   private static func antigravityCopy(id: String, source: URL, destination: URL) throws
@@ -747,15 +835,16 @@ public enum HostPluginExecutor {
     guard (try? files.destinationOfSymbolicLink(atPath: destination.path)) == nil else {
       throw CoreError.unsafePath("The local Antigravity bundle destination is a symbolic link.")
     }
-    let hash = try FileHash.folderHash(source)
-    let flags = try FileHash.executableFlags(source)
+    let filter = try BundleTreeFilter(at: source)
+    let hash = try FileHash.folderHash(source, filter: filter)
+    let flags = try FileHash.executableFlags(source, filter: filter)
     var directory: ObjCBool = false
     if files.fileExists(atPath: destination.path, isDirectory: &directory) {
       guard directory.boolValue else {
         throw CoreError.unsafePath("The local Antigravity bundle destination is not a directory.")
       }
-      if try FileHash.folderHash(destination) == hash,
-        try FileHash.executableFlags(destination) == flags
+      if try FileHash.folderHash(destination, filter: .init()) == hash,
+        try FileHash.executableFlags(destination, filter: .init()) == flags
       {
         try PathSafety.validateCopyLinks(destination)
         if try HostPluginConfigurationRoute.antigravityBundleHasManagedModes(at: destination) {
@@ -780,6 +869,15 @@ public enum HostPluginExecutor {
     }
     guard let actual = origin(observed) else { return observed == expected }
     return actual == origin(expected)
+  }
+
+  private static func claudeCopyMatches(_ source: URL, installed: URL) throws -> Bool? {
+    do {
+      return try HostPluginBundleTree.matchesCopy(
+        source.resolvingSymlinksInPath(), installed: installed.resolvingSymlinksInPath())
+    } catch CoreError.invalidState, CoreError.notFound {
+      return nil
+    }
   }
 
   private static func claudeMarketplaceHead(_ origin: String) -> String? {
@@ -817,8 +915,16 @@ public enum HostPluginExecutor {
     while !Task.isCancelled {
       let status = current.preview.status
       if status.drift == .unsupported { return finish(.unsupported) }
+      let staleClaude = refreshed && target.agent == .claudeCode && status.drift == .content
+      if staleClaude && (target.enabled != false || changedEnablement) {
+        return finish(
+          .failed,
+          "Claude Code still reports stale plugin content after update. Bump the plugin version or explicitly reinstall after reviewing stored options and secrets."
+        )
+      }
       if let command = current.commands.first(where: {
-        $0.role != .validate || snapshot == nil
+        if staleClaude { return $0.role == .toggle }
+        return $0.role != .validate || snapshot == nil
       }) {
         if command.role == .validate {
           guard let bundle = target.bundle, let physicalPath = target.antigravityUserBundlePath

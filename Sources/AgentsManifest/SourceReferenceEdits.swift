@@ -23,12 +23,19 @@ enum SourceReferenceEdits {
       }
       switch record.kind {
       case "declaration":
+        children("profiles")
         children("components")
         children("groups")
         children("uses")
         for (index, value) in (record["watch"]?.elements ?? []).enumerated()
         where value.string == alias {
           edits.append(.set("/watch/" + String(index), .string(replacement)))
+        }
+      case "profile":
+        if !(record["sources"]?.elements ?? []).contains(where: {
+          $0.record?["name"]?.string == alias
+        }) {
+          children("components")
         }
       case "group":
         children("components")

@@ -198,7 +198,8 @@ lock or watch state but no `agents.yaml` reports
 `AGENTS_CACHE_DIR`, or the provided home's platform cache directory. Call
 `inspect()` for per-store bytes and hazards, `preview(.clean)` or
 `preview(.prune(days:))` to review removals, and `apply(_:)` for the results
-of that preview. Prune defaults to 30 days. A removal result reports completed,
+of that preview. Prune covers Git commit groups and public bundle trees
+and defaults to 30 days. A removal result reports completed,
 skipped and failed entries and the bytes actually reclaimed.
 
 Git groups are keyed by the exact anonymous HTTPS transport and commit.

@@ -18,6 +18,7 @@ public enum SkillOperations {
     let store = StateStore(scope: scope, environment: environment)
     return try SkillLifecycle.withInstallationReadLock(store: store) { ledger in
       _ = try store.readDeclaration()
+      let ledger = try store.readCheckoutState()?.appliedLedger ?? ledger
       let roots = store.ledgerRoots(recordedIn: ledger)
       return try managedInventory(store: store, ledger: ledger, roots: roots, agents: agents)
     }
@@ -80,6 +81,7 @@ public enum SkillOperations {
     let store = StateStore(scope: scope, environment: environment)
     return try SkillLifecycle.withInstallationReadLock(store: store) { ledger in
       _ = try store.readDeclaration()
+      let ledger = try store.readCheckoutState()?.appliedLedger ?? ledger
       let roots = store.ledgerRoots(recordedIn: ledger)
       var result = try managedInventory(store: store, ledger: ledger, roots: roots, agents: agents)
         .filter {

@@ -6,6 +6,22 @@ import Testing
 
 @Suite("Checkout state admission")
 struct CheckoutStateTransactionAndRecoveryTests {
+  @Test func checkoutJSONStructure() throws {
+    var state = CheckoutState(appliedLedger: ResolvedLedger())
+    let ledger = String(decoding: try JSONEncoder().encode(state.appliedLedger), as: UTF8.self)
+    func legacy(version: String) -> Data {
+      Data(#"{"version":\#(version),"appliedLedger":\#(ledger),"driftedOrphans":[]}"#.utf8)
+    }
+    #expect(try CheckoutState.decode(legacy(version: "1")) == state)
+    #expect(throws: (any Error).self) { try CheckoutState.decode(legacy(version: "true")) }
+    state.vendorPlugins = [
+      .init(
+        agent: .codex, id: "example@team", enabled: false, previous: true,
+        owners: [.personal, .repository])
+    ]
+    #expect(try CheckoutState.decode(state.encoded()) == state)
+  }
+
   @Test(arguments: ["{", "{}", "null", "[]"])
   func malformedInstalledStateIsNotTreatedAsLegacy(_ text: String) throws {
     let root = try FixtureDirectory.path(prefix: "checkout-state-")

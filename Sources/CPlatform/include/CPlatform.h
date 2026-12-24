@@ -56,6 +56,8 @@ bool platform_apfs_volume(int descriptor, struct platform_volume_identity *ident
 bool platform_apfs_single_store(int descriptor);
 #endif
 int platform_directory_birthtime(int descriptor, int64_t *seconds, int64_t *nanoseconds);
+// Returns 0 on success, 1 for a clean byte-copy fallback, or -1 with errno.
+int platform_clone_regular_file(int src_fd, int dst_dir_fd, const char *dst_name);
 int platform_copy_data(int source, int destination);
 int platform_copy_metadata(int source, int destination, mode_t mode);
 #if !defined(__APPLE__)

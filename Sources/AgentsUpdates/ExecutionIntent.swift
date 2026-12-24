@@ -80,6 +80,7 @@ public enum ExecutionIntent: Sendable {
   }
 
   var restoresOffline: Bool {
+    if options.offlineHostSync { return true }
     if case .restore(_, let offline, _) = self { return offline }
     return deployPendingMarketplace
   }
@@ -106,12 +107,18 @@ public enum ExecutionIntent: Sendable {
 }
 
 public struct UpdateOptions: Sendable {
+  public var pure: Bool
+  var offlineHostSync = false
   public var replace: Bool
   public var changingAccess: Bool
   /// By default only full updates and restores prune obsolete deployments.
   public var pruneObsolete: Bool?
 
-  public init(replace: Bool = false, changingAccess: Bool = false, pruneObsolete: Bool? = nil) {
+  public init(
+    replace: Bool = false, changingAccess: Bool = false, pruneObsolete: Bool? = nil,
+    pure: Bool = false
+  ) {
+    self.pure = pure
     self.replace = replace
     self.changingAccess = changingAccess
     self.pruneObsolete = pruneObsolete
@@ -120,10 +127,13 @@ public struct UpdateOptions: Sendable {
 
 public struct ExecutionFilter: Sendable {
   var hostPluginsOnly = false
+  var hostTargetIDs: Set<String> = []
 
-  static func hostPlugins(names: [String], agents: [AgentID]?) -> Self {
+  static func hostPlugins(names: [String], agents: [AgentID]?, targetIDs: Set<String> = []) -> Self
+  {
     var filter = Self(kinds: [.plugin], names: names, agents: agents)
     filter.hostPluginsOnly = true
+    filter.hostTargetIDs = targetIDs
     return filter
   }
 

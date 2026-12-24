@@ -121,7 +121,10 @@ package enum LedgerResources {
     return (authored, URL(fileURLWithPath: directoryPath, isDirectory: true))
   }
 
-  package static func capture(_ url: URL, embed: Bool, limits: LedgerLimits, sourceRoot: URL? = nil)
+  package static func capture(
+    _ url: URL, embed: Bool, limits: LedgerLimits, sourceRoot: URL? = nil,
+    filter: BundleTreeFilter? = nil
+  )
     throws -> (
       entries: [LedgerEntry], support: [LedgerEntry], objects: [String: Data], hash: String,
       flags: [String: Bool]
@@ -198,6 +201,7 @@ package enum LedgerResources {
       if type == .typeDirectory {
         append(.init(path: path, kind: .directory, executable: false))
         for name in try FileManager.default.contentsOfDirectory(atPath: file.path).sorted() {
+          if filter?.excludes(name, prefix: path == "." ? "" : path + "/") == true { continue }
           try collect(
             file.appendingPathComponent(name), path: path == "." ? name : path + "/" + name,
             supporting: supporting)
@@ -261,10 +265,10 @@ package enum LedgerResources {
     let hash =
       try "sha256:"
       + (isDirectory.boolValue
-        ? FileHash.folderHash(url) : FileHash.sha256Hex(file: url))
+        ? FileHash.folderHash(url, filter: filter) : FileHash.sha256Hex(file: url))
     let flags =
       try isDirectory.boolValue
-      ? FileHash.executableFlags(url)
+      ? FileHash.executableFlags(url, filter: filter)
       : [
         ".":
           ((FileManager.default.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?

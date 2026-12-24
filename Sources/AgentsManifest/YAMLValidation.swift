@@ -10,7 +10,7 @@ indirect enum YAMLRule: Sendable {
   case named(String)
   case array(YAMLRule, minimum: Int = 0, maximum: Int?)
   case dictionary(YAMLRule, maximum: Int?)
-  case object([String: YAMLRule], required: [String], maximum: Int?)
+  case object([String: YAMLRule], required: [String], minimum: Int = 0, maximum: Int?)
   case oneOf([YAMLRule])
 }
 
@@ -89,8 +89,13 @@ final class YAMLValidation {
     }
   }
 
-  func check(_ node: YAMLNode, _ rule: YAMLRule) throws {
+  func check(_ node: YAMLNode, _ input: YAMLRule) throws {
     try spend(node)
+    var rule = input
+    while case .named(let name) = rule {
+      try spend(node)
+      rule = ManifestSchema.definitions[name]!
+    }
     func fail(_ message: String) -> ManifestFailure {
       source.failure("manifest.schema", message, node.range.lowerBound, end: node.range.upperBound)
     }
@@ -101,7 +106,7 @@ final class YAMLValidation {
       return text
     }
     switch rule {
-    case .named(let name): try check(node, ManifestSchema.definitions[name]!)
+    case .named: preconditionFailure("Schema references are resolved above.")
     case .string: _ = try string()
     case .constant(let expected):
       guard try string() == expected else { throw fail("expected \(expected)") }
@@ -134,8 +139,9 @@ final class YAMLValidation {
         throw fail("mapping exceeds maxProperties: \(maximum)")
       }
       for pair in pairs { try check(pair.value, value) }
-    case .object(let fields, let required, let maximum):
+    case .object(let fields, let required, let minimum, let maximum):
       guard let pairs = node.pairs else { throw fail("expected a mapping") }
+      guard pairs.count >= minimum else { throw fail("mapping needs at least one field") }
       if let maximum, pairs.count > maximum {
         throw fail("mapping exceeds maxProperties: \(maximum)")
       }
@@ -167,7 +173,7 @@ final class YAMLValidation {
           } else {
             resolved = candidate
           }
-          guard case .object(let fields, let required, _) = resolved,
+          guard case .object(let fields, let required, _, _) = resolved,
             required.contains("kind"), let discriminator = fields["kind"]
           else {
             discriminatedByKind = false
