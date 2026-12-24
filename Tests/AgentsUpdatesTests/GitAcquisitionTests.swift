@@ -557,3 +557,145 @@ private final class GitHTTPSFixture {
 }
 
 private final class GitFixtureBundle: NSObject {}
+
+extension GitAcquisitionTests {
+  @Test func offlineHostBundlesUseOnlyCachedGitAndLocalMarketplaceCommands() async throws {
+    let git = try GitHTTPSFixture()
+    defer { git.remove() }
+    let fixture = try HostPluginFixture()
+    let origin = git.url("package")
+    let source = SourceDeclaration(kind: .git, location: origin, requirement: .branch("main"))
+    for manifest in [".claude-plugin/marketplace.json", ".agents/plugins/marketplace.json"] {
+      try fixture.write(
+        #"{"name":"work","plugins":[{"name":"review","source":"./review"}]}"#,
+        at: git.repository.appendingPathComponent(manifest))
+    }
+    for file in ["plugin.json", ".claude-plugin/plugin.json", ".codex-plugin/plugin.json"] {
+      try fixture.write(
+        #"{"name":"review","version":"1"}"#,
+        at: git.repository.appendingPathComponent("review/" + file))
+    }
+    let revision = try git.release("original")
+    let store = StateStore(scope: .project, environment: fixture.environment)
+    let cache = SourceCache(store: store)
+    let identity = try source.identity(environment: fixture.environment)
+    let market = cache.materializedURL(sourceID: identity, revision: revision)
+    let bundle = market.appendingPathComponent("review")
+    try fixture.declare(
+      """
+      sources: {pack: {url: \(origin), requirement: {branch: main}}}
+      components:
+        - {kind: plugin, mode: host, name: review, source: pack, path: review, agents: [antigravity, cursor, claude-code, codex]}
+      """)
+    let runner = RecordingHostRunner { argv, _ in
+      do {
+        let config = fixture.home.appendingPathComponent(".codex/config.toml")
+        let registration = """
+          [marketplaces.work]
+          source_type = "local"
+          source = "\(market.path)"
+          """
+        switch argv {
+        case ["codex", "plugin", "marketplace", "add", market.path]:
+          try fixture.write(registration, at: config)
+        case ["codex", "plugin", "add", "review@work", "--json"]:
+          try fixture.write(
+            registration + "\n[plugins.\"review@work\"]\nenabled = true\n", at: config)
+          try fixture.codexBundle("work/review/1")
+        case ["claude", "plugin", "marketplace", "add", market.path]:
+          try fixture.write(
+            #"{"work":{"source":{"source":"directory","path":"\#(market.path)"}}}"#,
+            at: fixture.home.appendingPathComponent(".claude/plugins/known_marketplaces.json"))
+        case ["claude", "plugin", "install", "review@work", "--scope", "project"]:
+          try fixture.writeClaudeRows([fixture.claudeRow(.project, installed: bundle, version: "1")]
+          )
+        case ["claude", "plugin", "enable", "review@work", "--scope", "project"]:
+          try fixture.write(
+            #"{"enabledPlugins":{"review@work":true}}"#,
+            at: fixture.project.appendingPathComponent(".claude/settings.json"))
+        default:
+          Issue.record("Unexpected host command \(argv)")
+          return .failed
+        }
+        return .success
+      } catch {
+        Issue.record(error)
+        return .failed
+      }
+    }
+    try await GitAcquisition.$fixtureCertificateAuthority.withValue(git.certificate) {
+      // Warm only the anonymous pack and reference observation. The checkout has no lock yet.
+      _ = try UpdateOperations.preview(environment: fixture.environment)
+      let requests = try git.requests()
+      #expect(!requests.isEmpty)
+      let results = try await HostPluginExecutor.sync(
+        apply: true, offline: true, environment: fixture.environment, runner: runner)
+      #expect(results.count == 4)
+      for result in results {
+        #expect(
+          result.status.drift == .current,
+          "\(result.status.agent) \(result.diagnostic ?? "no diagnostic")")
+      }
+      #expect(try git.requests() == requests)
+      let settings = try String(
+        contentsOf: fixture.project.appendingPathComponent(".cursor/settings.json"), encoding: .utf8
+      )
+      for value in [origin, revision, "review"] { #expect(settings.contains(value)) }
+      let copy = fixture.project.appendingPathComponent(".agents/local-plugins/review/plugin.json")
+      #expect(
+        try Data(contentsOf: copy) == Data(contentsOf: bundle.appendingPathComponent("plugin.json"))
+      )
+      let calls = await runner.calls
+      #expect(calls.count >= 4)
+      // With only the locked materialization left, repair a missing project registration.
+      let shared = AcquisitionCache(environment: fixture.environment)
+      #expect(try shared.apply(shared.preview(.clean)).isComplete)
+      try FileManager.default.removeItem(at: cache.mirrorURL(sourceID: identity))
+      let registration = fixture.project.appendingPathComponent(".cursor/settings.json")
+      try FileManager.default.removeItem(at: registration)
+      let repaired = try await HostPluginExecutor.sync(
+        apply: true, offline: true, environment: fixture.environment, runner: runner)
+      for result in repaired {
+        #expect(
+          result.status.drift == .current,
+          "\(result.status.agent) \(result.diagnostic ?? "no diagnostic")")
+      }
+      #expect(try String(contentsOf: registration, encoding: .utf8) == settings)
+      let repeatSync = try await HostPluginExecutor.sync(
+        apply: true, offline: true, environment: fixture.environment, runner: runner)
+      #expect(repeatSync.allSatisfy { $0.outcome == .unchanged })
+      #expect(await runner.calls == calls)
+      #expect(try git.requests() == requests)
+    }
+  }
+
+  @Test func offlineRemoteMissDoesNotContactGitOrBlockIndependentHosts() async throws {
+    let git = try GitHTTPSFixture()
+    defer { git.remove() }
+    let fixture = try HostPluginFixture()
+    let origin = git.url("missing")
+    let revision = String(repeating: "a", count: 40)
+    try fixture.declare(
+      """
+      sources: {pack: {url: \(origin), requirement: {revision: \(revision)}}}
+      components:
+        - {kind: plugin, mode: host, name: missing, source: pack, path: review, agents: [antigravity, cursor, claude-code, codex]}
+        - {kind: plugin, mode: host, name: available, source: ".", path: available, agents: [antigravity]}
+      """)
+    try fixture.write("{}", at: fixture.project.appendingPathComponent("available/plugin.json"))
+    let runner = RecordingHostRunner { _, _ in .failed }
+    try Data().write(to: git.root.appendingPathComponent("requests"))
+    let results = try await HostPluginExecutor.sync(
+      apply: true, offline: true, environment: fixture.environment, runner: runner)
+    #expect(results.count == 5)
+    for result in results where result.status.name == "missing" {
+      #expect(result.outcome == .unsupported)
+      for detail in ["Offline cache miss", origin, revision, "online"] {
+        #expect(result.diagnostic?.contains(detail) == true)
+      }
+    }
+    #expect(results.last?.status.drift == .current)
+    #expect(await runner.calls.isEmpty)
+    #expect(try git.requests().isEmpty)
+  }
+}

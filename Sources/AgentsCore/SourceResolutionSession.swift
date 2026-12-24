@@ -1,5 +1,15 @@
 import Foundation
 
+package struct OfflineCacheMiss: Error, CustomStringConvertible {
+  package let description: String
+
+  package init(source: SourceDeclaration, revision: String? = nil) {
+    let ref = revision ?? source.requirement?.value ?? "default revision"
+    description =
+      "Offline cache miss for \(source.location) at \(ref). Run online to cache this source."
+  }
+}
+
 /// Owns disposable exact snapshots for one scope-locked preparation.
 package final class SourceResolutionSession {
   package let sourcePolicy: EffectiveSourcePolicy
@@ -28,6 +38,8 @@ package final class SourceResolutionSession {
   private var expandedPaths: [SourceSnapshotID: GitTreeArchive.Coverage] = [:]
   private var expandedSubtrees: [SourceSnapshotID: Set<Data>] = [:]
   private var gitInputs: [SourceSnapshotID: (source: SourceDeclaration, offline: Bool)] = [:]
+  private var offlineSelections:
+    [String: [(pin: SourceRevision, requirements: [SourceRequirement?])]] = [:]
   private var retainedPins: [RetentionReferences.Git: LedgerGitPin] = [:]
   private var verifiedRetainedPins = Set<RetentionReferences.Git>()
   private var advertisements: [String: GitAcquisition.Advertisement] = [:]
@@ -130,9 +142,6 @@ package final class SourceResolutionSession {
 
   /// Bundle storage has its own admission path, where the seal is checked before copying.
   package func requireSource(_ source: SourceDeclaration) throws {
-    if store.environment.localSourcesOnly && source.kind != .local {
-      throw CoreError.unsupported("Offline mode cannot acquire remote source content.")
-    }
     if source.kind == .local,
       BundleSourceLocation.container(of: source.localURL(environment: store.environment), in: store)
         != nil
@@ -153,10 +162,27 @@ package final class SourceResolutionSession {
   ) throws -> [SourceRevision] {
     try requireOpen()
     let route = try cache.route(source)
-    if store.environment.offlinePins && source.kind != .local {
-      throw CoreError.unsupported("Offline installation needs an existing compatible personal pin.")
-    }
     for requirement in requirements { try requirement?.validate() }
+    if store.environment.offline && source.kind != .local {
+      let identity = try source.identity(environment: store.environment)
+      let retained = offlineSelections[identity, default: []].filter { selection in
+        requirements.allSatisfy { requirement in
+          guard let requirement else { return true }
+          if case .revision(let ref) = requirement, SourceCache.isObjectID(ref) {
+            return ref == selection.pin.revision
+          }
+          if requirement.isVersionRequirement {
+            return selection.pin.version.flatMap(SemanticVersion.init).map(requirement.matches)
+              == true
+          }
+          return selection.requirements.contains(requirement)
+        }
+      }
+      if !retained.isEmpty { return retained.map(\.pin) }
+      guard case .git = route else { throw OfflineCacheMiss(source: source) }
+      return try cachedCandidates(
+        source, identity: identity, requirements: requirements, spending: spending)
+    }
     if case .archive(let repository, let profile) = route {
       let selectors = try requirements.compactMap { requirement in
         try requirement.map { try VCSArchiveRef(requirement: $0) }
@@ -293,6 +319,39 @@ package final class SourceResolutionSession {
     return selected
   }
 
+  private func cachedCandidates(
+    _ source: SourceDeclaration, identity: String, requirements: [SourceRequirement?],
+    spending: (Int) throws -> Void
+  ) throws -> [SourceRevision] {
+    var catalog = try catalogs[identity] ?? cache.cachedCatalog(source, spending: spending)
+    for requirement in requirements.isEmpty ? [nil] : requirements {
+      let ref: String
+      switch requirement {
+      case .revision(let object) where SourceCache.isObjectID(object):
+        catalog.references[object] = object
+        continue
+      case .revision(let expression): ref = expression
+      case .branch(let branch): ref = "refs/heads/" + branch
+      case nil: ref = "HEAD"
+      default: continue
+      }
+      guard catalog.references[ref] == nil else { continue }
+      if let backend = store.environment.gitSourceOverride {
+        do {
+          catalog.references[ref] = try backend.resolveCommit(ref, of: source, offline: true)
+        } catch CoreError.notFound { throw OfflineCacheMiss(source: source) }
+      } else {
+        catalog.references[ref] =
+          try cache.catalogRevision(ref, source: source)
+          ?? cache.anonymousAcquisition(source)?.observedRevision(ref)
+      }
+    }
+    catalogs[identity] = catalog
+    let matches = try catalog.candidates(requirements: requirements, spending: spending)
+    guard !matches.isEmpty else { throw OfflineCacheMiss(source: source) }
+    return matches
+  }
+
   private func observeArchive(
     _ source: SourceDeclaration, route: SourceRoute, request: VCSArchiveRequest,
     profile: SourceArchiveMirror
@@ -373,7 +432,7 @@ package final class SourceResolutionSession {
   ) throws -> SourceSnapshot {
     try requireOpen()
     let route = try cache.route(source)
-    let offline = offline || store.environment.offlinePins
+    let offline = offline || store.environment.offline
     if let request = try route.requireRecordedArchive(pin.archive), let archive = pin.archive {
       return try archiveSnapshot(
         source, pin: pin, reference: .init(transport: source.gitURL, archive: archive),
@@ -495,6 +554,18 @@ package final class SourceResolutionSession {
 
   package func preservingRetainedGit(in ledger: ResolvedLedger, roots: [String: URL]) throws {
     retainedPins = try LedgerGitPin.collect(ledger, roots: roots)
+    guard store.environment.offline else { return }
+    let uses = Dictionary(grouping: ledger.sourceUses, by: \.source)
+    for id in ledger.sources.keys.sorted() {
+      guard let source = ledger.sources[id], source.kind == .git, source.transport != nil else {
+        continue
+      }
+      let identity = try ledger.sourceIdentity(id, roots: roots)
+      let pin = SourceRevision(
+        revision: source.revision, version: source.version, archive: source.archive)
+      offlineSelections[identity, default: []].append(
+        (pin, uses[id, default: []].map(\.requirement)))
+    }
   }
 
   /// One exact archive selection serves all requested resources of a locked pin.
@@ -527,6 +598,7 @@ package final class SourceResolutionSession {
     offline: Bool, historical: Bool = false
   ) throws -> URL {
     try requireOpen()
+    let offline = offline || store.environment.offline
     let root = workspace.appendingPathComponent(UUID().uuidString, isDirectory: true)
     func take(_ tree: URL) throws -> URL {
       try FileManager.default.moveItem(at: tree, to: root)
@@ -572,7 +644,11 @@ package final class SourceResolutionSession {
   ) throws -> SourceSnapshot.Lookup {
     try requireOpen()
     if let lookup = try coveredGit(selection, key: key, root: root) { return lookup }
-    try expandGit([selection], key: key, source: source, in: root, offline: offline)
+    do {
+      try expandGit([selection], key: key, source: source, in: root, offline: offline)
+    } catch CoreError.notFound where offline && source.kind == .git {
+      throw OfflineCacheMiss(source: source, revision: key.revision)
+    }
     return expandedGit[key]![selection]!
   }
 
@@ -612,6 +688,24 @@ package final class SourceResolutionSession {
       expandedPaths[key, default: .init()].gitlinks.formUnion(coverage.gitlinks)
       expandedPaths[key, default: .init()].omittedDirectories.formUnion(coverage.omittedDirectories)
       expandedGit[key, default: [:]].merge(lookups, uniquingKeysWith: { _, next in next })
+    }
+
+    if offline, let prior = retainedPins[exactPin],
+      selections.allSatisfy({ selection in
+        selection.followsLinks
+          && prior.resources.values.contains {
+            $0.path.utf8.elementsEqual(selection.path.utf8)
+          }
+      }),
+      let existing = try cache.existingPinnedTree(sourceID: key.source, revision: key.revision)
+    {
+      let tree = workspace.appendingPathComponent(UUID().uuidString)
+      try prior.assemble(from: prior.resources.mapValues { _ in existing }, at: tree)
+      var lookups = Dictionary(
+        uniqueKeysWithValues: prior.selection.map { ($0, SourceSnapshot.Lookup.available) })
+      for selection in selections { lookups[selection] = .available }
+      try merge(tree, coverage: .init(), lookups: lookups)
+      return
     }
 
     let usesBackend = store.environment.gitSourceOverride != nil
@@ -1065,7 +1159,9 @@ package final class SourceResolutionSession {
     _ source: SourceDeclaration, _ body: (SourceRevision, URL) throws -> T
   ) throws -> T {
     try requireOpen()
-    if case .git = try cache.route(source), cache.anonymousAcquisition(source) == nil {
+    if !store.environment.offline, case .git = try cache.route(source),
+      cache.anonymousAcquisition(source) == nil
+    {
       return try cache.withResolvedSnapshot(source, cacheSource: mode == .persistentCache, body)
     }
     guard let pin = try candidates(for: source, requirements: [source.requirement]).first else {

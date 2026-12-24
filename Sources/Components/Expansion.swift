@@ -224,7 +224,14 @@ final class Expansion {
         throw LinkError.budget("expanded manifest values")
       }
       guard includes(component) else { continue }
+      if case .plugin(.host(let spec)) = component,
+        spec.agents.allSatisfy({ linking.excludedHosts.contains(.init(spec.name, $0)) })
+      {
+        continue
+      }
       for resource in component.resources {
+        // Offline inspection resolves each bundle at emission so one miss is local to its hosts.
+        if linking.inspectingHostPlugins && linking.store.environment.offline { continue }
         if try inspectLiveBundle(resource.source, component: component, context: context) {
           continue
         }
@@ -246,7 +253,7 @@ final class Expansion {
     guard let alias, alias != ".", let source = context.declaration.sources[alias] else {
       return true
     }
-    guard source.kind == .local else { return linking.store.environment.localSourcesOnly }
+    guard source.kind == .local else { return false }
     if linking.store.scope == .user, case .plugin(.host(let spec)) = component,
       spec.agents.contains(.cursor), try linking.session.isGitSource(source)
     {
@@ -621,8 +628,13 @@ final class Expansion {
       source: address.id, names: freshNames?.sorted(),
       exclude: excluded.union(retained.keys).sorted())
     if indexes[request] == nil {
+      if linking.store.environment.offline, freshNames != [],
+        requested != nil || retained.isEmpty
+      {
+        throw OfflineCacheMiss(source: source)
+      }
       indexes[request] =
-        try freshNames == []
+        try freshNames == [] || linking.store.environment.offline
         ? []
         : SkillSnapshotReader.index(
           source, names: request.names, exclude: request.exclude,

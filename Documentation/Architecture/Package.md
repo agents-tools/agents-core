@@ -551,6 +551,13 @@ evidence, including on no-op syncs. Project settings edits require a physical
 destination within project authority. Claude Code uses host commands with its
 selected user, project, or local scope.
 
+With `offline: true`, preview and sync resolve Git bundles from compatible
+locked revisions, verified materializations, local mirrors and cached Git
+objects. Cursor project registrations record the exact commit. Antigravity
+uses the local bundle. Claude Code and Codex can toggle installed plugins
+and install or refresh from a verified directory marketplace. A cache miss
+identifies the affected target and leaves independent targets eligible for sync.
+
 `HostPluginExecutor.add` validates the complete declaration, publishes its
 `agents.yaml` edit, then optionally synchronizes the selected top-level
 component. A host failure leaves a valid declaration available for retry.

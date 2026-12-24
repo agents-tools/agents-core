@@ -64,8 +64,7 @@ public enum InstallMode: String, Codable, Sendable {
 }
 
 public struct RuntimeEnvironment: Sendable {
-  package var offlinePins = false
-  package var localSourcesOnly = false
+  package var offline = false
   package var gitSourceOverride: (any GitSourceBackend)? = nil
   public var projectDirectory: URL
   public var homeDirectory: URL {

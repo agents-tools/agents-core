@@ -202,6 +202,24 @@ package struct SourceCache {
     let output = try git(
       mirror, ["show-ref", "--head", "--dereference"], operation: .listTags,
       source: source.location)
+    return try Self.catalog(output, spending: spending)
+  }
+
+  func cachedCatalog(_ source: SourceDeclaration, spending: (Int) throws -> Void) throws
+    -> SourceCatalog
+  {
+    let identity = try source.identity(environment: store.environment)
+    return try withExistingMirror(sourceID: identity) { mirror, descriptor in
+      let refs = try git(
+        mirror, ["show-ref", "--head", "--dereference"], operation: .listTags,
+        source: source.location, lock: descriptor)
+      return try Self.catalog(refs, spending: spending)
+    } ?? SourceCatalog(tags: [:], references: [:])
+  }
+
+  private static func catalog(_ output: String, spending: (Int) throws -> Void) throws
+    -> SourceCatalog
+  {
     var references: [String: String] = [:]
     var tags: [String: String] = [:]
     for line in output.split(separator: "\n") {
@@ -893,6 +911,7 @@ package struct SourceCache {
     _ body: (URL) throws -> T
   ) throws -> T {
     try requireGit(source)
+    let offline = offline || store.environment.offline
     if let backend = store.environment.gitSourceOverride {
       try Task.checkCancellation()
       let declared = fixtureSource(source)
@@ -995,8 +1014,16 @@ package struct SourceCache {
 
   /// Makes exact Git objects durable before the caller's journal can reference the new ledger.
   /// A failed preparation leaves a cleanup marker; reconciliation keeps the committed closure.
-  package func retain(references: RetentionReferences, offline: Bool = false) throws {
-    let groups = Dictionary(grouping: references.requiredGitObjects, by: \.source)
+  package func retain(
+    references: RetentionReferences, offline: Bool = false,
+    verifiedPins: Set<RetentionReferences.Git> = []
+  ) throws {
+    let offline = offline || store.environment.offline
+    // An offline repair can reuse a verified, unchanged closure after its mirror was removed.
+    let required =
+      offline
+      ? references.requiredGitObjects.subtracting(verifiedPins) : references.requiredGitObjects
+    let groups = Dictionary(grouping: required, by: \.source)
     for (ordinal, identity) in groups.keys.sorted().enumerated() {
       guard let location = references.sourceLocations[identity] else {
         throw CoreError.invalidState("missing exact retention coordinates")
@@ -1152,6 +1179,9 @@ package struct SourceCache {
   }
 
   private func fetchMirror(_ source: SourceDeclaration, id: String, lock: Int32) throws -> URL {
+    if store.environment.offline && source.kind != .local {
+      throw OfflineCacheMiss(source: source)
+    }
     let selected = try route(source)
     try selected.requireGitObjects()
     if let managed = try ManagedSourceGit.select(selected, environment: store.environment) {

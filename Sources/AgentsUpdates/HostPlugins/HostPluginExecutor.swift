@@ -95,7 +95,7 @@ public enum HostPluginExecutor {
     offline: Bool = false, pure: Bool = false, environment: RuntimeEnvironment = .init()
   ) throws -> [HostPluginPreview] {
     var environment = environment
-    environment.localSourcesOnly = offline
+    environment.offline = offline
     let locations = HostPluginLocations(environment: environment)
     return try HostPluginTarget.load(
       scope: scope, agents: agents, environment: environment, pure: pure
@@ -111,7 +111,7 @@ public enum HostPluginExecutor {
     runner: any HostPluginCommandRunner = ProcessHostPluginCommandRunner()
   ) async throws -> [HostPluginSyncResult] {
     var environment = environment
-    environment.localSourcesOnly = offline
+    environment.offline = offline
     let targets = try HostPluginTarget.load(
       scope: scope, agents: agents, environment: environment, pure: pure
     )
@@ -145,7 +145,8 @@ public enum HostPluginExecutor {
     func identity(_ index: Int) -> HostPluginIdentity {
       .init(targets[index].name, targets[index].agent)
     }
-    let excluded = Set(unsupportedFiles.map(identity))
+    let excluded = Set(
+      targets.indices.filter { previews[$0].status.drift == .unsupported }.map(identity))
     var selected = Set(runnableFiles.map(identity))
     var retired = false
     if !vendorOnly && !adding {
@@ -170,7 +171,14 @@ public enum HostPluginExecutor {
     var fileFailure: String?
     var abortAll: String?
     var appliedFiles = false
-    if !runnableFiles.isEmpty || retired {
+    let pendingBundles = targets.indices.filter { index in
+      let target = targets[index]
+      return environment.offline && !target.fileOnly && target.revision != nil
+        && target.issue == nil
+        && target.bundle.map { !FileManager.default.fileExists(atPath: $0.path) } == true
+    }
+    selected.formUnion(pendingBundles.map(identity))
+    if !runnableFiles.isEmpty || retired || !pendingBundles.isEmpty {
       do {
         try Task.checkCancellation()
         var filter = ExecutionFilter.hostPlugins(
@@ -182,9 +190,9 @@ public enum HostPluginExecutor {
         if adding && targets.allSatisfy(\.personal) {
           filter.hostTargetIDs = Set(runnableFiles.compactMap { targets[$0].id })
           request = .restore(
-            filter, offline: environment.localSourcesOnly, options: .init(pruneObsolete: false))
+            filter, offline: environment.offline, options: .init(pruneObsolete: false))
         }
-        request.options.offlineHostSync = environment.localSourcesOnly
+        request.options.offlineHostSync = environment.offline
         request.options.pure = pure
         // A disabled bundle can be absent from both ledgers but still needs a locked read.
         let routes = try runnableFiles.flatMap { try targets[$0].fileRoutes() }
@@ -486,7 +494,9 @@ public enum HostPluginExecutor {
         let origins = (registrations ?? []) + (inventory.declaredMarketplaces[catalog] ?? [])
         guard
           origins.allSatisfy({ origin in
-            origin.map { sameMarketplace($0, as: source) } ?? false
+            guard let origin else { return false }
+            return sameMarketplace(origin, as: source)
+              || target.gitMarketplaceOrigin.map { sameMarketplace(origin, as: $0) } == true
           })
         else {
           return report(
@@ -669,12 +679,14 @@ public enum HostPluginExecutor {
           }
         }
       }
-      if locations.environment.localSourcesOnly && (missing || refresh != nil) && !target.fileOnly {
-        var local = target.bundle != nil
-        if !local, let name = target.marketplaceName {
+      if locations.environment.offline && (missing || refresh != nil) && !target.fileOnly {
+        var local = target.agent == .antigravity && target.bundle != nil
+        if let name = target.marketplaceName {
           let origins = inventory.marketplaces[name] ?? []
           let origin = target.marketplaceSource ?? origins.first ?? nil
-          if let origin, origin.hasPrefix("/"), origins.allSatisfy({ $0 == origin }) {
+          if let origin, origin.hasPrefix("/"),
+            origins.allSatisfy({ $0.map { sameMarketplace($0, as: origin) } == true })
+          {
             let manifest =
               target.agent == .codex
               ? ".agents/plugins/marketplace.json" : ".claude-plugin/marketplace.json"
@@ -686,7 +698,7 @@ public enum HostPluginExecutor {
         guard local else {
           return report(
             .unsupported,
-            "Offline mode requires a local marketplace and plugin bundle for installation or refresh."
+            "Offline cache miss for \(id). Run online to cache the marketplace and plugin bundle."
           )
         }
       }
