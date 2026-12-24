@@ -191,8 +191,10 @@ private struct NativeComponentDecoder {
         directory: input.record.name, manifestPath: ".claude-plugin/plugin.json",
         manifest: try template(envelope, selection: selection))
     case "nativePlugin":
+      let directory = input.bundleID ?? input.record.name
       guard kind == .plugin, input.fields["mode"]?.text == "host",
-        path == (input.bundleID ?? input.record.name), keys.isEmpty,
+        PluginIdentifier.valid(directory, for: input.request.surface),
+        path == directory, keys.isEmpty,
         input.record.resources.count == 1,
         let resource = input.record.resources.first,
         let frozen = input.ledger.resources[resource],
@@ -210,8 +212,7 @@ private struct NativeComponentDecoder {
         value == .init(object: ["resource": .init(resource), "manifest": .init(manifest)])
       else { throw invalid(["resources"]) }
       _ = try input.filename()
-      content = .nativePlugin(
-        directory: input.bundleID ?? input.record.name, resource: resource, manifest: manifest)
+      content = .nativePlugin(directory: directory, resource: resource, manifest: manifest)
     default:
       content = try componentContent(
         envelope, selection: selection, kind: kind, route: route,

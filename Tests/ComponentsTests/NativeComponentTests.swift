@@ -1223,6 +1223,16 @@ struct NativeComponentTests {
     ledger = try prepared(ledger, fixture)
     try replay(ledger, fixture) { output in
       #expect(output[0].values?.object?["route"]?.text == "cursorLocalPlugin")
+      // An attacker can reseal a consistent path and bundle ID that Cursor cannot register.
+      var forged = output
+      var changed = ledger
+      forged[0].values?.object?["path"] = .init("bad_ID")
+      changed.lowerings[0].layout.object?["bundleID"] = .init("bad_ID")
+      changed.lowerings[0].artifacts = try forged.map { try $0.digest(limits: .standard) }
+      #expect(throws: NativeComponentIssue.self) {
+        try NativeComponentLayouts.contribution(
+          changed.lowerings[0], ledger: changed, artifacts: forged, limits: .standard)
+      }
       let tree = try #require(output[1].tree)
       #expect(
         try String(contentsOf: tree.appendingPathComponent("config/hooks.json"), encoding: .utf8)

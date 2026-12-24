@@ -36,7 +36,8 @@ package enum CheckoutReconciler {
   /// Keep the smallest self-contained input graph for the retained outputs. Package
   /// provenance and plugin expansions are linked units, including their producer records.
   package static func slice(
-    _ ledger: ResolvedLedger, lowerings: Set<String>, includeMarketplace: Bool = true
+    _ ledger: ResolvedLedger, lowerings: Set<String>, includeMarketplace: Bool = true,
+    projectHostRecipients: Bool = false
   ) throws -> ResolvedLedger {
     var result = ledger
     result.pendingDeployment = nil
@@ -88,6 +89,29 @@ package enum CheckoutReconciler {
       return group
     }
     result.components = ledger.components.filter { owners.contains($0.key) }
+    if projectHostRecipients {
+      // Keep the IDs embedded in sealed artifacts, but restrict each retained owner
+      // and its occurrences to the host lowerings actually present in this slice.
+      var hosts = [String: Set<AgentID>]()
+      for lowering in result.lowerings {
+        guard let surface = lowering.layout.object?["surface"]?.text,
+          let agent = NativeClientSurface(rawValue: surface)?.agent
+        else { continue }
+        for id in lowering.inputs where result.components[id]?.isHostPlugin(for: [agent]) == true {
+          hosts[id, default: []].insert(agent)
+        }
+      }
+      for (id, agents) in hosts {
+        guard let component = result.components[id] else { continue }
+        result.components[id] = component.projectingHostRecipients(
+          component.recipients.filter(agents.contains))
+      }
+      for index in result.occurrences.indices {
+        if let agents = hosts[result.occurrences[index].component] {
+          result.occurrences[index].recipients.removeAll { !agents.contains($0) }
+        }
+      }
+    }
     for component in result.components.values {
       sources.formUnion([component.source, component.declaringSource])
       resources.formUnion(component.resources)

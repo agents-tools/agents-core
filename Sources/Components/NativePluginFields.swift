@@ -235,7 +235,11 @@ struct NativePluginFields {
         .integrationRequired)
     case "logo":
       let logo = try text(value, [key])
-      if !logo.hasPrefix("https://") && !logo.hasPrefix("http://") {
+      if logo.hasPrefix("https://") || logo.hasPrefix("http://") {
+        guard ImportInput.safeLocator(logo) else {
+          throw fail([key], "native logo requires a safe URL")
+        }
+      } else {
         _ = try path(value, [key], kind: .file)
       }
     default:

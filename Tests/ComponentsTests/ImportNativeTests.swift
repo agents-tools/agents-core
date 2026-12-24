@@ -82,6 +82,26 @@ struct ImportNativeTests {
     #expect(!String(reflecting: proposal).contains("CANARY"))
   }
 
+  @Test(arguments: [
+    #""logo":"https://user:CANARY@example.com/icon.png""#,
+    #""variables":{"type":"object","properties":{"endpoint":{"type":"string","default":"https://user:CANARY@example.com"}}}"#,
+  ])
+  func credentialLocatorsRequirePrivateManifestRewrite(_ field: String) throws {
+    let fixture = try NativeImportFixture()
+    let path = ".cursor-plugin/plugin.json"
+    try fixture.write(path, #"{"name":"demo",\#(field)}"#)
+    let proposal = try SourceImport.preview(fixture.input(.cursorPluginV1, path))
+    let diagnostics = proposal.diagnostics.filter { $0.code == .credentialBinding }
+    #expect(diagnostics.count == 1)
+    #expect(diagnostics.first?.severity == .blocking)
+    #expect(proposal.preservationBindings == diagnostics.map(\.location))
+    #expect(
+      proposal.resources.contains {
+        $0.path == path && $0.requiresBindingRewrite && $0.observedHash == nil
+      })
+    #expect(!String(reflecting: proposal).contains("CANARY"))
+  }
+
   @Test func nativeProfileProvenanceUsesUpstreamSourcesAndHonestDocumentationStatus() {
     #expect(
       SourceImportProfile.codexConfigV1.producerRevision

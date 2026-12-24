@@ -222,10 +222,11 @@ struct HostPluginRemoval: Sendable {
     let (inventory, selected) = try observe(id)
     var observed = selected
     observed.installed = selected.claudeInstallationCount > 0
-    if scope == .local, !hasExclusiveClaudeLocalOwnership(of: locations.project),
-      disabling || selected.claudeInstallationCount == 0
-    {
-      return report(.current, "Preserved shared Claude local settings.", observed: observed)
+    // Uninstall also edits the primary checkout's toggle, even for a worktree-specific row.
+    if scope == .local, !hasExclusiveClaudeLocalOwnership(of: locations.project) {
+      return report(
+        .current, "Skipped Claude local cleanup to preserve shared worktree settings.",
+        observed: observed)
     }
     if (observed.installed == false && observed.explicit == nil)
       || (disabling && observed.explicit == false)

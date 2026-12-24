@@ -26,9 +26,11 @@ enum NativeContainerImport {
     if input.profile != .agentPluginV1 {
       for (index, key) in parsed.fields.keys.sorted().enumerated() {
         let kind = NativePluginFields.Field(key)
-        guard kind != .structural else { continue }
+        guard kind != .structural || key == "logo" || key == "variables" else { continue }
         let value = parsed.fields[key]!
-        let location = parsed.location([key], display: "/member[\(index)]")
+        let location =
+          kind == .structural
+          ? parsed.location([key]) : parsed.location([key], display: "/member[\(index)]")
         let credential = ImportInput.credentialField(key)
         if credential { diagnostics.binding(location) }
         let nested = NativeImportInput.sensitive(value, at: location, into: &diagnostics)

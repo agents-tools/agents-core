@@ -6,6 +6,7 @@ import NativeDocuments
 /// Read-only host inventory and explicit, independently reconciled plugin synchronization.
 public enum HostPluginExecutor {
   @TaskLocal static var beforeCommandReadbackForTesting: (@Sendable () async -> Void)?
+  @TaskLocal static var beforeFileRevalidationForTesting: (@Sendable () throws -> Void)?
 
   public static func inspect(
     scope: InstallScope = .project, agents: [AgentID]? = nil,
@@ -193,11 +194,13 @@ public enum HostPluginExecutor {
           provider: RequiredBindingProvider(), admittedRoutes: Set(routes)
         ) { update in
           // Another sync may have published between preflight and scope admission.
+          try beforeFileRevalidationForTesting?()
           for index in runnableFiles {
             let preview = try mutationPreview(targets[index], locations: locations)
             previews[index] = preview
             if preview.status.drift == .unsupported {
-              throw CoreError.unsupported(preview.status.diagnostic ?? "Unsupported plugin target.")
+              throw update.failure(
+                CoreError.unsupported(preview.status.diagnostic ?? "Unsupported plugin target."))
             }
           }
           try Task.checkCancellation()

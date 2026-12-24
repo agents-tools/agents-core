@@ -343,8 +343,12 @@ final class ReconcilePlanStage {
         }
       }
       if !retained.isEmpty {
-        let slice = try CheckoutReconciler.slice(previous, lowerings: Set(retained.map(\.id)))
-        portable = try CheckoutReconciler.merge(slice, into: portable, priorArtifacts: [:]).0
+        let slice = try CheckoutReconciler.slice(
+          previous, lowerings: Set(retained.map(\.id)), projectHostRecipients: true)
+        portable = try CheckoutReconciler.merge(
+          slice, into: portable, priorArtifacts: [:],
+          currentArtifacts: Dictionary(uniqueKeysWithValues: graph.artifacts.map { ($0.name, $0) })
+        ).0
       }
     }
     portable.nativeAuthorities = nil

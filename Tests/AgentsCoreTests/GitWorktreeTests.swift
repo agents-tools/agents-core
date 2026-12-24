@@ -5,6 +5,45 @@ import Testing
 @testable import AgentsCore
 
 @Suite(.functionalFileSystem) struct GitWorktreeTests {
+  @Test(arguments: [false, true])
+  func userTransactionDoesNotRequireClaudeProject(_ malformed: Bool) throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent("project")
+    if malformed {
+      try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+      try Data("invalid".utf8).write(to: project.appendingPathComponent(".git"))
+    }
+    let store = StateStore(
+      scope: .user,
+      environment: .init(
+        projectDirectory: project, homeDirectory: root, environment: [:]))
+    let file = store.cacheDirectory.appendingPathComponent("artifact-content/settings.local.json")
+    let bytes = Data("{}".utf8)
+    try store.withLock {
+      let transaction = FileTransaction(store: store)
+      try transaction.replace(file, with: .data(bytes))
+      try transaction.commit()
+    }
+    #expect(try Data(contentsOf: file) == bytes)
+    #expect(FileManager.default.fileExists(atPath: project.path) == malformed)
+  }
+
+  @Test func userTransactionRejectsResolvedClaudeProjectAlias() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent(".agents/cache/materialized")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let store = StateStore(
+      scope: .user,
+      environment: .init(projectDirectory: project, homeDirectory: root, environment: [:]))
+    let settings = project.appendingPathComponent(".claude/settings.local.json")
+    let error = try #require(throws: CoreError.self) {
+      try TransactionPaths(store: store).path(for: settings)
+    }
+    #expect(String(describing: error).contains("native target belongs to another scope"))
+  }
+
   @Test func claudeLocalAuthorityFollowsOnlyVerifiedWorktrees() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }

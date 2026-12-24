@@ -3,9 +3,20 @@ import AgentsInstructions
 import Foundation
 
 extension LedgerComponent {
-  package func isHostPlugin(for agents: Set<AgentID>) -> Bool {
+  fileprivate var isHostPlugin: Bool {
     kind == "plugin" && payload.object?["mode"]?.text == "host"
-      && !agents.isDisjoint(with: recipients)
+  }
+
+  package func isHostPlugin(for agents: Set<AgentID>) -> Bool {
+    isHostPlugin && !agents.isDisjoint(with: recipients)
+  }
+
+  func projectingHostRecipients(_ agents: [AgentID]) -> Self {
+    var projected = self
+    projected.recipients = agents
+    projected.payload.object?["agents"] = .init(array: agents.map { .init($0.rawValue) })
+    if !agents.contains(.claudeCode) { projected.payload.object?["claudeScope"] = nil }
+    return projected
   }
 }
 
@@ -197,12 +208,9 @@ package struct LedgerImpact {
         let selected: Bool?
         if let hostAgents {
           if c.isHostPlugin(for: hostAgents), names.isEmpty || names.contains(c.name) {
-            c.recipients.removeAll(where: hostAgents.contains)
-            if c.recipients.isEmpty { continue }
-            var fields = c.payload.object!
-            fields["agents"] = .init(array: c.recipients.map { .init($0.rawValue) })
-            if !c.recipients.contains(.claudeCode) { fields["claudeScope"] = nil }
-            c.payload = .init(object: fields)
+            let remaining = c.recipients.filter { !hostAgents.contains($0) }
+            if remaining.isEmpty { continue }
+            c = c.projectingHostRecipients(remaining)
           }
           selected = false
         } else {
@@ -291,6 +299,21 @@ package struct LedgerImpact {
         c.source = "input"
         c.declaringSource = "producer"
         c.resources = resources.map(\.hash)
+        // Partial host sync can store one declaration in separate generations.
+        // Protect each host's own inputs regardless of how its siblings are grouped.
+        if c.isHostPlugin && !c.recipients.isEmpty {
+          for agent in c.recipients {
+            let destination = "plugin:" + agent.rawValue
+            let digest = try ResolvedLedgerCodec.digest(
+              Projection(
+                component: c.projectingHostRecipients([agent]), sources: sources,
+                resources: resources))
+            if !result[destination, default: []].contains(digest) {
+              result[destination, default: []].append(digest)
+            }
+          }
+          continue
+        }
         let digest = try ResolvedLedgerCodec.digest(
           Projection(component: c, sources: sources, resources: resources))
         let destinations: [String]

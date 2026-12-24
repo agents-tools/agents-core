@@ -74,8 +74,15 @@ struct TransactionPaths {
     }
     for route in nativeRoutes where route.shared || route.permits(store.scope) {
       guard destination.lastPathComponent.utf8.elementsEqual(route.basename.utf8) else { continue }
-      let registered = try route.physicalDirectory(store.environment)
-        .appendingPathComponent(route.basename)
+      let directory: URL
+      if route.permits(store.scope) {
+        directory = try route.physicalDirectory(store.environment)
+      } else {
+        // Check for aliases when the other scope is available, without requiring it to exist.
+        guard let foreign = try? route.physicalDirectory(store.environment) else { continue }
+        directory = foreign
+      }
+      let registered = directory.appendingPathComponent(route.basename)
       guard registered.path.utf8.elementsEqual(destination.path.utf8) else {
         continue
       }

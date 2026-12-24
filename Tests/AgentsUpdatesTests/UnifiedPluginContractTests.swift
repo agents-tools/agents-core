@@ -127,6 +127,85 @@ struct UnifiedPluginContractTests {
           contentsOf: fixture.home.appendingPathComponent(".agents/new/gemini-extension.json")))
   }
 
+  @Test func splitHostRetainsOnlyBlockedRecipientsAcrossFilteredUpdate() async throws {
+    let fixture = try HostPluginFixture()
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let store = StateStore(scope: .user, environment: fixture.environment)
+    let source = store.directory.appendingPathComponent("review")
+    try fixture.write(
+      #"{"name":"review"}"#, at: source.appendingPathComponent(".cursor-plugin/plugin.json"))
+    try fixture.write(
+      #"{"name":"review","version":"1"}"#,
+      at: source.appendingPathComponent("gemini-extension.json"))
+    let declaration = """
+      components:
+        - {kind: plugin, mode: host, name: review, source: '.', path: review, agents: [cursor, gemini-cli]}
+      """
+    try fixture.declare(declaration, scope: .user)
+    func sync() async throws -> [HostPluginSyncResult] {
+      try await HostPluginExecutor.sync(
+        scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    }
+    let first = try await sync()
+    try #require(first.map(\.outcome) == [.installed, .installed])
+    let cursor = fixture.home.appendingPathComponent(".cursor/plugins/local/review")
+    try FileManager.default.moveItem(at: cursor, to: fixture.root.appendingPathComponent("saved"))
+    let foreign = cursor.appendingPathComponent("other")
+    try fixture.write("external", at: foreign)
+    let result = try await sync()
+    #expect(result.first { $0.status.agent == .cursor }?.outcome == .unsupported)
+    #expect(result.first { $0.status.agent == .geminiCLI }?.outcome == .unchanged)
+    let ledger = try store.loadLedger()
+    let records = ledger.components.values.filter { $0.kind == "plugin" && $0.name == "review" }
+    #expect(records.flatMap(\.recipients).map(\.rawValue).sorted() == ["cursor", "gemini-cli"])
+    for record in records {
+      #expect(
+        record.payload.object?["agents"]?.array?.compactMap(\.text)
+          == record.recipients.map(\.rawValue))
+    }
+    let skill = "---\nname: demo\ndescription: Local\n---\nHello\n"
+    try fixture.write(skill, at: store.directory.appendingPathComponent("skills/demo/SKILL.md"))
+    try fixture.declare(
+      declaration
+        + "\n  - {kind: skills, source: '.', select: [demo], agents: [claude-code], mode: copy}",
+      scope: .user)
+    _ = try UpdateOperations.withPreparedUpdate(
+      .update(.init(kinds: [.skills])), scope: .user, environment: fixture.environment
+    ) { try $0.apply() }
+    let installed = fixture.home.appendingPathComponent(".claude/skills/demo/SKILL.md")
+    #expect(try String(contentsOf: installed, encoding: .utf8) == skill)
+    #expect(try String(contentsOf: foreign, encoding: .utf8) == "external")
+    #expect(await runner.calls.isEmpty)
+  }
+
+  @Test func newlyUnsupportedFileDoesNotBlockIndependentVendor() async throws {
+    let fixture = try HostPluginFixture()
+    let runner = RecordingHostRunner { _, _ in .cliUnavailable }
+    try fixture.write(
+      #"{"name":"review"}"#,
+      at: fixture.home.appendingPathComponent(".agents/review/.cursor-plugin/plugin.json"))
+    try fixture.declare(
+      """
+      components:
+        - {kind: plugin, mode: host, name: review, source: '.', path: review, agents: [cursor]}
+        - {kind: plugin, name: vendor, pluginId: vendor@team, agents: [codex]}
+      """, scope: .user)
+    let foreign = fixture.home.appendingPathComponent(".cursor/plugins/local/review/other")
+    let introduceConflict: @Sendable () throws -> Void = {
+      try fixture.write("external", at: foreign)
+    }
+    let result = try await HostPluginExecutor.$beforeFileRevalidationForTesting.withValue(
+      introduceConflict
+    ) {
+      try await HostPluginExecutor.sync(
+        scope: .user, apply: true, environment: fixture.environment, runner: runner)
+    }
+    #expect(result.first { $0.status.agent == .cursor }?.outcome == .unsupported)
+    #expect(result.first { $0.status.agent == .codex }?.outcome == .cliUnavailable)
+    #expect(await runner.calls == [["codex", "plugin", "add", "vendor@team", "--json"]])
+    #expect(try String(contentsOf: foreign, encoding: .utf8) == "external")
+  }
+
   @Test func cursorCopiesHostOwnedManifestFieldsIntact() async throws {
     let fixture = try HostPluginFixture()
     let source = fixture.home.appendingPathComponent(".agents/example/.cursor-plugin/plugin.json")
@@ -507,6 +586,43 @@ struct UnifiedPluginContractTests {
       #expect(try !String(contentsOf: registry, encoding: .utf8).contains("review"))
     }
     #expect(await runner.calls.isEmpty)
+  }
+
+  @Test(arguments: [false, true])
+  func sharedClaudeUninstallPreservesInstalledRowAndToggle(_ fromLinked: Bool) async throws {
+    let fixture = try HostPluginFixture()
+    let project = fixture.project
+    let linked = fixture.root.appendingPathComponent("linked")
+    try FixtureGit.initialize(project, branch: "main")
+    try fixture.declare(
+      "components: [{kind: plugin, name: review, pluginId: review@work, agents: [claude-code], claudeScope: local}]"
+    )
+    try FixtureGit.run(project, ["add", ".agent/agents.yaml"])
+    try FixtureGit.run(project, ["commit", "-m", "Claude plugin"])
+    try FixtureGit.run(project, ["worktree", "add", "--detach", linked.path])
+    let settings = project.appendingPathComponent(".claude/settings.local.json")
+    let cache = fixture.home.appendingPathComponent(".claude/plugins/cache/work/review/1")
+    try fixture.write(
+      #"{"name":"review"}"#, at: cache.appendingPathComponent(".claude-plugin/plugin.json"))
+    try fixture.writeClaudeRows(
+      [project, linked].map {
+        ["scope": "local", "projectPath": $0.path, "installPath": cache.path]
+      })
+    let rows = fixture.home.appendingPathComponent(".claude/plugins/installed_plugins.json")
+    let before = try Data(contentsOf: rows)
+    let enabled = #"{"enabledPlugins":{"review@work":true}}"#
+    try fixture.write(enabled, at: settings)
+    var environment = fixture.environment
+    environment.projectDirectory = fromLinked ? linked : project
+    let runner = RecordingHostRunner { _, _ in .failed }
+    let removal = try await HostPluginExecutor.remove(
+      .init(target: "review", cleanup: .uninstall), environment: environment, runner: runner)
+    #expect(removal.ok)
+    #expect(removal.hostResults.first?.outcome == .unchanged)
+    #expect(removal.hostResults.first?.status.installed == true)
+    #expect(await runner.calls.isEmpty)
+    #expect(try String(contentsOf: settings, encoding: .utf8) == enabled)
+    #expect(try Data(contentsOf: rows) == before)
   }
 
   @Test func linkedClaudeLocalUsesPrimaryToggleAndCheckoutInstallation() async throws {

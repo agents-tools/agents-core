@@ -238,12 +238,8 @@ package enum HostPluginConfigurationRoute {
     guard try route.physicalDirectory(store.environment).path == resource.parent.url.path else {
       throw CoreError.unsafePath("Claude local settings root changed")
     }
-    let descriptors = CommandDescriptors([lock.descriptor])
-    defer { descriptors.values.withLock { $0.removeAll() } }
     try Task.checkCancellation()
-    return try await $commandDescriptors.withValue(descriptors) {
-      try await command()
-    }
+    return try await command()
   }
 
   package static func withCodexCommandLocks<Result>(
