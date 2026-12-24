@@ -64,10 +64,7 @@ extension Expansion {
       if view.pin != nil, miss == nil, !resources.isEmpty {
         // A vendor installs from a directory marketplace. Retain its manifest alongside
         // the selected bundle so the exact registration can also be replayed offline.
-        for (agent, manifest) in [
-          (AgentID.claudeCode, ".claude-plugin/marketplace.json"),
-          (.codex, ".agents/plugins/marketplace.json"),
-        ]
+        for (agent, manifest) in HostPluginLayout.marketplaceManifests
         where recipients.contains(agent) {
           do {
             let file = try view.resource(manifest, recursive: false, optional: true)
