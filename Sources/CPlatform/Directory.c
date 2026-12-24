@@ -76,8 +76,9 @@ int platform_probe_lease(int directory, const char *name, bool *busy,
   int result = 0;
   struct stat info;
   if (fstat(fd, &info) < 0) { result = errno; goto done; }
-  if (!S_ISREG(info.st_mode) || info.st_nlink != 1 || info.st_uid != geteuid() ||
+  if (!S_ISREG(info.st_mode) || info.st_nlink > 1 || info.st_uid != geteuid() ||
       (info.st_mode & 07777) != 0600) { result = EACCES; goto done; }
+  if (info.st_nlink == 0) { result = ENOENT; goto done; }
   while (platform_flock(fd, LOCK_SH | LOCK_NB) < 0) {
     if (errno == EINTR) continue;
     if (errno == EWOULDBLOCK) *busy = true;
@@ -86,6 +87,7 @@ int platform_probe_lease(int directory, const char *name, bool *busy,
   }
   if (marker) {
     if (fstat(fd, &info) < 0) result = errno;
+    else if (info.st_nlink == 0) result = ENOENT;
     else if ((uintmax_t)info.st_size > capacity) result = EOVERFLOW;
     else {
       ssize_t n;

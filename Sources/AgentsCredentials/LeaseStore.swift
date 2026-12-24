@@ -28,25 +28,40 @@ struct LeaseMarker: Codable, Equatable {
     guard code == 0 else { return true }
     return !value.zombie && marker == Self(value)
   }
+}
 
-  // Only the child owner can retire a marker after reaping. A launcher
-  // crash leaves the recorded identity for the next exclusive acquisition.
-  static func retire(on lease: LockHandle) throws {
-    try lease.withDescriptor { fd in
-      guard ftruncate(fd, 0) == 0 else {
-        throw CredentialError.filesystem(operation: "retire a lease", code: errno)
-      }
+struct LeaseInspection {
+  let mode: LeaseMode
+  let activeSessionCount: Int
+}
+
+private struct LeaseEntry {
+  enum Kind { case primary, mutator, session, staging }
+
+  let stem: String
+  let kind: Kind
+
+  init?(_ name: String) {
+    let hidden = name.hasPrefix(".")
+    let parts = (hidden ? name.dropFirst() : name[...]).split(
+      separator: ".", omittingEmptySubsequences: false)
+    guard let first = parts.first, ShimManager.parseInvocationName(String(first)) != nil else {
+      return nil
     }
-  }
-
-  func register(on lease: LockHandle) throws {
-    let data = try JSONEncoder().encode(self)
-    try lease.withDescriptor { fd in
-      guard data.withUnsafeBytes({ pwrite(fd, $0.baseAddress, $0.count, 0) }) == data.count,
-        ftruncate(fd, off_t(data.count)) == 0, fsync(fd) == 0
-      else {
-        throw CredentialError.filesystem(operation: "register a provider", code: errno)
-      }
+    stem = String(first)
+    switch (hidden, Array(parts.dropFirst())) {
+    case (false, ["lock"]): kind = .primary
+    case (false, ["mutator", "lease"]): kind = .mutator
+    case (false, let suffix)
+    where suffix.count == 2 && suffix[1] == "lease"
+      && UUID(uuidString: String(suffix[0])) != nil:
+      kind = .session
+    case (true, let suffix)
+    where (suffix.count == 3 || (suffix.count == 4 && suffix[0] == "mutator"))
+      && suffix.suffix(2) == ["lease", "tmp"]
+      && UUID(uuidString: String(suffix[suffix.count - 3])) != nil:
+      kind = .staging
+    default: return nil
     }
   }
 }
@@ -54,39 +69,321 @@ struct LeaseMarker: Codable, Equatable {
 struct LeaseStore {
   let paths: CredentialPaths
 
-  func isActive(provider: ProviderID, profile: String) throws -> Bool {
-    let name = try paths.leaseFile(provider: provider, profile: profile).lastPathComponent
-    try paths.requireExistingDirectory(paths.leases, mode: 0o700)
-    let fd = open(paths.leases.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW)
-    guard fd >= 0 else { throw CredentialError.unsafeFilesystemItem }
-    defer { close(fd) }
+  func inspect(provider: ProviderID, profile: String) throws -> LeaseInspection {
+    let stem = try paths.leaseStem(provider: provider, profile: profile)
+    let directory = try openDirectory()
+    defer { close(directory) }
+
+    var primary: LockHandle?
+    defer { primary?.release() }
+    if let fd = try FileLock.openDescriptor(
+      at: directory, name: stem + ".lock", flags: O_RDONLY, allowMissing: true)
+    {
+      primary = try FileLock.lockDescriptor(fd, operation: LOCK_SH | LOCK_NB)
+      guard let primary, try !LeaseMarker.active(readMarker(primary)) else {
+        return LeaseInspection(mode: .exclusive, activeSessionCount: 0)
+      }
+    }
+
+    if try isActive(at: directory, name: stem + ".mutator.lease") {
+      return LeaseInspection(mode: .exclusive, activeSessionCount: 0)
+    }
+    var count = 0
+    for name in try names(in: directory) {
+      guard let entry = LeaseEntry(name), entry.stem == stem, entry.kind == .session else {
+        continue
+      }
+      if try isActive(at: directory, name: name) { count += 1 }
+    }
+    return LeaseInspection(mode: count > 0 ? .shared : .idle, activeSessionCount: count)
+  }
+
+  func acquireShared(provider: ProviderID, profile: String) throws -> ProfileLease {
+    try acquire(provider: provider, profile: profile, exclusive: false, launchesChild: true)
+  }
+
+  func acquireExclusive(provider: ProviderID, profile: String, launchesChild: Bool) throws
+    -> ProfileLease
+  {
+    try acquire(
+      provider: provider, profile: profile, exclusive: true, launchesChild: launchesChild)
+  }
+
+  // The caller holds .cli.lock exclusively during admission.
+  private func acquire(
+    provider: ProviderID, profile: String, exclusive: Bool, launchesChild: Bool
+  ) throws -> ProfileLease {
+    let stem = try paths.leaseStem(provider: provider, profile: profile)
+    let directory = try openDirectory()
+    var transferred = false
+    defer { if !transferred { close(directory) } }
+    let busy = CredentialError.profileBusy(provider: provider, profile: profile)
+    let flags = (exclusive ? O_RDWR : O_RDONLY) | O_CREAT
+    guard
+      let fd = try FileLock.openDescriptor(
+        at: directory, name: stem + ".lock", flags: flags, allowMissing: false),
+      let primary = try FileLock.lockDescriptor(
+        fd, operation: (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB)
+    else { throw busy }
+    defer { if !transferred { primary.release() } }
+    let legacy = try readMarker(primary)
+    if try LeaseMarker.active(legacy) { throw busy }
+    if exclusive, !legacy.isEmpty {
+      try primary.withDescriptor { fd in
+        guard ftruncate(fd, 0) == 0 else {
+          throw CredentialError.filesystem(operation: "retire a legacy lease", code: errno)
+        }
+      }
+    }
+
+    let mutator = stem + ".mutator.lease"
+    if exclusive {
+      if try sweep(at: directory, name: mutator) { throw busy }
+    } else if try isActive(at: directory, name: mutator) {
+      throw busy
+    }
+    for name in try names(in: directory) {
+      guard let entry = LeaseEntry(name), entry.stem == stem else { continue }
+      switch entry.kind {
+      case .session:
+        if try sweep(at: directory, name: name), exclusive { throw busy }
+      case .staging:
+        // A shared launch may already be preparing its marker outside .cli.lock.
+        _ = try sweep(at: directory, name: name, staging: true)
+      case .primary, .mutator:
+        break
+      }
+    }
+
+    var marker: ProfileLease.Marker?
+    if launchesChild {
+      let session = UUID().uuidString
+      let published = exclusive ? mutator : "\(stem).\(session).lease"
+      let staged =
+        exclusive ? ".\(stem).mutator.\(session).lease.tmp" : ".\(published).tmp"
+      marker = try stage(at: directory, staged: staged, published: published, busy: busy)
+    }
+    transferred = true
+    return ProfileLease(primary: primary, directory: directory, marker: marker)
+  }
+
+  private func stage(at directory: Int32, staged: String, published: String, busy: CredentialError)
+    throws -> ProfileLease.Marker
+  {
+    let flags = O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
+    let opened = openat(directory, staged, flags, mode_t(0o600))
+    guard opened >= 0 else {
+      throw CredentialError.filesystem(operation: "stage a lease", code: errno)
+    }
+    var transferred = false
+    defer { if !transferred { unlinkat(directory, staged, 0) } }
+    let fd = try FileLock.aboveStandardStreams(opened)
+    guard let lock = try FileLock.lockDescriptor(fd, operation: LOCK_EX | LOCK_NB) else {
+      throw busy
+    }
+    try lock.withDescriptor { fd in
+      guard fchmod(fd, 0o600) == 0 else {
+        throw CredentialError.filesystem(operation: "set lease permissions", code: errno)
+      }
+    }
+    transferred = true
+    return ProfileLease.Marker(staged: staged, published: published, lock: lock)
+  }
+
+  private func isActive(at directory: Int32, name: String) throws -> Bool {
     var busy = false
     var buffer = [UInt8](repeating: 0, count: 1024)
     var length = 0
-    let result = platform_probe_lease(fd, name, &busy, &buffer, buffer.count, &length)
+    let result = platform_probe_lease(directory, name, &busy, &buffer, buffer.count, &length)
     if result == ENOENT { return false }
     guard result == 0 else {
       throw CredentialError.filesystem(operation: "inspect a lease", code: result)
     }
-    if busy { return true }
-    return try LeaseMarker.active(Data(buffer.prefix(length)))
+    return busy ? true : try LeaseMarker.active(Data(buffer.prefix(length)))
   }
 
-  func acquire(provider: ProviderID, profile: String) throws -> LockHandle {
-    let url = try paths.leaseFile(provider: provider, profile: profile)
-    let busy = CredentialError.profileBusy(provider: provider, profile: profile)
-    guard let lease = try FileLock(url: url).tryAcquireExclusiveLock() else { throw busy }
-    try lease.withDescriptor { fd in
-      var buffer = [UInt8](repeating: 0, count: 1024)
-      let count = pread(fd, &buffer, buffer.count, 0)
-      guard count >= 0, count < buffer.count else {
-        throw CredentialError.invalidMetadata(file: "lease")
+  // Returns whether the entry still reserves the profile or session.
+  private func sweep(at directory: Int32, name: String, staging: Bool = false) throws -> Bool {
+    guard
+      let fd = try FileLock.openDescriptor(
+        at: directory, name: name, flags: O_RDWR, allowMissing: true)
+    else { return false }
+    guard let lock = try FileLock.lockDescriptor(fd, operation: LOCK_EX | LOCK_NB) else {
+      return true
+    }
+    defer { lock.release() }
+    if !staging, try LeaseMarker.active(readMarker(lock)) { return true }
+    try unlinkLease(at: directory, name: name)
+    return false
+  }
+
+  func validateDirectory() throws {
+    let directory = try openDirectory()
+    defer { close(directory) }
+    for name in try names(in: directory) {
+      var info = stat()
+      if fstatat(directory, name, &info, AT_SYMLINK_NOFOLLOW) != 0 {
+        let code = errno
+        if code == ENOENT { continue }
+        throw CredentialError.filesystem(operation: "inspect a lease entry", code: code)
       }
-      if try LeaseMarker.active(Data(buffer.prefix(count))) { throw busy }
-      if count > 0, ftruncate(fd, 0) != 0 {
-        throw CredentialError.filesystem(operation: "retire a lease", code: errno)
+      if info.st_nlink == 0 { continue }
+      guard LeaseEntry(name) != nil else { throw CredentialError.unsafeFilesystemItem }
+      try CredentialPaths.validate(info, type: S_IFREG, mode: 0o600)
+    }
+  }
+
+  private func openDirectory() throws -> Int32 {
+    let opened = open(paths.leases.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+    guard opened >= 0 else {
+      throw CredentialError.filesystem(operation: "open the leases directory", code: errno)
+    }
+    let fd = try FileLock.aboveStandardStreams(opened)
+    do {
+      var info = stat()
+      guard fstat(fd, &info) == 0 else {
+        throw CredentialError.filesystem(operation: "inspect the leases directory", code: errno)
+      }
+      try CredentialPaths.validate(info, type: S_IFDIR, mode: 0o700)
+      return fd
+    } catch {
+      close(fd)
+      throw error
+    }
+  }
+
+  private func names(in directory: Int32) throws -> [String] {
+    let fd = fcntl(directory, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)
+    guard fd >= 0 else {
+      throw CredentialError.filesystem(operation: "duplicate the leases directory", code: errno)
+    }
+    guard let stream = fdopendir(fd) else {
+      let code = errno
+      close(fd)
+      throw CredentialError.filesystem(operation: "scan the leases directory", code: code)
+    }
+    defer { closedir(stream) }
+    var names: [String] = []
+    while true {
+      errno = 0
+      guard let entry = readdir(stream) else {
+        let code = errno
+        guard code == 0 else {
+          throw CredentialError.filesystem(operation: "scan the leases directory", code: code)
+        }
+        return names
+      }
+      guard let name = String(validatingCString: platform_entry_name(entry)) else {
+        throw CredentialError.unsafeFilesystemItem
+      }
+      if name != "." && name != ".." { names.append(name) }
+    }
+  }
+}
+
+private func readMarker(_ lock: LockHandle) throws -> Data {
+  try lock.withDescriptor { fd in
+    var buffer = [UInt8](repeating: 0, count: 1025)
+    var count: Int
+    repeat { count = pread(fd, &buffer, buffer.count, 0) } while count < 0 && errno == EINTR
+    guard count >= 0, count < buffer.count else {
+      throw CredentialError.invalidMetadata(file: "lease")
+    }
+    return Data(buffer.prefix(count))
+  }
+}
+
+private func unlinkLease(at directory: Int32, name: String) throws {
+  if unlinkat(directory, name, 0) != 0, errno != ENOENT {
+    throw CredentialError.filesystem(operation: "unlink a lease", code: errno)
+  }
+}
+
+final class ProfileLease: @unchecked Sendable {
+  struct Marker {
+    let staged: String
+    let published: String
+    let lock: LockHandle
+    var isPublished = false
+  }
+
+  private let primary: LockHandle
+  private let mutex = NSLock()
+  private var directory: Int32
+  private var marker: Marker?
+
+  init(primary: LockHandle, directory: Int32, marker: Marker?) {
+    self.primary = primary
+    self.directory = directory
+    self.marker = marker
+  }
+
+  func register(identity: platform_process_identity) throws {
+    mutex.lock()
+    defer { mutex.unlock() }
+    guard let marker, !marker.isPublished else {
+      throw CredentialError.filesystem(operation: "access a staged lease", code: EBADF)
+    }
+    let data = try JSONEncoder().encode(LeaseMarker(identity))
+    try marker.lock.withDescriptor { fd in
+      try data.withUnsafeBytes { bytes in
+        var offset = 0
+        while offset < bytes.count {
+          let count = pwrite(fd, bytes.baseAddress! + offset, bytes.count - offset, off_t(offset))
+          if count < 0, errno == EINTR { continue }
+          guard count > 0 else {
+            throw CredentialError.filesystem(
+              operation: "write a lease", code: count == 0 ? EIO : errno)
+          }
+          offset += count
+        }
+      }
+      guard ftruncate(fd, off_t(data.count)) == 0, fsync(fd) == 0 else {
+        throw CredentialError.filesystem(operation: "sync a staged lease", code: errno)
       }
     }
-    return lease
+    guard platform_rename_exclusive(directory, marker.staged, directory, marker.published) == 0
+    else {
+      throw CredentialError.filesystem(operation: "publish a lease", code: errno)
+    }
+    self.marker?.isPublished = true
+    guard fsync(directory) == 0 else {
+      throw CredentialError.filesystem(operation: "sync the leases directory", code: errno)
+    }
   }
+
+  func retireMarker() throws {
+    mutex.lock()
+    defer { mutex.unlock() }
+    guard let marker else { return }
+    defer {
+      self.marker = nil
+      marker.lock.release()
+    }
+    if marker.isPublished {
+      let code = try marker.lock.withDescriptor { fd in ftruncate(fd, 0) == 0 ? 0 : errno }
+      try unlinkLease(at: directory, name: marker.published)
+      guard code == 0 else {
+        throw CredentialError.filesystem(operation: "retire a lease", code: code)
+      }
+    } else {
+      try unlinkLease(at: directory, name: marker.staged)
+    }
+  }
+
+  func release() {
+    mutex.lock()
+    defer { mutex.unlock() }
+    guard directory >= 0 else { return }
+    if let marker {
+      if !marker.isPublished { try? unlinkLease(at: directory, name: marker.staged) }
+      marker.lock.release()
+      self.marker = nil
+    }
+    close(directory)
+    directory = -1
+    primary.release()
+  }
+
+  deinit { release() }
 }

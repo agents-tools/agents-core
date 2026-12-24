@@ -116,7 +116,10 @@ private func checkCache(_ credential: CredentialOperations) throws {
       at: folder.appendingPathComponent("link"), withDestinationURL: outside)
     try Data(line(cumulative).utf8).write(to: folder.appendingPathComponent("auth.json"))
     _ = try credential.cooldown(provider: .codex, profile: "work", duration: 5, reason: "manual")
-    let lease = try credential.leases.acquire(provider: .codex, profile: "work")
+    let lease = try credential.withCredentialLock {
+      try credential.leases.acquireExclusive(
+        provider: .codex, profile: "work", launchesChild: false)
+    }
     defer { lease.release() }
     let report = try #require(try usage.report().first)
     let metrics = try #require(report.localUsage)
@@ -242,7 +245,7 @@ private func checkCache(_ credential: CredentialOperations) throws {
         provider: .agy, profile: "work", domain: .cli, expectedRegistrationID: selected.id)
     }
 
-    // A replacement can also happen between lookup and exclusive lease acquisition.
+    // A replacement can also happen between lookup and shared lease acquisition.
     do {
       try credentials.runBounded(selected, command: ["agy", "usage", "--json"]) { _ in
         Issue.record("A stale registration reached the provider.")
@@ -269,9 +272,15 @@ private func checkCache(_ credential: CredentialOperations) throws {
     ]}}}
     """
   try fixture(.agy, response: [Data(response.utf8)]) { credential, usage, _ in
-    let lease = try credential.leases.acquire(provider: .agy, profile: "work")
+    let exclusive = try credential.withCredentialLock {
+      try credential.leases.acquireExclusive(provider: .agy, profile: "work", launchesChild: false)
+    }
     #expect(throws: CredentialError.self) { try usage.refresh(provider: .agy, profile: "work") }
-    lease.release()
+    exclusive.release()
+    let shared = try credential.withCredentialLock {
+      try credential.leases.acquireShared(provider: .agy, profile: "work")
+    }
+    defer { shared.release() }
     try usage.refresh(provider: .agy, profile: "work")
     let report = try #require(try usage.report().first)
     #expect(report.quota.count == 3 && report.planTier == "Ultra")

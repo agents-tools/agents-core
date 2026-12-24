@@ -84,12 +84,15 @@ extension CredentialOperations {
       guard registration.domain == .cli else {
         throw CredentialError.unknownProfile(provider: provider, profile: profile)
       }
+      var state = try readState()
       _ = try registeredProvider(
-        in: readState(), provider: provider, profile: profile,
+        in: state, provider: provider, profile: profile,
         expectedRegistrationID: registration.id)
       let account = try paths.requireAccount(provider: provider, profile: profile)
-      let lease = try leases.acquire(provider: provider, profile: profile)
-      return (try launchSpec(provider, account: account, command: command), lease)
+      let spec = try launchSpec(provider, account: account, command: command)
+      try writeState(&state, at: state.updatedAt)
+      let lease = try leases.acquireShared(provider: provider, profile: profile)
+      return (spec, lease)
     }
     try runner.runBounded(spec, lease: lease, exchange: exchange)
   }

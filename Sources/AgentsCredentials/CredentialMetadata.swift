@@ -5,7 +5,8 @@ extension CredentialOperations {
     guard try paths.requireExistingRoot(), let data = try files.read(from: paths.state) else {
       return CredentialState(updatedAt: clock.now())
     }
-    var state = try decode(CredentialState.self, from: data, file: "state.json")
+    var state = try decode(
+      CredentialState.self, from: data, file: "state.json", allowedVersions: 1...2)
     for (provider, entry) in state.providers {
       guard ProviderID(rawValue: provider) != nil else {
         throw CredentialError.invalidMetadata(file: "state.json")
@@ -22,6 +23,7 @@ extension CredentialOperations {
   }
 
   func writeState(_ state: inout CredentialState, at now: Date) throws {
+    state.schemaVersion = 2
     state.updatedAt = now
     try files.write(try encode(state), to: paths.state)
   }
@@ -34,13 +36,15 @@ extension CredentialOperations {
       }
   }
   package func decode<T: Decodable>(
-    _ type: T.Type, from data: Data, file: String
+    _ type: T.Type, from data: Data, file: String, allowedVersions: ClosedRange<Int> = 1...1
   ) throws -> T {
     let decoder = JSONDecoder()
     guard let header = try? decoder.decode(SchemaHeader.self, from: data) else {
       throw CredentialError.invalidMetadata(file: file)
     }
-    guard header.schemaVersion == 1 else { throw CredentialError.unsupportedSchema(file: file) }
+    guard allowedVersions.contains(header.schemaVersion) else {
+      throw CredentialError.unsupportedSchema(file: file)
+    }
     decoder.dateDecodingStrategy = .custom { decoder in
       let date = try decoder.singleValueContainer().decode(String.self)
       if let parsed = try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(date) {

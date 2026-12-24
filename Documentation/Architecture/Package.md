@@ -27,9 +27,10 @@ CPlatform → system libraries and frameworks
 
 `CPlatform` supplies OS primitives and streaming SHA-256 without Swift package
 dependencies. For registered launches, the caller records the gated child's
-identity under its lease before authorizing execution. CPlatform owns the
-gate, execution error channel and process observation. The caller owns the
-lease format and must reap the child even if registration or execution fails.
+identity in a durable marker before authorizing execution. CPlatform owns the
+gate, execution error channel and process observation. Bounded group cleanup
+reports whether it reaped the leader, including when group inspection fails.
+The caller owns the lease format and any outstanding child reap.
 
 `TreeSitterYAML` is an internal C target containing the pinned, unmodified YAML
 parser/scanner and headers, with upstream license and per-file provenance.
@@ -57,16 +58,37 @@ Both domains have a `state.json` registration index and a separate
   `agents.app-auth.<provider>`. Access is noninteractive. Linux rejects live
   App operations with `AppCredentialError.unsupported`.
 
-`CredentialOperations` leases one profile across native login or execution.
-The gated child starts only after its PID and exact start identity are recorded.
-A surviving provider keeps its registration busy after a launcher crash.
+`CredentialOperations` uses a permanent reader-writer lock at
+`leases/<provider>-<profile>.lock`. Native executions and bounded usage
+refreshes take shared locks.
+Login and removal take exclusive locks through authentication verification or
+account deletion and the registration commit. A live legacy marker in the
+primary lock bars admission in either mode.
+
+Under `.cli.lock`, launch preparation saves CLI `state.json` at schema version 2
+before staging a marker. The reader accepts versions 1 and 2, and older clients
+reject version 2 before they can launch using the old lease protocol. The
+`usage-snapshots.json` sidecar uses version 1. Login commits its profile only
+after verifying authentication evidence.
+
+Each child has a separately locked marker. The launcher writes and syncs
+the child's PID and exact start identity in a hidden staging file, publishes
+it by exclusive rename, then syncs `leases/` before opening the launch gate.
+Shared launches publish `<provider>-<profile>.<uuid>.lease` and login publishes
+`<provider>-<profile>.mutator.lease`. A live mutator marker blocks both lease
+modes, and live session markers block exclusive admission. After
+confirmed reaping, the launcher retires the marker while it still owns the
+primary lock. A surviving provider's identity remains available after a
+launcher crash. Status and doctor use read-only lease inspection.
+`activeSessionCount` is an observation of published shared sessions. A ready
+profile outside its cooldown remains available while it has a shared lease.
+
 Execution requires a registered profile. Login and doctor verify the
 provider's authentication storage. Codex uses `$CODEX_HOME/auth.json`,
 Antigravity uses `$GEMINI_HOME/antigravity-cli/antigravity-oauth-token`, and
 Claude Code uses the isolated configuration directory's Keychain service
 on macOS or `$CLAUDE_CONFIG_DIR/.credentials.json`. File checks verify
-presence and filesystem safety without reading token contents. Status,
-doctor and previews leave stale markers intact. Explicit alias sync
+presence and filesystem safety without reading token contents. Explicit alias sync
 installs `<provider>-<profile>` links to the supplied CLI and removes retired
 `<provider>-auto` links that resolve to that executable.
 
@@ -91,8 +113,9 @@ isolated Codex and Claude session logs, bounded per profile to 50,000 entries,
 512 MiB, depth 16 and 1 MiB per line. Combined reports keep separate rows
 for identical names. Claude and Antigravity status-line input is limited to
 256 KiB and requires an explicit domain for an ambiguous name. Only explicit
-CLI refresh starts Codex or Antigravity. It has a 30-second deadline and
-1 MiB output limit. Failed refreshes leave the previous observation intact.
+CLI refresh starts Codex or Antigravity under a shared lease. It has a 30-second
+deadline and 1 MiB output limit. Failed refreshes leave the previous observation
+intact.
 
 ## NativeDocuments
 

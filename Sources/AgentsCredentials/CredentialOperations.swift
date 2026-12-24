@@ -1,6 +1,10 @@
 import CPlatform
 import Foundation
 
+public enum LeaseMode: String, Codable, Equatable, Sendable {
+  case idle, shared, exclusive
+}
+
 public struct ProfileSnapshot: Codable, Equatable, Sendable {
   public let provider: ProviderID
   public let profile: String
@@ -8,6 +12,8 @@ public struct ProfileSnapshot: Codable, Equatable, Sendable {
   public let registrationID: UUID
   public let ready: Bool
   public let activeLease: Bool
+  public let activeSessionCount: Int
+  public let leaseMode: LeaseMode
   public let cooldownUntil: Date?
   public let remainingCooldownSeconds: Int
   public let available: Bool
@@ -15,6 +21,50 @@ public struct ProfileSnapshot: Codable, Equatable, Sendable {
   public let lastLoginAt: Date?
   public let displayHint: String?
   public let cooldownReason: String?
+
+  init(
+    provider: ProviderID, profile: String, aliasCommand: String?, registrationID: UUID,
+    ready: Bool, activeLease: Bool = false, activeSessionCount: Int = 0,
+    leaseMode: LeaseMode? = nil,
+    cooldownUntil: Date?, remainingCooldownSeconds: Int, available: Bool, lastUsedAt: Date?,
+    lastLoginAt: Date?, displayHint: String?, cooldownReason: String?
+  ) {
+    self.provider = provider
+    self.profile = profile
+    self.aliasCommand = aliasCommand
+    self.registrationID = registrationID
+    self.ready = ready
+    self.activeSessionCount = activeSessionCount
+    self.leaseMode = leaseMode ?? (activeLease ? .exclusive : .idle)
+    self.activeLease = activeSessionCount > 0 || self.leaseMode == .exclusive
+    self.cooldownUntil = cooldownUntil
+    self.remainingCooldownSeconds = remainingCooldownSeconds
+    self.available = available
+    self.lastUsedAt = lastUsedAt
+    self.lastLoginAt = lastLoginAt
+    self.displayHint = displayHint
+    self.cooldownReason = cooldownReason
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let fields = try decoder.container(keyedBy: CodingKeys.self)
+    self.init(
+      provider: try fields.decode(ProviderID.self, forKey: .provider),
+      profile: try fields.decode(String.self, forKey: .profile),
+      aliasCommand: try fields.decodeIfPresent(String.self, forKey: .aliasCommand),
+      registrationID: try fields.decode(UUID.self, forKey: .registrationID),
+      ready: try fields.decode(Bool.self, forKey: .ready),
+      activeLease: try fields.decode(Bool.self, forKey: .activeLease),
+      activeSessionCount: try fields.decodeIfPresent(Int.self, forKey: .activeSessionCount) ?? 0,
+      leaseMode: try fields.decodeIfPresent(LeaseMode.self, forKey: .leaseMode),
+      cooldownUntil: try fields.decodeIfPresent(Date.self, forKey: .cooldownUntil),
+      remainingCooldownSeconds: try fields.decode(Int.self, forKey: .remainingCooldownSeconds),
+      available: try fields.decode(Bool.self, forKey: .available),
+      lastUsedAt: try fields.decodeIfPresent(Date.self, forKey: .lastUsedAt),
+      lastLoginAt: try fields.decodeIfPresent(Date.self, forKey: .lastLoginAt),
+      displayHint: try fields.decodeIfPresent(String.self, forKey: .displayHint),
+      cooldownReason: try fields.decodeIfPresent(String.self, forKey: .cooldownReason))
+  }
 }
 
 public struct ExecEnvironmentPlan: Codable, Equatable, Sendable {
@@ -86,8 +136,10 @@ public struct CredentialOperations: Sendable {
   ) throws -> UUID {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
     let prepared = try withCredentialLock {
-      _ = try readState()
-      let lease = try leases.acquire(provider: provider, profile: profile)
+      var state = try readState()
+      try writeState(&state, at: state.updatedAt)
+      let lease = try leases.acquireExclusive(
+        provider: provider, profile: profile, launchesChild: true)
       let account = try paths.prepareAccount(provider: provider, profile: profile)
       let spec = try launchSpec(
         provider, account: account, command: command ?? provider.defaultLoginCommand)
@@ -124,7 +176,8 @@ public struct CredentialOperations: Sendable {
       var providerState = try registeredProvider(
         in: state, provider: provider, profile: profile,
         expectedRegistrationID: expectedRegistrationID)
-      let lease = try leases.acquire(provider: provider, profile: profile)
+      let lease = try leases.acquireExclusive(
+        provider: provider, profile: profile, launchesChild: false)
       defer { lease.release() }
 
       if try CredentialPaths.itemInfo(paths.providerDirectory(provider)) != nil {
@@ -152,7 +205,7 @@ public struct CredentialOperations: Sendable {
       guard let data = state.providers[id.rawValue] else { continue }
       for name in data.profiles.keys.sorted() {
         let record = data.profiles[name]!
-        let active = try leases.isActive(provider: id, profile: name)
+        let lease = try leases.inspect(provider: id, profile: name)
         let ready = (try? paths.requireAccount(provider: id, profile: name)) != nil
         let remaining =
           record.cooldownUntil.map {
@@ -161,9 +214,10 @@ public struct CredentialOperations: Sendable {
         snapshots.append(
           ProfileSnapshot(
             provider: id, profile: name, aliasCommand: "\(id.rawValue)-\(name)",
-            registrationID: record.registrationID, ready: ready, activeLease: active,
+            registrationID: record.registrationID, ready: ready,
+            activeSessionCount: lease.activeSessionCount, leaseMode: lease.mode,
             cooldownUntil: record.cooldownUntil, remainingCooldownSeconds: remaining,
-            available: ready && !record.isCoolingDown(at: now) && !active,
+            available: ready && !record.isCoolingDown(at: now) && lease.mode != .exclusive,
             lastUsedAt: record.lastUsedAt, lastLoginAt: record.lastLoginAt,
             displayHint: record.displayHint,
             cooldownReason: record.cooldownReason))
@@ -199,9 +253,10 @@ public struct CredentialOperations: Sendable {
       var state = try readState()
       let now = clock.now()
       _ = try registeredProvider(in: state, provider: provider, profile: profile)
-      let lease = try leases.acquire(provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let spec = try spec(for: account)
+      try writeState(&state, at: state.updatedAt)
+      let lease = try leases.acquireShared(provider: provider, profile: profile)
       state.providers[provider.rawValue]?.profiles[profile]?.lastUsedAt = now
       try writeState(&state, at: now)
       return (lease: lease, spec: spec)

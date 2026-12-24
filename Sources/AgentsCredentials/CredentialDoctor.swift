@@ -55,13 +55,7 @@ extension CredentialOperations {
           binIsSafe = true
         }
         check("leases directory") {
-          try paths.requireExistingDirectory(paths.leases, mode: 0o700)
-          let names = try FileManager.default.contentsOfDirectory(atPath: paths.leases.path)
-            .sorted()
-          for name in names {
-            if let provider, !name.hasPrefix(provider.rawValue + "-") { continue }
-            try checkLockFile(paths.leases.appendingPathComponent(name))
-          }
+          try leases.validateDirectory()
         }
         var state: CredentialState?
         report("state.json") {
@@ -91,8 +85,14 @@ extension CredentialOperations {
               }
               guard let account else { continue }
               report(tag + " auth") {
-                if try leases.isActive(provider: id, profile: profile) {
-                  return (.warning, "Account is in use.")
+                let lease = try leases.inspect(provider: id, profile: profile)
+                switch lease.mode {
+                case .exclusive: return (.warning, "Account is locked for login or removal.")
+                case .shared:
+                  return (
+                    .warning, "Account is in use (\(lease.activeSessionCount) active session(s))."
+                  )
+                case .idle: break
                 }
                 guard try authentication.isPresent(for: id, in: account) else {
                   return (.fail, "Account has no provider authentication.")
@@ -108,13 +108,6 @@ extension CredentialOperations {
       }
     }
     return checks
-  }
-
-  private func checkLockFile(_ url: URL) throws {
-    guard let info = try CredentialPaths.itemInfo(url) else {
-      throw CredentialError.filesystem(operation: "find a credential lock file", code: ENOENT)
-    }
-    try CredentialPaths.validate(info, type: S_IFREG, mode: 0o600)
   }
 
   private func aliasChecks(state: CredentialState, provider: ProviderID?) -> [DoctorCheck] {

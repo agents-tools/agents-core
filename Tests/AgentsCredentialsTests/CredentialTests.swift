@@ -92,14 +92,17 @@ private func fixture(
 @Test func explicitLaunchPreservesCooldownsAndLeases() throws {
   try fixture { root, paths, credential in
     try credential.login(provider: .codex, profile: "beta")
-    let lease = try LeaseStore(paths: paths).acquire(provider: .codex, profile: "beta")
+    let lease = try credential.withCredentialLock {
+      try credential.leases.acquireExclusive(
+        provider: .codex, profile: "beta", launchesChild: false)
+    }
     defer { lease.release() }
     #expect(throws: CredentialError.self) {
       try credential.remove(provider: .codex, profile: "beta")
     }
     do {
       try credential.exec(provider: .codex, profile: "beta", command: ["codex"])
-      Issue.record("A second launch acquired the profile's lease.")
+      Issue.record("Execution acquired a profile held exclusively.")
     } catch CredentialError.profileBusy(provider: .codex, profile: "beta") {}
     lease.release()
 
@@ -201,10 +204,18 @@ private func fixture(
     #expect(platform_process_identity_read(getpid(), &current) == 0)
     let marker = LeaseMarker(current)
     let lease = try #require(try FileLock(url: url).tryAcquireExclusiveLock())
-    try marker.register(on: lease)
+    let bytes = try JSONEncoder().encode(marker)
+    try lease.withDescriptor { fd in
+      #expect(bytes.withUnsafeBytes { pwrite(fd, $0.baseAddress, $0.count, 0) } == bytes.count)
+    }
     #expect(try operations.status().first?.activeLease == true)
+    #expect(try operations.status().first?.leaseMode == .exclusive)
     lease.release()
     #expect(try operations.status().first?.activeLease == true)
+    do {
+      try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
+      Issue.record("Execution ignored a live legacy marker.")
+    } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
     #expect(throws: CredentialError.self) {
       try operations.remove(provider: .codex, profile: "one")
     }
@@ -232,10 +243,170 @@ private func fixture(
     #expect(try Data(contentsOf: url) == stale)
     #expect(try Data(contentsOf: paths.state) == state)
     #expect(platform_flock(fd, LOCK_UN) == 0)
+    try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
+    #expect(try Data(contentsOf: url) == stale)
+    try operations.remove(provider: .codex, profile: "one")
+    #expect(try Data(contentsOf: url).isEmpty)
     try FileManager.default.removeItem(at: url)
     _ = try operations.status()
     _ = operations.doctor()
     #expect(try CredentialPaths.itemInfo(url) == nil)
+  }
+}
+
+@Test func sharedMarkersCountSessionsAndRetireBeforeReleasingPrimary() throws {
+  try fixture { _, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let stale = paths.leases.appendingPathComponent(".codex-one.\(UUID()).lease.tmp")
+    try AtomicFileStore().write(Data(), to: stale)
+    var identity = platform_process_identity()
+    try #require(platform_process_identity_read(getpid(), &identity) == 0)
+    let (first, second) = try operations.withCredentialLock {
+      let first = try operations.leases.acquireShared(provider: .codex, profile: "one")
+      try first.register(identity: identity)
+      let second = try operations.leases.acquireShared(provider: .codex, profile: "one")
+      return (first, second)
+    }
+    defer {
+      first.release()
+      second.release()
+    }
+    #expect(try CredentialPaths.itemInfo(stale) == nil)
+    #expect(try operations.status().first?.activeSessionCount == 1)
+    #expect(operations.doctor().contains { $0.item == "leases directory" && $0.outcome == .pass })
+    try second.register(identity: identity)
+    let row = try #require(try operations.status().first)
+    #expect(
+      row.activeLease && row.activeSessionCount == 2 && row.leaseMode == .shared && row.available)
+    #expect(
+      operations.doctor().contains {
+        $0.item == "codex-one auth" && $0.message == "Account is in use (2 active session(s))."
+      })
+    #expect(try JSONDecoder().decode(ProfileSnapshot.self, from: JSONEncoder().encode(row)) == row)
+    try first.retireMarker()
+    first.release()
+    #expect(try operations.status().first?.activeSessionCount == 1)
+    try second.retireMarker()
+    #expect(try operations.status().first?.leaseMode == .idle)
+    #expect(throws: CredentialError.self) {
+      try operations.remove(provider: .codex, profile: "one")
+    }
+    second.release()
+    try operations.remove(provider: .codex, profile: "one")
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: paths.leases.path) == ["codex-one.lock"])
+  }
+}
+
+@Test func firstLoginPersistsSchemaBeforePublishingAndHoldsPrimaryDuringAuthentication() throws {
+  try fixture { root, paths, _ in
+    let primary = try paths.leaseFile(provider: .claude, profile: "new")
+    let mutator = paths.leases.appendingPathComponent("claude-new.mutator.lease")
+    let operations = CredentialOperations(
+      paths: paths, environment: [:], currentDirectory: root.path,
+      authentication: AuthenticationEvidence { _ in
+        let marker = try CredentialPaths.itemInfo(mutator)
+        let writer = try FileLock(url: primary).tryAcquireExclusiveLock()
+        #expect(marker == nil)
+        #expect(writer == nil)
+        return true
+      })
+    try operations.login(
+      provider: .claude, profile: "new",
+      command: [
+        "/bin/sh", "-ec",
+        #"""
+        /usr/bin/grep -Eq '"schemaVersion"[[:space:]]*:[[:space:]]*2' "$1"
+        if /usr/bin/grep -q '"new"' "$1"; then exit 1; fi
+        test -s "$2"
+        test -f "$3"
+        test ! -s "$3"
+        """#,
+        "sh", paths.state.path, mutator.path, primary.path,
+      ])
+    let row = try #require(try operations.status().first)
+    #expect(row.profile == "new" && row.leaseMode == .idle)
+  }
+}
+
+@Test func publishedMutatorBlocksBothModesAfterRelease() throws {
+  try fixture { _, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let lease = try operations.withCredentialLock {
+      try operations.leases.acquireExclusive(provider: .codex, profile: "one", launchesChild: true)
+    }
+    defer { lease.release() }
+    var identity = platform_process_identity()
+    try #require(platform_process_identity_read(getpid(), &identity) == 0)
+    try lease.register(identity: identity)
+    lease.release()
+
+    let marker = paths.leases.appendingPathComponent("codex-one.mutator.lease")
+    let bytes = try Data(contentsOf: marker)
+    let row = try #require(try operations.status().first)
+    #expect(row.leaseMode == .exclusive && row.activeSessionCount == 0 && !row.available)
+    #expect(
+      operations.doctor().contains {
+        $0.item == "codex-one auth" && $0.message == "Account is locked for login or removal."
+      })
+    do {
+      try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
+      Issue.record("Execution ignored a live mutator marker.")
+    } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
+    do {
+      try operations.remove(provider: .codex, profile: "one")
+      Issue.record("Removal ignored a live mutator marker.")
+    } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
+    #expect(try Data(contentsOf: marker) == bytes)
+  }
+}
+
+@Test(arguments: [true, false])
+func snapshotDecodesLegacyLeaseFlag(active: Bool) throws {
+  let bytes = Data(
+    """
+    {"provider":"codex","profile":"one","registrationID":"\(UUID())","ready":true,
+    "activeLease":\(active),"remainingCooldownSeconds":0,"available":\(!active)}
+    """.utf8)
+  let row = try JSONDecoder().decode(ProfileSnapshot.self, from: bytes)
+  #expect(row.activeLease == active)
+  #expect(row.activeSessionCount == 0)
+  #expect(row.leaseMode == (active ? .exclusive : .idle))
+}
+
+@Test func sharedLaunchesValidateCommandThenMigrateLegacyState() throws {
+  try fixture { _, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    var legacy = try operations.readState()
+    legacy.schemaVersion = 1
+    let bytes = try operations.encode(legacy)
+    let command = [
+      "/bin/sh", "-ec",
+      #"/usr/bin/grep -Eq '"schemaVersion"[[:space:]]*:[[:space:]]*2' "$1""#,
+      "sh", paths.state.path,
+    ]
+    let registration = try operations.withRegistrations(.cli) { rows, _ in
+      try #require(rows.first)
+    }
+
+    try operations.files.write(bytes, to: paths.state)
+    #expect(throws: CredentialError.self) {
+      try operations.exec(provider: .codex, profile: "one", command: [])
+    }
+    #expect(throws: CredentialError.self) {
+      try operations.runBounded(registration, command: []) { _ in }
+    }
+    #expect(try Data(contentsOf: paths.state) == bytes)
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: paths.leases.path) == ["codex-one.lock"])
+    try operations.exec(provider: .codex, profile: "one", command: command)
+    #expect(try operations.readState().schemaVersion == 2)
+
+    try operations.files.write(bytes, to: paths.state)
+    try operations.runBounded(registration, command: command) { _ in }
+    #expect(try operations.readState().schemaVersion == 2)
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: paths.leases.path) == ["codex-one.lock"])
   }
 }
 
@@ -558,8 +729,9 @@ private func unsafeAuthenticationFailsLoginAndDoctor(_ unsafe: UnsafeAuthenticat
   try fixture { root, paths, operations in
     try operations.login(provider: .codex, profile: "one")
     let account = try paths.requireAccount(provider: .codex, profile: "one")
-    let lease = try operations.leases.acquire(provider: .codex, profile: "one")
-    defer { lease.release() }
+    let lease = try operations.withCredentialLock {
+      try operations.leases.acquireShared(provider: .codex, profile: "one")
+    }
     let script = """
       trap '' TERM
       /bin/sleep 15 >/dev/null 2>&1 &
@@ -577,6 +749,8 @@ private func unsafeAuthenticationFailsLoginAndDoctor(_ unsafe: UnsafeAuthenticat
       }
     }
     #expect(reachedEOF)
+    #expect(
+      try FileManager.default.contentsOfDirectory(atPath: paths.leases.path) == ["codex-one.lock"])
     let text = try String(contentsOf: root.appendingPathComponent("descendant"), encoding: .utf8)
     let pid = try #require(pid_t(text.trimmingCharacters(in: .whitespacesAndNewlines)))
     var identity = platform_process_identity()
@@ -643,18 +817,24 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
     guard ContinuousClock.now < startedBy else { throw POSIXError(.ETIMEDOUT) }
     try await Task.sleep(for: .milliseconds(5))
   }
-  let marker = try Data(contentsOf: url)
+  let names = try FileManager.default.contentsOfDirectory(atPath: paths.leases.path)
+  let session = try #require(names.first { $0.hasSuffix(".lease") })
+  let sessionURL = paths.leases.appendingPathComponent(session)
+  let marker = try Data(contentsOf: sessionURL)
   let pid = try JSONDecoder().decode(LeaseMarker.self, from: marker).pid
   let text = try String(contentsOf: root.appendingPathComponent("provider-pid"), encoding: .utf8)
   #expect(text.trimmingCharacters(in: .whitespacesAndNewlines) == String(pid))
   // No descriptor keeps the flock alive. Only the persisted identity can block reuse.
   try #require(try LeaseMarker.active(marker))
-  #expect(try operations.status().first?.activeLease == true)
+  let row = try #require(try operations.status().first)
+  #expect(
+    row.activeLease && row.activeSessionCount == 1 && row.leaseMode == .shared && row.available)
+  try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
   do {
-    try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
-    Issue.record("A second provider acquired the surviving provider's lease.")
+    try operations.remove(provider: .codex, profile: "one")
+    Issue.record("Removal ignored a surviving session.")
   } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
-  #expect(try Data(contentsOf: url) == marker)
+  #expect(try Data(contentsOf: sessionURL) == marker)
 
   try release.close()
   try await launcher
@@ -664,5 +844,6 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
     try await Task.sleep(for: .milliseconds(10))
   }
   try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
+  #expect(try CredentialPaths.itemInfo(sessionURL) == nil)
   #expect(try Data(contentsOf: url).isEmpty)
 }

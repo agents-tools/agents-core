@@ -168,12 +168,14 @@ static int64_t monotonic_ms(void) {
   return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
-int platform_terminate_group(pid_t pid, unsigned int grace_ms, unsigned int reap_ms) {
-  return platform_terminate_group_with_probe(pid, grace_ms, reap_ms, platform_duplex_group_quiescent);
+int platform_terminate_group(pid_t pid, unsigned int grace_ms, unsigned int reap_ms, bool *reaped) {
+  return platform_terminate_group_with_probe(pid, grace_ms, reap_ms, platform_duplex_group_quiescent,
+                                             reaped);
 }
 
 int platform_terminate_group_with_probe(pid_t pid, unsigned int grace_ms, unsigned int reap_ms,
-                                        int (*probe)(pid_t, bool *)) {
+                                        int (*probe)(pid_t, bool *), bool *reaped) {
+  *reaped = false;
   if (pid <= 1 || !probe) return EINVAL;
   bool exited;
   int result = platform_duplex_observe(pid, &exited);
@@ -201,7 +203,10 @@ int platform_terminate_group_with_probe(pid_t pid, unsigned int grace_ms, unsign
     if (exited && (quiet || denied || (inspection && expired))) {
       pid_t waited;
       do { waited = waitpid(pid, NULL, WNOHANG); } while (waited < 0 && errno == EINTR);
-      if (waited == pid) return inspection;
+      if (waited == pid) {
+        *reaped = true;
+        return inspection;
+      }
       if (waited < 0) return errno;
     }
     if (killed && expired) return ETIMEDOUT;

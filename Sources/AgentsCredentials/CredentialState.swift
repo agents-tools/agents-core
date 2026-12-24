@@ -1,12 +1,12 @@
 import Foundation
 
 struct CredentialState: Codable, Equatable, Sendable {
-  let schemaVersion: Int
+  var schemaVersion: Int
   var updatedAt: Date
   var providers: [String: ProviderState]
 
   init(updatedAt: Date, providers: [String: ProviderState] = [:]) {
-    self.schemaVersion = 1
+    self.schemaVersion = 2
     self.updatedAt = updatedAt
     self.providers = providers
   }

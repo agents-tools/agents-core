@@ -166,7 +166,7 @@ struct NativeRunSpec: Equatable, Sendable {
 struct NativeRunner {
   let environment: [String: String]
 
-  private func launch(_ spec: NativeRunSpec, lease: LockHandle, streams: [Int32]? = nil) throws
+  private func launch(_ spec: NativeRunSpec, lease: ProfileLease, streams: [Int32]? = nil) throws
     -> pid_t
   {
     try spec.prepare()
@@ -197,21 +197,21 @@ struct NativeRunner {
       throw CredentialError.filesystem(operation: "start a command", code: code)
     }
     let pid = child.identity.pid
-    do { try LeaseMarker(child.identity).register(on: lease) } catch {
+    do { try lease.register(identity: child.identity) } catch {
       _ = platform_registered_finish(&child, false)
-      while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
+      _ = reap(pid)
+      try? lease.retireMarker()
       throw error
     }
     let result = platform_registered_finish(&child, true)
     guard result == 0 else {
-      while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
-      try LeaseMarker.retire(on: lease)
+      if reap(pid) == 0 { try? lease.retireMarker() }
       throw CredentialError.filesystem(operation: "execute a command", code: result)
     }
     return pid
   }
 
-  func run(_ spec: NativeRunSpec, lease: LockHandle) throws {
+  func run(_ spec: NativeRunSpec, lease: ProfileLease) throws {
     let queue = DispatchQueue(label: "agents.native-signals")
     SignalDispositions.shared.acquire()
     defer { SignalDispositions.shared.release() }
@@ -237,11 +237,12 @@ struct NativeRunner {
     var result = platform_child_status()
     let code = platform_child_observe(pid, false, &result)
     child.withLock { $0 = nil }
-    while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
-    guard code == 0 else {
-      throw CredentialError.filesystem(operation: "wait for command", code: code)
+    let reapCode = reap(pid)
+    if reapCode == 0 { try lease.retireMarker() }
+    guard code == 0, reapCode == 0 else {
+      throw CredentialError.filesystem(
+        operation: "wait for command", code: code == 0 ? reapCode : code)
     }
-    try LeaseMarker.retire(on: lease)
     guard result.exited && result.status == 0 else {
       throw CredentialError.nativeFailed(
         status: result.exited ? result.status : 128 + result.status)
@@ -249,9 +250,11 @@ struct NativeRunner {
   }
 
   func runBounded(
-    _ spec: NativeRunSpec, lease: LockHandle, timeout: Duration = .seconds(30),
+    _ spec: NativeRunSpec, lease: ProfileLease, timeout: Duration = .seconds(30),
     exchange: (any ProviderStreams) throws -> Void
   ) throws {
+    var delegatedReap = false
+    defer { if !delegatedReap { lease.release() } }
     let pipes = ClientPipes(timeout: timeout)
     let errors = open("/dev/null", O_WRONLY | O_CLOEXEC)
     guard errors >= 0 else { throw TransportError.failed }
@@ -277,21 +280,30 @@ struct NativeRunner {
       }
       throw TransportError.failed
     }
-    let code = platform_terminate_group(pid, 100, 1000)
-    if code == ETIMEDOUT {
-      // A killed leader may still be in kernel I/O. Keep its lease through
-      // reaping without continuously polling an unavailable process table.
+    var reaped = false
+    let code = platform_terminate_group(pid, 100, 1000, &reaped)
+    if reaped {
+      try lease.retireMarker()
+    } else if code != ECHILD {
+      // The unreaped leader reserves the group identity until the final signal.
+      delegatedReap = true
       DispatchQueue.global().async {
         defer { lease.release() }
-        if platform_terminate_group(pid, 0, 1000) == ETIMEDOUT {
-          while waitpid(pid, nil, 0) == -1 && errno == EINTR {}
-        }
+        var status = platform_child_status()
+        guard platform_child_observe(pid, true, &status) != ECHILD else { return }
+        _ = kill(-pid, SIGKILL)
+        if reap(pid) == 0 { try? lease.retireMarker() }
       }
     }
-    guard code == 0 else { throw TransportError.failed }
-    try LeaseMarker.retire(on: lease)
+    guard code == 0, reaped else { throw TransportError.failed }
     try outcome.get()
   }
+}
+
+private func reap(_ pid: pid_t) -> Int32 {
+  var waited: pid_t
+  repeat { waited = waitpid(pid, nil, 0) } while waited < 0 && errno == EINTR
+  return waited == pid ? 0 : errno
 }
 
 package enum TransportError: Error { case failed }

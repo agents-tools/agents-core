@@ -210,8 +210,9 @@ struct CPlatformProcessTests {
     #expect(byte == 120)
     #expect(poll(&descriptor, 1, 0) == 0)
     let result: Int32
+    var reaped = false
     if inspectionError == 0 {
-      result = platform_terminate_group(pid, 20, 2_000)
+      result = platform_terminate_group(pid, 20, 2_000, &reaped)
     } else {
       // Simulate losing process visibility after launch. A permanent failure
       // must force termination even though the descendant ignores SIGTERM.
@@ -222,14 +223,17 @@ struct CPlatformProcessTests {
       default: probe = { _, _ in EPERM }
       }
       let start = ContinuousClock.now
-      result = platform_terminate_group_with_probe(pid, 5_000, 2_000, probe)
+      result = platform_terminate_group_with_probe(pid, 5_000, 2_000, probe, &reaped)
       #expect(start.duration(to: .now) < .seconds(2))
     }
-    if result == 0 || result == inspectionError { child.identity.pid = 0 }
+    if reaped { child.identity.pid = 0 }
     try #require(result == inspectionError)
+    try #require(reaped)
     let waited = waitpid(pid, nil, WNOHANG)
     let error = errno
     #expect(waited == -1 && error == ECHILD)
+    #expect(platform_terminate_group(pid, 0, 0, &reaped) == ECHILD)
+    #expect(!reaped)
     try #require(poll(&descriptor, 1, 2_000) == 1)
     #expect(read(pipeFDs[0], &byte, 1) == 0)
   }

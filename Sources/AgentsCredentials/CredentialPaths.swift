@@ -96,8 +96,12 @@ public struct CredentialPaths: Sendable {
   }
 
   public func leaseFile(provider: ProviderID, profile: String) throws -> URL {
+    leases.appendingPathComponent(try leaseStem(provider: provider, profile: profile) + ".lock")
+  }
+
+  func leaseStem(provider: ProviderID, profile: String) throws -> String {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
-    return leases.appendingPathComponent("\(provider.rawValue)-\(profile).lock")
+    return "\(provider.rawValue)-\(profile)"
   }
 
   static func checkParents(of root: URL, create: Bool) throws {
