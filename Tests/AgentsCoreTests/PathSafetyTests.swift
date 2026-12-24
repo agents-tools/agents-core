@@ -94,3 +94,66 @@ struct PathSafetyAndSanitizationTests {
   }
 
 }
+
+extension PathSafetyAndSanitizationTests {
+  @Test func physicalContainmentKeepsTheSamePrefixBeforeAndAfterCreation() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let files = FileManager.default
+    let physical = try #require(PathSafety.realPath(root.path))
+    let alias = root.appendingPathComponent("alias")
+    try files.createSymbolicLink(atPath: alias.path, withDestinationPath: physical)
+    var spellings = [root, alias]
+    #if os(macOS)
+      if physical.hasPrefix("/private/var/") {
+        spellings.append(URL(fileURLWithPath: String(physical.dropFirst("/private".count))))
+      }
+    #endif
+    for created in [false, true] {
+      if created {
+        try files.createDirectory(
+          at: root.appendingPathComponent("sub/child"), withIntermediateDirectories: true)
+      }
+      for spelling in spellings {
+        let child = spelling.appendingPathComponent("sub/child")
+        #expect(PathSafety.canonicalPath(child.path) == physical + "/sub/child")
+        #expect(PathSafety.isContained(child, in: URL(fileURLWithPath: physical)))
+        #expect(PathSafety.isContained(root.appendingPathComponent("sub/child"), in: spelling))
+        #expect(try PathSafety.resolvedDirectoryBoundary(child).path == physical + "/sub/child")
+      }
+    }
+    for (name, destination) in [
+      ("escape", ".."), ("dangling", "../absent-\(UUID())"), ("loop", "loop"),
+    ] {
+      let link = root.appendingPathComponent(name)
+      try files.createSymbolicLink(atPath: link.path, withDestinationPath: destination)
+      #expect(!PathSafety.isContained(link, in: root))
+      #expect(!PathSafety.isContained(link.appendingPathComponent("child"), in: root))
+    }
+    #expect(PathSafety.canonicalPath(root.path + "/missing/../other") == nil)
+  }
+
+  @Test func containmentArgumentsUseOneResolver() throws {
+    let sources = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("Sources")
+    let files = try #require(
+      FileManager.default.enumerator(at: sources, includingPropertiesForKeys: nil))
+    var calls = 0
+    for case let file as URL in files where file.pathExtension == "swift" {
+      let text = try String(contentsOf: file, encoding: .utf8)
+      for match in text.matches(of: /PathSafety\.isContained\s*\(/) {
+        calls += 1
+        var depth = 1
+        let arguments = text[match.range.upperBound...].prefix { character in
+          if character == "(" { depth += 1 }
+          if character == ")" { depth -= 1 }
+          return depth > 0
+        }
+        #expect(
+          !arguments.contains("resolvingSymlinksInPath"),
+          "\(file.lastPathComponent) uses Foundation in a containment check")
+      }
+    }
+    #expect(calls > 0)
+  }
+}

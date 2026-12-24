@@ -156,8 +156,9 @@ public enum SkillGovernance {
           (destination.hasPrefix("/")
           ? URL(fileURLWithPath: destination) : shared.appendingPathComponent(destination))
           .standardizedFileURL
-        if let root = privateRoots.first(where: { PathSafety.isContained(lexical, in: $0.logical) })
-        {
+        if let root = privateRoots.first(where: {
+          PathSafety.isLexicallyContained(lexical, in: $0.logical)
+        }) {
           owner = (root.agent, lexical)
         } else {
           let target =

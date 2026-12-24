@@ -27,9 +27,8 @@ struct ImportSkillContent {
         throw ImportReadFailure.invalid
       }
       boundary = try source.resource(ImportInput.path(nativeContainer))
-      guard PathSafety.isContained(directory, in: boundary),
-        PathSafety.isContained(
-          directory.resolvingSymlinksInPath(), in: boundary.resolvingSymlinksInPath())
+      guard PathSafety.isLexicallyContained(directory, in: boundary),
+        PathSafety.isContained(directory, in: boundary)
       else { throw ImportReadFailure.invalid }
     } else {
       boundary = directory

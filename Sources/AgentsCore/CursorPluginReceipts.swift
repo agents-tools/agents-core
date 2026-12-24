@@ -74,9 +74,11 @@ extension HostPluginConfigurationRoute {
     let path = source.flatMap { PathSafety.realPath($0.path) }
     let identity: FileObjectIdentity?
     if let path {
-      guard !PathSafety.isContained(path, in: target.url.path),
-        !PathSafety.isContained(target.url.path, in: path),
-        !PathSafety.isContained(store.physicalDirectory.path, in: path)
+      guard let destination = PathSafety.canonicalPath(target.url.path),
+        let state = PathSafety.canonicalPath(store.physicalDirectory.path),
+        !PathSafety.isContained(path, in: destination),
+        !PathSafety.isContained(destination, in: path),
+        !PathSafety.isContained(state, in: path)
       else { throw conflict }
       identity = try DirectoryHandle(at: URL(fileURLWithPath: path)).objectIdentity
       if let receipt, owned {
@@ -294,13 +296,16 @@ extension HostPluginConfigurationRoute {
       }
       throw CoreError.notFound(source.path)
     }
-    let origin = URL(fileURLWithPath: sourcePath, isDirectory: true).resolvingSymlinksInPath()
-    guard !PathSafety.isContained(origin.path, in: target.url.path),
-      !PathSafety.isContained(target.url.path, in: origin.path)
+    let origin = URL(fileURLWithPath: sourcePath, isDirectory: true)
+    guard let targetPath = PathSafety.canonicalPath(target.url.path),
+      !PathSafety.isContained(sourcePath, in: targetPath),
+      !PathSafety.isContained(targetPath, in: sourcePath)
     else {
       throw CoreError.unsupported("The Cursor plugin source overlaps its local copy destination.")
     }
-    guard !PathSafety.isContained(store.physicalDirectory.path, in: origin.path) else {
+    guard let state = PathSafety.canonicalPath(store.physicalDirectory.path),
+      !PathSafety.isContained(state, in: sourcePath)
+    else {
       throw CoreError.unsupported("The Cursor plugin source contains the user state directory.")
     }
     let destination = try TargetPrecondition(target.url)

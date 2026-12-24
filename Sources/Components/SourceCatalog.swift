@@ -370,14 +370,14 @@ package struct SourceCatalog: Sendable {
   private static func stable(_ value: ImportedSource, view: SourceSnapshot) -> ImportedSource {
     func relative(_ path: String?) -> String? {
       guard let path, path.hasPrefix("/"),
-        PathSafety.isContained(URL(fileURLWithPath: path), in: view.root)
+        PathSafety.isLexicallyContained(URL(fileURLWithPath: path), in: view.root)
       else { return path }
       return PathSafety.relativePath(path, to: view.root.path)
     }
     var declaration = value.declaration
     if let location = declaration?.location, declaration?.kind == .local,
       location.hasPrefix("/"),
-      PathSafety.isContained(URL(fileURLWithPath: location), in: view.root)
+      PathSafety.isLexicallyContained(URL(fileURLWithPath: location), in: view.root)
     {
       declaration?.location = PathSafety.relativePath(location, to: view.root.path)
     }

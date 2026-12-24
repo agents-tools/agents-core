@@ -106,21 +106,13 @@ struct HostPluginLocations: Sendable {
       directory + (directory.hasSuffix("/") ? "" : "/") + name
     }
 
-    func resolveDirectory(_ directory: URL, under base: String?) -> String? {
-      if let physical = PathSafety.realPath(directory.path) { return physical }
-      // Only a missing entry can inherit the spelling of its physical parent.
-      var info = stat()
-      guard lstat(directory.path, &info) == -1, errno == ENOENT, let base else { return nil }
-      return childPath(directory.lastPathComponent, in: base)
-    }
-
     let authorityError = CoreError.unsupported(
       "Claude Code settings resolve outside project authority.")
     let file = try claudeSettings(selection)
     let parent = file.deletingLastPathComponent()
     let rootURL = parent.deletingLastPathComponent()
     guard let rootPath = PathSafety.realPath(rootURL.path),
-      let resolvedParent = resolveDirectory(parent, under: rootPath),
+      let resolvedParent = PathSafety.canonicalPath(parent.path),
       PathSafety.isContained(resolvedParent, in: rootPath),
       selection != .local
         || (try? FileManager.default.destinationOfSymbolicLink(atPath: parent.path)) == nil,
@@ -129,8 +121,7 @@ struct HostPluginLocations: Sendable {
 
     let userFile = try claudeSettings(.user)
     let userDirectory = userFile.deletingLastPathComponent()
-    let userBase = PathSafety.realPath(userDirectory.deletingLastPathComponent().path)
-    let userParent = resolveDirectory(userDirectory, under: userBase)
+    let userParent = PathSafety.canonicalPath(userDirectory.path)
     let userSettingsFile =
       PathSafety.realPath(userFile.path)
       ?? userParent.map { childPath(userFile.lastPathComponent, in: $0) }
@@ -578,7 +569,7 @@ struct HostPluginLocations: Sendable {
   func antigravityInProjectRegistration(
     bundle: URL, source: URL, id: String, projectRoot: String
   ) -> String {
-    source.lastPathComponent == id && !PathSafety.isContained(bundle, in: project)
+    source.lastPathComponent == id && !PathSafety.isLexicallyContained(bundle, in: project)
       ? PathSafety.relativePath(source.path, to: projectRoot)
       : PathSafety.relativePath(bundle.path, to: project.path)
   }

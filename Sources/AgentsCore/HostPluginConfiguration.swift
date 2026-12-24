@@ -81,7 +81,9 @@ package enum HostPluginConfigurationRoute {
     guard let sourcePath = PathSafety.realPath(source.path),
       let projectPath = PathSafety.realPath(project.path)
     else { throw CoreError.notFound("Antigravity project or plugin bundle") }
-    let target = PathSafety.realPath(destination.path) ?? destination.path
+    guard let target = PathSafety.canonicalPath(destination.path) else {
+      throw CoreError.unsafePath(destination.path)
+    }
     guard !PathSafety.isContained(projectPath, in: sourcePath),
       !PathSafety.isContained(target, in: sourcePath),
       !PathSafety.isContained(sourcePath, in: target)
@@ -151,7 +153,7 @@ package enum HostPluginConfigurationRoute {
 
   private func requireProjectAuthority(_ file: URL, store: StateStore) throws {
     guard store.scope == .project else { return }
-    let project = store.environment.projectDirectory.resolvingSymlinksInPath()
+    let project = store.environment.projectDirectory
     guard PathSafety.isContained(file, in: project),
       try NativeTargetRoute.userRoute(at: file, environment: store.environment) == nil
     else {

@@ -165,7 +165,7 @@ struct TransactionPaths {
       throw CoreError.unsafePath("unrecorded noncanonical installation target")
     }
     for state in [store.directory.standardizedFileURL, physicalState] {
-      if PathSafety.isContained(destination, in: state) {
+      if PathSafety.isLexicallyContained(destination, in: state) {
         let path = "state/" + PathSafety.relativePath(destination.path, to: state.path)
         _ = try components(path)
         return path
@@ -272,8 +272,8 @@ struct TransactionPaths {
   private func requirePrivateSkillRoot(for agent: AgentID, logical: URL, physical: URL) throws {
     guard store.scope == .user else { return }
     func aliases(_ directory: URL) -> Bool {
-      PathSafety.isContained(logical, in: directory)
-        || PathSafety.isContained(physical, in: directory.resolvingSymlinksInPath())
+      PathSafety.isLexicallyContained(logical, in: directory)
+        || PathSafety.isContained(physical, in: directory)
     }
     let shared = AgentRegistry.canonicalSkillsDirectory(
       scope: .user, environment: store.environment)

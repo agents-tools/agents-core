@@ -91,8 +91,12 @@ package struct SourceSnapshot {
   private func checkedResource(_ path: String) throws -> URL {
     guard !path.hasPrefix("~") else { throw CoreError.unsafePath("resource must be relative") }
     let file = try PathSafety.resolvedChild(base: root, subpath: path)
-    guard PathSafety.isContained(file.resolvingSymlinksInPath(), in: root.resolvingSymlinksInPath())
-    else { throw CoreError.unsafePath("resource escapes its source snapshot: \(path)") }
+    if !PathSafety.isContained(file, in: root) {
+      // Git can export a contained link while omitting its target via export-ignore.
+      guard let physical = PathSafety.realPath(root.path),
+        (try? PathSafety.linkStaysInside(file, root: physical)) == true
+      else { throw CoreError.unsafePath("resource escapes its source snapshot: \(path)") }
+    }
     return file
   }
 

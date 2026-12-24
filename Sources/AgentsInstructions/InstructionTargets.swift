@@ -213,9 +213,8 @@ package struct InstructionTargets {
   /// the checkout being written. User targets belong to no checkout, so every local link fails.
   func linkProblems(in text: String, file: URL, key: String) -> [InstructionLinkProblem] {
     var problems: [InstructionLinkProblem] = []
-    let root =
-      Self.realPath(store.environment.projectDirectory.path)
-      ?? store.environment.projectDirectory.resolvingSymlinksInPath()
+    let project = store.environment.projectDirectory
+    let root = PathSafety.realPath(project.path)
     for link in Instructions.localLinks(in: text) {
       func problem(_ reason: String) {
         problems.append(
@@ -235,11 +234,9 @@ package struct InstructionTargets {
       }
       let destination =
         path.hasPrefix("/") ? path : file.deletingLastPathComponent().path + "/" + path
-      guard let resolved = Self.realPath(destination) else {
+      guard let root, let resolved = PathSafety.realPath(destination) else {
         let lexical = URL(fileURLWithPath: destination).standardizedFileURL
-        let project = store.environment.projectDirectory
-        let inside = [root, project.standardizedFileURL, project.resolvingSymlinksInPath()]
-          .contains { PathSafety.isContained(lexical, in: $0) }
+        let inside = PathSafety.isContained(lexical, in: project)
         problem(
           inside
             ? "does not resolve to an existing file" : "points outside the checkout being written")
@@ -250,14 +247,14 @@ package struct InstructionTargets {
         continue
       }
       var isDirectory: ObjCBool = false
-      guard FileManager.default.fileExists(atPath: resolved.path, isDirectory: &isDirectory),
+      guard FileManager.default.fileExists(atPath: resolved, isDirectory: &isDirectory),
         !isDirectory.boolValue
       else {
         problem("does not resolve to an existing file")
         continue
       }
-      var cursor = resolved.deletingLastPathComponent()
-      while cursor.path.count > root.path.count {
+      var cursor = URL(fileURLWithPath: resolved).deletingLastPathComponent()
+      while cursor.path.utf8.count > root.utf8.count {
         if FileManager.default.fileExists(atPath: cursor.appendingPathComponent(".git").path) {
           problem("points into another repository or worktree")
           break
@@ -266,14 +263,6 @@ package struct InstructionTargets {
       }
     }
     return problems
-  }
-
-  /// The path with each symbolic link resolved before a following `..`, as the kernel resolves it
-  /// for a reader, or nil when it does not exist.
-  private static func realPath(_ path: String) -> URL? {
-    guard let real = realpath(path, nil) else { return nil }
-    defer { free(real) }
-    return URL(fileURLWithPath: String(cString: real))
   }
 
   /// The Claude files in `directory`, the project root by default, beside its `AGENTS.md`.
@@ -302,10 +291,10 @@ package struct InstructionTargets {
       let root = URL(fileURLWithPath: String(source.key.dropFirst("local:".count)))
       let search = try PathSafety.resolvedChild(base: root, subpath: source.value.path ?? ".")
       for container in InstructionSources.containers {
-        let directory = search.appendingPathComponent(container).resolvingSymlinksInPath()
+        let directory = search.appendingPathComponent(container)
         guard
           !changes.contains(where: {
-            PathSafety.isContained($0.url.resolvingSymlinksInPath(), in: directory)
+            PathSafety.isContained($0.url, in: directory)
           })
         else {
           throw CoreError.unsafePath(

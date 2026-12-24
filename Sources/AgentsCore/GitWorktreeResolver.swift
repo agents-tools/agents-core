@@ -157,9 +157,9 @@ public struct GitWorktreeResolver: Sendable {
   package func relativeTarget(_ url: URL) throws -> String? {
     let parent = try PathSafety.resolvedDirectoryBoundary(url.deletingLastPathComponent())
     let target = parent.appendingPathComponent(url.lastPathComponent)
-    let root = checkoutRoot.resolvingSymlinksInPath()
-    guard PathSafety.isContained(target, in: root) else { return nil }
-    return PathSafety.relativePath(target.path, to: root.path)
+    let root = try PathSafety.resolvedDirectoryBoundary(checkoutRoot)
+    guard PathSafety.isContained(target.path, in: root.path) else { return nil }
+    return String(decoding: target.path.utf8.dropFirst(root.path.utf8.count + 1), as: UTF8.self)
   }
 
   public func requireUntrackedTarget(_ relativePath: String) throws {

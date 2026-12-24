@@ -72,9 +72,8 @@ package struct LedgerGitPin {
 
   package func file(_ resource: LedgerResource, in root: URL) throws -> URL {
     let file = try PathSafety.resolvedChild(base: root, subpath: resource.path)
-    let base = root.resolvingSymlinksInPath()
-    guard let physical = PathSafety.realPath(file.path),
-      PathSafety.isContained(URL(fileURLWithPath: physical), in: base)
+    guard let physical = PathSafety.realPath(file.path), let base = PathSafety.realPath(root.path),
+      PathSafety.isContained(physical, in: base)
     else { throw invalid(resource.path, "locked resource is missing or escapes its pin") }
     return file
   }
