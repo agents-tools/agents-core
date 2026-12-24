@@ -39,16 +39,19 @@ private struct LeaseEntry {
   enum Kind { case primary, mutator, session, staging }
 
   let stem: String
+  let provider: ProviderID
   let kind: Kind
 
   init?(_ name: String) {
     let hidden = name.hasPrefix(".")
     let parts = (hidden ? name.dropFirst() : name[...]).split(
       separator: ".", omittingEmptySubsequences: false)
-    guard let first = parts.first, ShimManager.parseInvocationName(String(first)) != nil else {
+    guard let first = parts.first, let invocation = ShimManager.parseInvocationName(String(first))
+    else {
       return nil
     }
     stem = String(first)
+    provider = invocation.provider
     switch (hidden, Array(parts.dropFirst())) {
     case (false, ["lock"]): kind = .primary
     case (false, ["mutator", "lease"]): kind = .mutator
@@ -217,7 +220,7 @@ struct LeaseStore {
     return false
   }
 
-  func validateDirectory() throws {
+  func validateDirectory(provider: ProviderID?) throws {
     let directory = try openDirectory()
     defer { close(directory) }
     for name in try names(in: directory) {
@@ -228,7 +231,10 @@ struct LeaseStore {
         throw CredentialError.filesystem(operation: "inspect a lease entry", code: code)
       }
       if info.st_nlink == 0 { continue }
-      guard LeaseEntry(name) != nil else { throw CredentialError.unsafeFilesystemItem }
+      guard let entry = LeaseEntry(name), info.st_mode & S_IFMT == S_IFREG else {
+        throw CredentialError.unsafeFilesystemItem
+      }
+      if let provider, entry.provider != provider { continue }
       try CredentialPaths.validate(info, type: S_IFREG, mode: 0o600)
     }
   }

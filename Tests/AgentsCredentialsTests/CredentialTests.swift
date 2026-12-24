@@ -1,4 +1,5 @@
 import CPlatform
+import Dispatch
 import Foundation
 import Testing
 
@@ -756,6 +757,65 @@ private func unsafeAuthenticationFailsLoginAndDoctor(_ unsafe: UnsafeAuthenticat
     var identity = platform_process_identity()
     let code = platform_process_identity_read(pid, &identity)
     #expect(code == ESRCH || (code == 0 && identity.zombie))
+  }
+}
+
+@Test(arguments: [true, false])
+func delegatedReapReleasesLocksAccordingToWaitOwnership(waitOwned: Bool) throws {
+  try fixture { _, paths, operations in
+    try operations.login(provider: .codex, profile: "one")
+    let account = try paths.requireAccount(provider: .codex, profile: "one")
+    let spec = try operations.launchSpec(.codex, account: account, command: ["/usr/bin/true"])
+    let lease = try operations.withCredentialLock {
+      try operations.leases.acquireShared(provider: .codex, profile: "one")
+    }
+    let primary = FileLock(url: try paths.leaseFile(provider: .codex, profile: "one"))
+    let reaper = DispatchQueue(label: "credential-test.reaper")
+    var child: pid_t = -1
+    reaper.suspend()
+    let outstanding = Result {
+      #expect(throws: TransportError.failed) {
+        try operations.runner.runBounded(
+          spec, lease: lease,
+          terminateGroup: { pid, _ in
+            child = pid
+            return ETIMEDOUT
+          },
+          reaperQueue: reaper
+        ) { _ in }
+      }
+      try #require(child > 0)
+      let names = try FileManager.default.contentsOfDirectory(atPath: paths.leases.path)
+      let name = try #require(names.first { $0.hasSuffix(".lease") })
+      let marker = paths.leases.appendingPathComponent(name)
+      let bytes = try Data(contentsOf: marker)
+      #expect(try JSONDecoder().decode(LeaseMarker.self, from: bytes).pid == child)
+      #expect(try primary.tryAcquireExclusiveLock() == nil)
+      #expect(try FileLock(url: marker).tryAcquireExclusiveLock() == nil)
+      if !waitOwned {
+        var waited: pid_t
+        repeat { waited = waitpid(child, nil, 0) } while waited < 0 && errno == EINTR
+        try #require(waited == child)
+      }
+      return (marker, bytes)
+    }
+    let finished = DispatchSemaphore(value: 0)
+    reaper.async { finished.signal() }
+    reaper.resume()
+    try #require(finished.wait(timeout: .now() + 5) == .success)
+    let (marker, bytes) = try outstanding.get()
+    let waited = waitpid(child, nil, WNOHANG)
+    let waitError = errno
+    #expect(waited == -1 && waitError == ECHILD)
+    let primaryLock = try #require(try primary.tryAcquireExclusiveLock())
+    primaryLock.release()
+    if waitOwned {
+      #expect(try CredentialPaths.itemInfo(marker) == nil)
+    } else {
+      #expect(try Data(contentsOf: marker) == bytes)
+      let markerLock = try #require(try FileLock(url: marker).tryAcquireExclusiveLock())
+      markerLock.release()
+    }
   }
 }
 

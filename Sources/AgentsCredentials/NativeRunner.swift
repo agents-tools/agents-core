@@ -199,8 +199,7 @@ struct NativeRunner {
     let pid = child.identity.pid
     do { try lease.register(identity: child.identity) } catch {
       _ = platform_registered_finish(&child, false)
-      _ = reap(pid)
-      try? lease.retireMarker()
+      if reap(pid) == 0 { try? lease.retireMarker() }
       throw error
     }
     let result = platform_registered_finish(&child, true)
@@ -251,6 +250,10 @@ struct NativeRunner {
 
   func runBounded(
     _ spec: NativeRunSpec, lease: ProfileLease, timeout: Duration = .seconds(30),
+    terminateGroup: (pid_t, inout Bool) -> Int32 = { pid, reaped in
+      platform_terminate_group(pid, 100, 1000, &reaped)
+    },
+    reaperQueue: DispatchQueue = .global(),
     exchange: (any ProviderStreams) throws -> Void
   ) throws {
     var delegatedReap = false
@@ -281,13 +284,13 @@ struct NativeRunner {
       throw TransportError.failed
     }
     var reaped = false
-    let code = platform_terminate_group(pid, 100, 1000, &reaped)
+    let code = terminateGroup(pid, &reaped)
     if reaped {
       try lease.retireMarker()
     } else if code != ECHILD {
       // The unreaped leader reserves the group identity until the final signal.
       delegatedReap = true
-      DispatchQueue.global().async {
+      reaperQueue.async {
         defer { lease.release() }
         var status = platform_child_status()
         guard platform_child_observe(pid, true, &status) != ECHILD else { return }

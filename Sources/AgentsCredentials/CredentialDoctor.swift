@@ -55,7 +55,7 @@ extension CredentialOperations {
           binIsSafe = true
         }
         check("leases directory") {
-          try leases.validateDirectory()
+          try leases.validateDirectory(provider: provider)
         }
         var state: CredentialState?
         report("state.json") {

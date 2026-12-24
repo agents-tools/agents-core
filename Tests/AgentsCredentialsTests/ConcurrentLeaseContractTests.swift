@@ -1,4 +1,5 @@
 import CPlatform
+import Dispatch
 import Foundation
 import Testing
 
@@ -33,11 +34,19 @@ private func busy(provider: ProviderID = .codex, _ action: () throws -> Void) th
   }
 }
 
-private func waitForFiles(_ files: [URL]) throws {
+private func waitForFiles(_ files: [URL]) async throws {
   let deadline = ContinuousClock.now + .seconds(15)
   while !files.allSatisfy({ FileManager.default.fileExists(atPath: $0.path) }) {
     guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
-    sched_yield()
+    try await Task.sleep(for: .milliseconds(10))
+  }
+}
+
+private func onBlockingWorker(_ operation: @escaping @Sendable () throws -> Void) async throws {
+  try await withCheckedThrowingContinuation { continuation in
+    DispatchQueue.global().async {
+      continuation.resume(with: Result(catching: operation))
+    }
   }
 }
 
@@ -74,51 +83,56 @@ private func crashLauncher(root: URL, login: Bool) async throws {
     try #require(mkfifo(fifo.path, 0o600) == 0)
     let descriptor = open(fifo.path, O_RDWR | O_NONBLOCK | O_CLOEXEC)
     try #require(descriptor >= 0)
-    defer {
-      _ = write(descriptor, "release\nrelease\nrelease\n", 24)
-      close(descriptor)
-    }
+    defer { close(descriptor) }
     let script = #"echo ready > "$1"; IFS= read -r line < "$2""#
     let ready = (0..<3).map { fixture.root.appendingPathComponent("ready\($0)") }
     let commands = ready.map { ["/bin/sh", "-c", script, "sh", $0.path, fifo.path] }
-    let first = Task.detached {
-      try operations.exec(provider: .codex, profile: "one", command: commands[0])
-    }
-    let second = Task.detached {
-      try operations.exec(provider: .codex, profile: "one", command: commands[1])
-    }
-    let refresh = Task.detached {
-      try operations.runBounded(registration, command: commands[2]) { streams in
-        while try streams.read() != nil {}
-      }
-    }
-    try waitForFiles(ready)
-    let row = try #require(try operations.status().first)
-    #expect(row.leaseMode == .shared)
-    #expect(row.activeLease && row.available && row.activeSessionCount >= 2)
-    let state = try Data(contentsOf: fixture.paths.state)
-    let auth = try fixture.paths.requireAccount(provider: .codex, profile: "one")
-      .appendingPathComponent(".codex/auth.json")
-    let authBytes = try Data(contentsOf: auth)
-    try busy { try fixture.login() }
-    try busy { try operations.remove(provider: .codex, profile: "one") }
-    let afterBusy = try Data(contentsOf: fixture.paths.state)
-    #expect(
-      afterBusy == state,
-      "Before: \(String(decoding: state, as: UTF8.self)); after: \(String(decoding: afterBusy, as: UTF8.self))"
-    )
-    #expect(try Data(contentsOf: auth) == authBytes)
-    #expect(
-      operations.doctor().contains {
-        $0.item == "codex-one auth" && $0.outcome == .warning
-          && $0.message == "Account is in use (3 active session(s))."
-      })
     let release = Data("release\nrelease\nrelease\n".utf8)
-    try #require(
-      release.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) } == release.count)
-    _ = try await first.value
-    _ = try await second.value
-    try await refresh.value
+    func releaseWorkers() -> Int {
+      release.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
+    }
+    try await withThrowingTaskGroup(of: Void.self) { workers in
+      var released = false
+      defer { if !released { _ = releaseWorkers() } }
+      for command in commands.prefix(2) {
+        workers.addTask {
+          try await onBlockingWorker {
+            try operations.exec(provider: .codex, profile: "one", command: command)
+          }
+        }
+      }
+      workers.addTask {
+        try await onBlockingWorker {
+          try operations.runBounded(registration, command: commands[2]) { streams in
+            while try streams.read() != nil {}
+          }
+        }
+      }
+      try await waitForFiles(ready)
+      let row = try #require(try operations.status().first)
+      #expect(row.leaseMode == .shared)
+      #expect(row.activeLease && row.available && row.activeSessionCount == 3)
+      let state = try Data(contentsOf: fixture.paths.state)
+      let auth = try fixture.paths.requireAccount(provider: .codex, profile: "one")
+        .appendingPathComponent(".codex/auth.json")
+      let authBytes = try Data(contentsOf: auth)
+      try busy { try fixture.login() }
+      try busy { try operations.remove(provider: .codex, profile: "one") }
+      let afterBusy = try Data(contentsOf: fixture.paths.state)
+      #expect(
+        afterBusy == state,
+        "Before: \(String(decoding: state, as: UTF8.self)); after: \(String(decoding: afterBusy, as: UTF8.self))"
+      )
+      #expect(try Data(contentsOf: auth) == authBytes)
+      #expect(
+        operations.doctor().contains {
+          $0.item == "codex-one auth" && $0.outcome == .warning
+            && $0.message == "Account is in use (3 active session(s))."
+        })
+      try #require(releaseWorkers() == release.count)
+      released = true
+      try await workers.waitForAll()
+    }
     let idle = try #require(try operations.status().first)
     #expect(idle.leaseMode == .idle && !idle.activeLease && idle.activeSessionCount == 0)
     let names = try FileManager.default.contentsOfDirectory(atPath: fixture.paths.leases.path)
@@ -213,12 +227,37 @@ private func crashLauncher(root: URL, login: Bool) async throws {
     let foreign = fixture.paths.leases.appendingPathComponent("foreign")
     try Data().write(to: foreign)
     #expect(
-      fixture.operations.doctor().contains { $0.item == "leases directory" && $0.outcome == .fail })
+      fixture.operations.doctor(provider: .codex).contains {
+        $0.item == "leases directory" && $0.outcome == .fail
+      })
     try FileManager.default.removeItem(at: foreign)
-    let link = fixture.paths.leases.appendingPathComponent("codex-one.\(UUID()).lease")
+    let link = fixture.paths.leases.appendingPathComponent("agy-one.\(UUID()).lease")
     try FileManager.default.createSymbolicLink(at: link, withDestinationURL: fixture.paths.state)
     #expect(
-      fixture.operations.doctor().contains { $0.item == "leases directory" && $0.outcome == .fail })
+      fixture.operations.doctor(provider: .codex).contains {
+        $0.item == "leases directory" && $0.outcome == .fail
+      })
+  }
+
+  @Test func doctorScopesLeasePermissionsToSelectedProvider() throws {
+    let fixture = try ContractFixture()
+    defer { fixture.cleanup() }
+    try fixture.login()
+    let id = UUID()
+    for name in [
+      "agy-one.lock", "agy-one.mutator.lease", "agy-one.\(id).lease",
+      ".agy-one.\(id).lease.tmp", ".agy-one.mutator.\(id).lease.tmp",
+    ] {
+      let file = fixture.paths.leases.appendingPathComponent(name)
+      try Data().write(to: file)
+      try FileManager.default.setAttributes([.posixPermissions: 0o644], ofItemAtPath: file.path)
+    }
+    func outcome(_ provider: ProviderID?) -> DoctorCheck.Outcome? {
+      fixture.operations.doctor(provider: provider).first { $0.item == "leases directory" }?.outcome
+    }
+    #expect(outcome(.codex) == .pass)
+    #expect(outcome(.agy) == .fail)
+    #expect(outcome(nil) == .fail)
   }
 
   @Test func inspectionLeavesDeadMarkersUntouchedAndDoesNotInterruptLaunches() async throws {
@@ -328,7 +367,7 @@ private func crashLauncher(root: URL, login: Bool) async throws {
       close(fd)
     }
     async let launcher: Void = crashLauncher(root: fixture.root, login: login)
-    try waitForFiles([fixture.root.appendingPathComponent("child-ready")])
+    try await waitForFiles([fixture.root.appendingPathComponent("child-ready")])
     try await launcher
     let names = try FileManager.default.contentsOfDirectory(atPath: fixture.paths.leases.path)
     let markerName = try #require(
@@ -375,7 +414,7 @@ private func crashLauncher(root: URL, login: Bool) async throws {
     let deadline = ContinuousClock.now + .seconds(15)
     while try LeaseMarker.active(bytes) {
       guard ContinuousClock.now < deadline else { throw POSIXError(.ETIMEDOUT) }
-      sched_yield()
+      try await Task.sleep(for: .milliseconds(10))
     }
     try fixture.login()
     try fixture.operations.remove(provider: .codex, profile: "one")
