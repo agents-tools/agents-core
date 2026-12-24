@@ -212,6 +212,39 @@ private struct OverlayContractFixture {
     #expect(try Data(contentsOf: duplicate) == contents)
   }
 
+  @Test(arguments: [true, false])
+  func claudeSettingsRejectChangedMetadataBeforeReading(hardLink: Bool) throws {
+    let f = try OverlayContractFixture()
+    defer { f.cleanup() }
+    let name = "settings.json"
+    try f.source(".claude/" + name, content: "{}")
+    let settings = f.home.appendingPathComponent(".claude/" + name)
+    let parent = try CredentialDirectory(f.home.appendingPathComponent(".claude").path)
+    let original = try #require(try parent.item(name))
+    #expect(original.st_nlink == 1)
+    #expect(original.st_mode & 0o002 == 0)
+    let unreadable = ProfileOverlay.classifyClaudeSettings(name, at: parent, matching: original) {
+      _ in
+      throw CocoaError(.fileReadNoPermission)
+    }
+    #expect(unreadable == .ineligibleSettings)
+
+    if hardLink {
+      try FileManager.default.linkItem(
+        at: settings, to: f.base.appendingPathComponent("settings-duplicate.json"))
+    } else {
+      try #require(chmod(settings.path, 0o666) == 0)
+    }
+    let current = try #require(try parent.item(name))
+    #expect(CredentialDirectory.sameItem(original, current))
+    let source = ProfileOverlay.classifyClaudeSettings(name, at: parent, matching: original) { _ in
+      Issue.record("Claude settings contents were read after trust checks failed")
+      return Data("{}".utf8)
+    }
+    #expect(source == .unsafe)
+    #expect(try Data(contentsOf: settings) == Data("{}".utf8))
+  }
+
   @Test(arguments: [".", ".codex", "resolved"])
   func worldWritableSourceParentsAreIneligible(parent: String) throws {
     let f = try OverlayContractFixture()
@@ -359,7 +392,8 @@ private struct OverlayContractFixture {
     #expect(try Data(contentsOf: f.paths.state) == state)
   }
 
-  @Test func loginCorrectsIneligibleClaudeSettingsWithoutContention() throws {
+  @Test(arguments: [#"{"apiKeyHelper":"bad"}"#, "malformed", nil] as [String?])
+  func loginCorrectsIneligibleClaudeSettingsWithoutContention(content: String?) throws {
     let f = try OverlayContractFixture()
     defer { f.cleanup() }
     let relative = ".claude/settings.json"
@@ -367,11 +401,17 @@ private struct OverlayContractFixture {
     try f.login(.claude)
     let account = try f.paths.requireAccount(provider: .claude, profile: "one")
     let link = account.appendingPathComponent(relative)
-    let bytes = Data(#"{"apiKeyHelper":"bad"}"#.utf8)
-    try bytes.write(to: f.home.appendingPathComponent(relative))
+    let source = f.home.appendingPathComponent(relative)
+    if let content {
+      try Data(content.utf8).write(to: source)
+    } else {
+      try FileManager.default.removeItem(at: source)
+      try f.source(relative, directory: true)
+    }
     try f.login(.claude)
     #expect(try CredentialPaths.itemInfo(link) == nil)
-    #expect(try Data(contentsOf: f.home.appendingPathComponent(relative)) == bytes)
+    let settings = content == nil ? source.appendingPathComponent("sentinel") : source
+    #expect(try Data(contentsOf: settings) == Data((content ?? "sentinel").utf8))
   }
 
   @Test func boundedRecordsHomeAndNestedLaunchValidatesLinks() throws {

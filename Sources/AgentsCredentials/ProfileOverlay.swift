@@ -42,7 +42,7 @@ struct ProfileOverlay {
     "ANTHROPIC_FEDERATION_RULE_ID", "ANTHROPIC_ORGANIZATION_ID",
   ]
 
-  private enum Source {
+  enum Source {
     case missing, eligible, ineligibleSettings, unsafe
   }
 
@@ -295,6 +295,7 @@ struct ProfileOverlay {
       var sourceParent = parent
       var sourceName = name
       var info = entry
+      let writeMask: mode_t = name == ".ssh" ? 0o022 : 0o002
       if entry.st_mode & S_IFMT == S_IFLNK {
         guard let path = canonicalPath(target.path) else { return .unsafe }
         let resolved = URL(fileURLWithPath: path)
@@ -304,12 +305,13 @@ struct ProfileOverlay {
         sourceName = path == "/" ? "." : resolved.lastPathComponent
         guard let actual = try sourceParent.item(sourceName),
           let current = try parent.item(name, follow: true),
-          CredentialDirectory.sameItem(actual, current)
+          CredentialDirectory.sameItem(actual, current),
+          current.st_mode & S_IFMT == actual.st_mode & S_IFMT,
+          isTrustedSource(current, writeMask: writeMask)
         else { return .unsafe }
         info = actual
       }
       let type = info.st_mode & S_IFMT
-      let writeMask: mode_t = name == ".ssh" ? 0o022 : 0o002
       guard type == S_IFREG || type == S_IFDIR, isTrustedSource(info, writeMask: writeMask)
       else { return .unsafe }
       if type == S_IFDIR {
@@ -319,10 +321,9 @@ struct ProfileOverlay {
         for boundary in boundaries where try boundary.overlaps(directory) { return .unsafe }
       }
 
-      if claudeSettings,
-        type != S_IFREG || !eligibleClaudeSettings(sourceName, at: sourceParent, matching: info)
-      {
-        return .ineligibleSettings
+      if claudeSettings {
+        guard type == S_IFREG else { return .ineligibleSettings }
+        return classifyClaudeSettings(sourceName, at: sourceParent, matching: info)
       }
       return .eligible
     } catch {
@@ -335,21 +336,24 @@ struct ProfileOverlay {
       && (info.st_mode & S_IFMT != S_IFREG || info.st_nlink == 1)
   }
 
-  private static func eligibleClaudeSettings(
-    _ name: String, at parent: CredentialDirectory, matching original: stat
-  ) -> Bool {
+  static func classifyClaudeSettings(
+    _ name: String, at parent: CredentialDirectory, matching original: stat,
+    readContents: (FileHandle) throws -> Data? = { try $0.readToEnd() }
+  ) -> Source {
     let fd = openat(parent.fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
-    guard fd >= 0 else { return false }
+    guard fd >= 0 else { return .ineligibleSettings }
     let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
     var info = stat()
     guard fstat(fd, &info) == 0, CredentialDirectory.sameItem(info, original),
-      let data = try? handle.readToEnd(),
+      info.st_mode & S_IFMT == S_IFREG, isTrustedSource(info)
+    else { return .unsafe }
+    guard let data = try? readContents(handle),
       let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
       !json.keys.contains("apiKeyHelper")
-    else { return false }
+    else { return .ineligibleSettings }
     if let env = json["env"] as? [String: Any] {
-      return claudeAuthVariables.isDisjoint(with: env.keys)
+      return claudeAuthVariables.isDisjoint(with: env.keys) ? .eligible : .ineligibleSettings
     }
-    return true
+    return .eligible
   }
 }
