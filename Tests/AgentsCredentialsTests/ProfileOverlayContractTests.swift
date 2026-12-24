@@ -63,24 +63,33 @@ private struct OverlayContractFixture {
     defer { f.cleanup() }
     let files: [String]
     let dirs: [String]
+    let privateFiles: [String]
+    let privateDirs: [String]
     switch provider {
     case .codex:
       files = [".codex/config.toml", ".codex/AGENTS.md"]
       dirs = [".codex/skills", ".codex/plugins", ".codex/rules", ".codex/prompts", ".codex/agents"]
+      privateFiles = []
+      privateDirs = []
     case .claude:
       files = [".claude/settings.json", ".claude/settings.local.json", ".claude/CLAUDE.md"]
       dirs = [
         ".claude/skills", ".claude/plugins", ".claude/agents", ".claude/commands", ".claude/hooks",
         ".claude/rules",
       ]
+      privateFiles = [".claude.json", ".claude/.claude.json"]
+      privateDirs = [".claude/projects"]
     case .agy:
       files = [".gitconfig", ".gitignore_global"]
       dirs = [".gemini/config", ".agents/skills", ".ssh"]
+      privateFiles = []
+      privateDirs = [".gemini/antigravity-cli/conversations"]
     }
     for path in files {
       try f.source(path, content: path.contains("settings") ? "{}" : "sentinel")
     }
-    for path in dirs { try f.source(path, directory: true) }
+    for path in privateFiles { try f.source(path) }
+    for path in dirs + privateDirs { try f.source(path, directory: true) }
     try f.login(provider)
     let account = try f.paths.requireAccount(provider: provider, profile: "one")
     for path in files + dirs {
@@ -88,6 +97,9 @@ private struct OverlayContractFixture {
         try FileManager.default.destinationOfSymbolicLink(
           atPath: account.appendingPathComponent(path).path)
           == f.canonicalHome.appendingPathComponent(path).path)
+    }
+    for path in privateFiles + privateDirs {
+      #expect(try CredentialPaths.itemInfo(account.appendingPathComponent(path)) == nil)
     }
     if provider == .agy {
       let info = try #require(
@@ -97,16 +109,134 @@ private struct OverlayContractFixture {
     }
     try f.operations.remove(provider: provider, profile: "one")
     #expect(try CredentialPaths.itemInfo(account) == nil)
-    for path in files {
+    for path in files + privateFiles {
       #expect(
         try Data(contentsOf: f.home.appendingPathComponent(path))
           == Data((path.contains("settings") ? "{}" : "sentinel").utf8))
     }
-    for path in dirs {
+    for path in dirs + privateDirs {
       #expect(
         try Data(contentsOf: f.home.appendingPathComponent(path).appendingPathComponent("sentinel"))
           == Data("sentinel".utf8))
     }
+  }
+
+  @Test(arguments: [true, false])
+  func removalLeavesSimulatedMountContentsUntouched(accountIsMount: Bool) throws {
+    let f = try OverlayContractFixture()
+    defer { f.cleanup() }
+    try f.login(.codex)
+    let account = try f.paths.requireAccount(provider: .codex, profile: "one")
+    let nested = account.appendingPathComponent("nested")
+    try FileManager.default.createDirectory(at: nested, withIntermediateDirectories: false)
+    let sentinel = nested.appendingPathComponent("sentinel")
+    let contents = Data("mounted file".utf8)
+    try contents.write(to: sentinel)
+    let mount = try CredentialDirectory(accountIsMount ? account.path : nested.path)
+    let provider = try CredentialDirectory(f.paths.providerDirectory(.codex).path)
+    let opened = try #require(try provider.directory("one"))
+    var rejectedMount = false
+    do {
+      try provider.removeTree("one", matching: opened) { parent, child in
+        var info = stat()
+        guard fstat(child, &info) == 0 else { return false }
+        if CredentialDirectory.sameItem(info, mount.info) {
+          rejectedMount = true
+          return false
+        }
+        return platform_directories_share_mount(parent, child)
+      }
+      Issue.record("Removal entered a simulated mount point")
+    } catch CredentialError.unsafeFilesystemItem {}
+    #expect(rejectedMount)
+    #expect(try Data(contentsOf: sentinel) == contents)
+  }
+
+  @Test(arguments: [true, false])
+  func hardLinkedExternalRegularFilesAreSkipped(throughSymlink: Bool) throws {
+    let f = try OverlayContractFixture()
+    defer { f.cleanup() }
+    let relative = ".codex/config.toml"
+    let source = throughSymlink ? ".codex/original.toml" : relative
+    try f.source(source)
+    let original = f.home.appendingPathComponent(source)
+    let duplicate = f.base.appendingPathComponent("duplicate")
+    try FileManager.default.linkItem(at: original, to: duplicate)
+    if throughSymlink {
+      try FileManager.default.createSymbolicLink(
+        at: f.home.appendingPathComponent(relative), withDestinationURL: original)
+    }
+
+    try f.login(.codex)
+    let account = try f.paths.requireAccount(provider: .codex, profile: "one")
+    #expect(try CredentialPaths.itemInfo(account.appendingPathComponent(relative)) == nil)
+    #expect(
+      f.operations.doctor().contains {
+        $0.item == "codex-one overlay \(relative)" && $0.outcome == .warning
+      })
+    #expect(try Data(contentsOf: original) == Data("sentinel".utf8))
+    #expect(try Data(contentsOf: duplicate) == Data("sentinel".utf8))
+  }
+
+  @Test(arguments: [true, false])
+  func hardLinkedProfileEntriesBlockLaunch(localShadow: Bool) throws {
+    let f = try OverlayContractFixture()
+    defer { f.cleanup() }
+    let relative = ".codex/config.toml"
+    try f.source(relative)
+    try f.login(.codex)
+    let account = try f.paths.requireAccount(provider: .codex, profile: "one")
+    let slot = account.appendingPathComponent(relative)
+    let original = localShadow ? slot : f.home.appendingPathComponent(relative)
+    let contents = Data((localShadow ? "local contents" : "sentinel").utf8)
+    if localShadow {
+      try FileManager.default.removeItem(at: slot)
+      try contents.write(to: slot)
+      try #require(chmod(slot.path, 0o600) == 0)
+    }
+    let duplicate = f.base.appendingPathComponent("duplicate")
+    try FileManager.default.linkItem(at: original, to: duplicate)
+
+    let marker = f.base.appendingPathComponent("launched")
+    do {
+      try f.operations.exec(
+        provider: .codex, profile: "one", command: ["/usr/bin/touch", marker.path])
+      Issue.record("A profile entry sharing a regular-file inode was admitted")
+    } catch CredentialError.unsafeFilesystemItem {}
+    #expect(
+      f.operations.doctor().contains {
+        $0.item == "codex-one overlay \(relative)" && $0.outcome == .fail
+      })
+    #expect(try CredentialPaths.itemInfo(marker) == nil)
+    #expect(try Data(contentsOf: slot) == contents)
+    #expect(try Data(contentsOf: duplicate) == contents)
+  }
+
+  @Test(arguments: [".", ".codex", "resolved"])
+  func worldWritableSourceParentsAreIneligible(parent: String) throws {
+    let f = try OverlayContractFixture()
+    defer { f.cleanup() }
+    let relative = ".codex/config.toml"
+    let file = parent == "resolved" ? "resolved/source" : relative
+    try f.source(file)
+    let original = f.home.appendingPathComponent(file)
+    if parent == "resolved" {
+      try FileManager.default.createDirectory(
+        at: f.home.appendingPathComponent(".codex"), withIntermediateDirectories: false)
+      try FileManager.default.createSymbolicLink(
+        at: f.home.appendingPathComponent(relative), withDestinationURL: original)
+    }
+    try #require(chmod(original.path, 0o600) == 0)
+    try #require(chmod(f.home.appendingPathComponent(parent).path, 0o777) == 0)
+
+    try f.login(.codex)
+    let account = try f.paths.requireAccount(provider: .codex, profile: "one")
+    #expect(try CredentialPaths.itemInfo(account.appendingPathComponent(relative)) == nil)
+    #expect(
+      f.operations.doctor().contains {
+        $0.item == "codex-one overlay \(relative)" && $0.outcome == .warning
+      })
+    #expect(try Data(contentsOf: original) == Data("sentinel".utf8))
   }
 
   @Test(

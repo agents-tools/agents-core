@@ -28,7 +28,7 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable {
     let keys: Set<Substring> = ["cli_auth_credentials_store", "sqlite_home", "log_dir"]
     func isProtected(_ value: String) -> Bool {
       guard let assignment = value.firstIndex(of: "=") else { return false }
-      let key = value[..<assignment].trimmingCharacters(in: .whitespaces)
+      let key = value[..<assignment].trimmingCharacters(in: .whitespacesAndNewlines)
       return keys.contains(key[...])
     }
 

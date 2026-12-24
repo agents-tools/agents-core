@@ -2,6 +2,44 @@
 #include "CPlatform.h"
 #include <string.h>
 
+#if defined(__APPLE__)
+#include <sys/mount.h>
+#else
+#include <stdio.h>
+
+static bool directory_mount_id(int fd, unsigned long long *id) {
+  char path[64], line[128];
+  snprintf(path, sizeof(path), "/proc/self/fdinfo/%d", fd);
+  FILE *info = fopen(path, "re");
+  if (!info) return false;
+  bool found = false;
+  while (fgets(line, sizeof(line), info)) {
+    char extra;
+    if (strncmp(line, "mnt_id:", 7) == 0) {
+      found = sscanf(line + 7, "%llu %c", id, &extra) == 1;
+      break;
+    }
+  }
+  fclose(info);
+  return found;
+}
+#endif
+
+bool platform_directories_share_mount(int parent, int child) {
+#if defined(__APPLE__)
+  struct statfs first, second;
+  return fstatfs(parent, &first) == 0 && fstatfs(child, &second) == 0 &&
+         first.f_fsid.val[0] == second.f_fsid.val[0] &&
+         first.f_fsid.val[1] == second.f_fsid.val[1] &&
+         strcmp(first.f_mntonname, second.f_mntonname) == 0;
+#else
+  // ".." can walk out of a bind mount while st_dev remains the same.
+  unsigned long long first, second;
+  return directory_mount_id(parent, &first) && directory_mount_id(child, &second) &&
+         first == second;
+#endif
+}
+
 struct timespec platform_stat_mtime(const struct stat *info) {
 #if defined(__APPLE__)
   return info->st_mtimespec;

@@ -186,8 +186,8 @@ struct ProfileOverlay {
               continue
             }
           } else {
-            guard type == S_IFREG || type == S_IFDIR, destination.st_uid == geteuid(),
-              destination.st_mode & 0o022 == 0
+            guard let type, type == S_IFREG || type == S_IFDIR,
+              (try? CredentialPaths.validate(destination, type: type)) != nil
             else {
               report(.fail, "Unsafe local item at \(relative).")
               continue
@@ -272,6 +272,7 @@ struct ProfileOverlay {
       let parent: CredentialDirectory?
       if try CredentialPaths.itemInfo(home) != nil {
         let homeDirectory = try CredentialDirectory(home.path)
+        guard isTrustedSource(homeDirectory.info) else { return .unsafe }
         parent = directory.isEmpty ? homeDirectory : try homeDirectory.directory(directory)
       } else {
         parent = nil
@@ -283,6 +284,7 @@ struct ProfileOverlay {
         }
         return .missing
       }
+      guard isTrustedSource(parent.info) else { return .unsafe }
       let entry = try parent.item(name)
       if entry != nil || linked {
         for boundary in boundaries where try boundary.contains(parent) { return .unsafe }
@@ -297,6 +299,7 @@ struct ProfileOverlay {
         guard let path = canonicalPath(target.path) else { return .unsafe }
         let resolved = URL(fileURLWithPath: path)
         sourceParent = try CredentialDirectory(resolved.deletingLastPathComponent().path)
+        guard isTrustedSource(sourceParent.info) else { return .unsafe }
         for boundary in boundaries where try boundary.contains(sourceParent) { return .unsafe }
         sourceName = path == "/" ? "." : resolved.lastPathComponent
         guard let actual = try sourceParent.item(sourceName),
@@ -307,8 +310,7 @@ struct ProfileOverlay {
       }
       let type = info.st_mode & S_IFMT
       let writeMask: mode_t = name == ".ssh" ? 0o022 : 0o002
-      guard info.st_uid == geteuid(), info.st_mode & writeMask == 0,
-        type == S_IFREG || type == S_IFDIR
+      guard type == S_IFREG || type == S_IFDIR, isTrustedSource(info, writeMask: writeMask)
       else { return .unsafe }
       if type == S_IFDIR {
         guard let directory = try sourceParent.directory(sourceName),
@@ -326,6 +328,11 @@ struct ProfileOverlay {
     } catch {
       return .unsafe
     }
+  }
+
+  private static func isTrustedSource(_ info: stat, writeMask: mode_t = 0o002) -> Bool {
+    info.st_uid == geteuid() && info.st_mode & writeMask == 0
+      && (info.st_mode & S_IFMT != S_IFREG || info.st_nlink == 1)
   }
 
   private static func eligibleClaudeSettings(

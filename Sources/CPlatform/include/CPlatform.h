@@ -33,6 +33,8 @@ int platform_flock(int descriptor, int operation);
 struct timespec platform_stat_mtime(const struct stat *info);
 // Borrowed directory fds. Includes equality. Returns a POSIX error on failure.
 int platform_directory_contains(int ancestor, int directory, bool *contains);
+// Borrowed directory fds. False also covers unavailable mount identity.
+bool platform_directories_share_mount(int parent, int child);
 // Probe one existing lease entry. ENOENT means absent. On success with busy
 // false, length is the marker size read under the shared lock. A NULL buffer
 // requests only contention status. The lock is released before returning.

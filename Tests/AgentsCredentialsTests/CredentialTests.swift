@@ -1161,6 +1161,8 @@ private func overlayFixture(
   let command = [
     "/usr/local/bin/codex", "--config", #"cli_auth_credentials_store="file""#,
     "-csqlite_home=\"/tmp/external\"", "--config=log_dir=\"/tmp/external\"",
+    "-c", "\nsqlite_home=\"/tmp/external\"", "--config=\r\nlog_dir=\"/tmp/external\"",
+    "-c", "cli_auth_credentials_store\n=\"keyring\"",
     "-c", "model=test", "exec", "--", "-c",
   ]
   #expect(

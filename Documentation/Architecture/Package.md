@@ -117,10 +117,12 @@ caller home's SSH keys and configuration to the provider.
 
 Source parents and resolved target parents must be outside both credential
 roots and the destination profile. A projected directory must also be
-physically disjoint from those boundaries. The effective user must own each
-source. External sources may be group-writable for environments using umask
-`0002`. World-writable sources are ineligible, and `.ssh` and protected profile
-paths also exclude group write access.
+physically disjoint from those boundaries. The effective user must own the
+overlay home, source, source parent, and resolved target and its parent.
+External sources and their parents may be group-writable for environments using
+umask `0002`. World-writable sources and parents are ineligible, and `.ssh` and
+protected profile paths also exclude group write access. Regular files used as
+sources or local overrides must have a link count of one.
 
 Claude settings must be readable JSON objects. Settings with `apiKeyHelper`
 or supported authentication and backend overrides under `env` are ineligible.
@@ -137,11 +139,11 @@ dangling links and local entries that can be moved aside while idle. Preview,
 status and doctor are read-only.
 
 Removal pins the provider and account directories and walks the account with
-descriptor-relative operations. It unlinks symlinks as entries, so global
-targets survive account removal. The registration is removed after the account
-tree is deleted. Explicit alias sync installs `<provider>-<profile>` links
-to the supplied CLI and removes retired `<provider>-auto` links that resolve
-to that executable.
+descriptor-relative operations that refuse mount boundaries. It unlinks
+symlinks as entries, so global targets survive account removal. The registration
+is removed after the account tree is deleted. Explicit alias sync installs
+`<provider>-<profile>` links to the supplied CLI and removes retired
+`<provider>-auto` links that resolve to that executable.
 
 ### App snapshots
 

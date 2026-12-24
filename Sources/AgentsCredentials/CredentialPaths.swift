@@ -164,8 +164,10 @@ public struct CredentialPaths: Sendable {
     try Self.validate(root.info, type: S_IFDIR, mode: 0o700)
     guard let profiles = try root.directory("profiles") else { return }
     try Self.validate(profiles.info, type: S_IFDIR, mode: 0o700)
+    try root.requireDeletionChild(profiles)
     guard let providerDirectory = try profiles.directory(provider.rawValue) else { return }
     try Self.validate(providerDirectory.info, type: S_IFDIR, mode: 0o700)
+    try profiles.requireDeletionChild(providerDirectory)
     guard let account = try providerDirectory.directory(profile) else { return }
     try Self.validate(account.info, type: S_IFDIR, mode: 0o700)
     try providerDirectory.removeTree(profile, matching: account)

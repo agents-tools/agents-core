@@ -105,19 +105,34 @@ final class CredentialDirectory {
     return empty
   }
 
-  func removeTree(_ name: String, matching directory: CredentialDirectory) throws {
-    try name.withCString { try removeTree($0, matching: directory) }
+  func requireDeletionChild(
+    _ child: CredentialDirectory,
+    sharesMount: (Int32, Int32) -> Bool = platform_directories_share_mount
+  ) throws {
+    guard child.info.st_dev == info.st_dev,
+      let dotdot = try? child.item(".."), Self.sameItem(dotdot, info),
+      sharesMount(fd, child.fd)
+    else { throw CredentialError.unsafeFilesystemItem }
   }
 
-  private func removeTree(_ name: UnsafePointer<CChar>, matching directory: CredentialDirectory)
-    throws
-  {
+  func removeTree(
+    _ name: String, matching directory: CredentialDirectory,
+    sharesMount: (Int32, Int32) -> Bool = platform_directories_share_mount
+  ) throws {
+    try name.withCString { try removeTree($0, matching: directory, sharesMount: sharesMount) }
+  }
+
+  private func removeTree(
+    _ name: UnsafePointer<CChar>, matching directory: CredentialDirectory,
+    sharesMount: (Int32, Int32) -> Bool
+  ) throws {
     func verifyIdentity() throws {
       guard let current = try item(name), Self.sameItem(current, directory.info) else {
         throw CredentialError.unsafeFilesystemItem
       }
     }
     try verifyIdentity()
+    try requireDeletionChild(directory, sharesMount: sharesMount)
     var entries: [[CChar]] = []
     try directory.scan { child in
       entries.append(Array(UnsafeBufferPointer(start: child, count: strlen(child) + 1)))
@@ -129,7 +144,7 @@ final class CredentialDirectory {
         if let info = try directory.item(child) {
           if info.st_mode & S_IFMT == S_IFDIR {
             let opened = try CredentialDirectory(at: directory.fd, name: child, matching: info)
-            try directory.removeTree(child, matching: opened)
+            try directory.removeTree(child, matching: opened, sharesMount: sharesMount)
           } else if unlinkat(directory.fd, child, 0) != 0 {
             throw CredentialError.filesystem(operation: "remove a profile entry", code: errno)
           }
