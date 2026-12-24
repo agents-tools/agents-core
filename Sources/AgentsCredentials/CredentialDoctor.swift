@@ -84,6 +84,23 @@ extension CredentialOperations {
                 account = try paths.requireAccount(provider: id, profile: profile)
               }
               guard let account else { continue }
+              do {
+                let overlay = ProfileOverlay(
+                  paths: paths, provider: id, account: account,
+                  recordedHome: entry.profiles[profile]?.overlayHome)
+                let diagnostics = try overlay.inspect(checkAuthentication: false).checks
+                if diagnostics.isEmpty {
+                  checks.append(DoctorCheck(item: tag + " overlay", outcome: .pass, message: "OK"))
+                }
+                checks += diagnostics.map {
+                  DoctorCheck(
+                    item: tag + " overlay " + $0.item, outcome: $0.outcome, message: $0.message)
+                }
+              } catch {
+                checks.append(
+                  DoctorCheck(
+                    item: tag + " overlay", outcome: .fail, message: "Unsafe overlay path."))
+              }
               report(tag + " auth") {
                 let lease = try leases.inspect(provider: id, profile: profile)
                 switch lease.mode {

@@ -4,6 +4,8 @@ import Foundation
 public struct CredentialPaths: Sendable {
   public let root: URL
   let realHome: URL
+  public let overlayHome: URL?
+  let overlayHomeIsNested: Bool
   package let supportsApp: Bool
   var appRoot: URL { realHome.appendingPathComponent(AppPaths.controlPath) }
 
@@ -31,6 +33,7 @@ public struct CredentialPaths: Sendable {
       }
       return URL(fileURLWithPath: path, isDirectory: true)
     }
+    let home = try environment["HOME"].flatMap { $0.isEmpty ? nil : try absolute($0) }
     if let root {
       guard root.isFileURL, root.baseURL == nil, root.host == nil || root.host == "" else {
         throw CredentialError.unsafeFilesystemItem
@@ -39,44 +42,28 @@ public struct CredentialPaths: Sendable {
     } else if let override = environment["AGENTS_CREDENTIALS_DIR"] {
       self.root = try absolute(override)
     } else {
-      let home = try environment["HOME"].flatMap { $0.isEmpty ? nil : try absolute($0) } ?? realHome
-      self.root = home.appendingPathComponent(".agents/credentials/cli")
+      self.root = (home ?? realHome).appendingPathComponent(".agents/credentials/cli")
     }
     guard self.root.standardizedFileURL.path != "/" else {
       throw CredentialError.unsafeFilesystemItem
     }
-    try checkSeparation()
+    let cli = try CredentialDirectoryPrefix(self.root)
+    let app = try CredentialDirectoryPrefix(realHome.appendingPathComponent(AppPaths.controlPath))
+    if try cli.contains(app) || app.contains(cli) { throw CredentialError.overlappingRoots }
+    if let candidate = home ?? (root == nil ? realHome : nil) {
+      let source = try CredentialDirectoryPrefix(candidate)
+      overlayHomeIsNested = try cli.contains(source) || app.contains(source)
+      overlayHome = overlayHomeIsNested ? nil : source.canonicalURL
+    } else {
+      overlayHomeIsNested = false
+      overlayHome = nil
+    }
   }
 
-  // Bind the existing prefix to an open directory. Future components must also
-  // be compared when the two domains have a common, as yet uncreated parent.
   private func checkSeparation() throws {
-    func prefix(_ url: URL) throws -> (fd: Int32, tail: [String]) {
-      var cursor = url
-      var tail: [String] = []
-      while try Self.itemInfo(cursor) == nil {
-        guard cursor.path != "/" else { throw CredentialError.unsafeFilesystemItem }
-        tail.insert(cursor.lastPathComponent.lowercased(), at: 0)
-        cursor.deleteLastPathComponent()
-      }
-      let fd = open(cursor.path, O_DIRECTORY | O_RDONLY | O_CLOEXEC)
-      guard fd >= 0 else { throw CredentialError.unsafeFilesystemItem }
-      return (fd, tail)
-    }
-    let cli = try prefix(root)
-    defer { close(cli.fd) }
-    let app = try prefix(appRoot)
-    defer { close(app.fd) }
-    var above = false
-    var below = false
-    guard platform_directory_contains(cli.fd, app.fd, &above) == 0,
-      platform_directory_contains(app.fd, cli.fd, &below) == 0
-    else { throw CredentialError.unsafeFilesystemItem }
-    if (above && cli.tail.isEmpty) || (below && app.tail.isEmpty)
-      || (above && below && (cli.tail.starts(with: app.tail) || app.tail.starts(with: cli.tail)))
-    {
-      throw CredentialError.overlappingRoots
-    }
+    let cli = try CredentialDirectoryPrefix(root)
+    let app = try CredentialDirectoryPrefix(appRoot)
+    if try cli.contains(app) || app.contains(cli) { throw CredentialError.overlappingRoots }
   }
 
   public var profiles: URL { root.appendingPathComponent("profiles") }
@@ -164,6 +151,24 @@ public struct CredentialPaths: Sendable {
       throw CredentialError.filesystem(operation: "find a credential directory", code: ENOENT)
     }
     try Self.validate(info, type: S_IFDIR, mode: mode)
+  }
+
+  static func pinAccount(_ account: URL) throws -> CredentialDirectory {
+    guard let fd = try openAccountDirectory(account, components: [], allowMissingComponents: false)
+    else { throw CredentialError.unsafeFilesystemItem }
+    return try CredentialDirectory(fd)
+  }
+
+  func removeAccount(provider: ProviderID, profile: String) throws {
+    let root = try CredentialDirectory(root.path)
+    try Self.validate(root.info, type: S_IFDIR, mode: 0o700)
+    guard let profiles = try root.directory("profiles") else { return }
+    try Self.validate(profiles.info, type: S_IFDIR, mode: 0o700)
+    guard let providerDirectory = try profiles.directory(provider.rawValue) else { return }
+    try Self.validate(providerDirectory.info, type: S_IFDIR, mode: 0o700)
+    guard let account = try providerDirectory.directory(profile) else { return }
+    try Self.validate(account.info, type: S_IFDIR, mode: 0o700)
+    try providerDirectory.removeTree(profile, matching: account)
   }
 
   // Pin each directory before descending so a provider cannot redirect a read

@@ -28,11 +28,12 @@ struct ProfileRecord: Codable, Equatable, Sendable {
   var lastUsedAt: Date?
   var cooldownUntil: Date?
   var cooldownReason: String?
+  var overlayHome: String?
 
   init(
     displayHint: String? = nil, registrationID: UUID = UUID(), createdAt: Date,
     lastLoginAt: Date? = nil, lastUsedAt: Date? = nil, cooldownUntil: Date? = nil,
-    cooldownReason: String? = nil
+    cooldownReason: String? = nil, overlayHome: String? = nil
   ) {
     self.displayHint = displayHint
     self.registrationID = registrationID
@@ -41,6 +42,7 @@ struct ProfileRecord: Codable, Equatable, Sendable {
     self.lastUsedAt = lastUsedAt
     self.cooldownUntil = cooldownUntil
     self.cooldownReason = cooldownReason
+    self.overlayHome = overlayHome
   }
 
   func isCoolingDown(at now: Date) -> Bool {

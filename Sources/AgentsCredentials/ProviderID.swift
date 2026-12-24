@@ -13,7 +13,64 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable {
     }
   }
 
-  package static let nativeCodex = ["codex", "-c", #"cli_auth_credentials_store="file""#]
+  private static let codexAuthOverride = #"cli_auth_credentials_store="file""#
+  package static let nativeCodex = ["codex", "-c", codexAuthOverride]
+
+  static func isolateCodex(_ command: [String], configuration: URL) -> [String] {
+    guard let program = command.first, (program as NSString).lastPathComponent == "codex" else {
+      return command
+    }
+    let overrides = [
+      codexAuthOverride,
+      "sqlite_home=" + tomlString(configuration.path),
+      "log_dir=" + tomlString(configuration.appendingPathComponent("log").path),
+    ]
+    let keys: Set<Substring> = ["cli_auth_credentials_store", "sqlite_home", "log_dir"]
+    func isProtected(_ value: String) -> Bool {
+      guard let assignment = value.firstIndex(of: "=") else { return false }
+      let key = value[..<assignment].trimmingCharacters(in: .whitespaces)
+      return keys.contains(key[...])
+    }
+
+    var invocation = [program] + overrides.flatMap { ["-c", $0] }
+    var index = 1
+    while index < command.count {
+      let argument = command[index]
+      if argument == "--" {
+        invocation.append(contentsOf: command[index...])
+        break
+      }
+      if argument == "-c" || argument == "--config", index + 1 < command.count {
+        let value = command[index + 1]
+        if !isProtected(value) { invocation.append(contentsOf: [argument, value]) }
+        index += 2
+      } else {
+        let attached =
+          argument.hasPrefix("--config=")
+          ? String(argument.dropFirst("--config=".count))
+          : argument.hasPrefix("-c") ? String(argument.dropFirst(2)) : ""
+        let value = attached.hasPrefix("=") ? String(attached.dropFirst()) : attached
+        if !isProtected(value) { invocation.append(argument) }
+        index += 1
+      }
+    }
+    return invocation
+  }
+
+  private static func tomlString(_ value: String) -> String {
+    var quoted = "\""
+    for scalar in value.unicodeScalars {
+      switch scalar.value {
+      case 34, 92:
+        quoted += "\\" + String(scalar)
+      case 0...31, 127:
+        quoted += String(format: "\\u%04X", scalar.value)
+      default:
+        quoted.unicodeScalars.append(scalar)
+      }
+    }
+    return quoted + "\""
+  }
 
   func configurationDirectory(in account: URL) -> URL {
     switch self {

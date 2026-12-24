@@ -61,14 +61,12 @@ struct NativeRunSpec: Equatable, Sendable {
   let env: [String: String]
   let unsetEnv: [String]
   let provider: ProviderID
-  private let directory: URL
 
   init(
     provider: ProviderID, account: URL, command: [String], workdir: String,
     paths: CredentialPaths, launcher: String?, environment: [String: String]
   ) throws {
     guard let program = command.first, !program.isEmpty, !program.hasPrefix("-"),
-      !command.contains(where: { $0.utf8.contains(0) }),
       !workdir.isEmpty, let cwd = canonicalPath(workdir),
       (try? DirectoryAncestry(cwd)) != nil
     else { throw CredentialError.invalidCommand }
@@ -77,7 +75,7 @@ struct NativeRunSpec: Equatable, Sendable {
     executablePath = try Self.resolve(
       program, in: cwd, paths: paths, launcher: launcher, environment: environment)
     arguments = Array(command.dropFirst())
-    directory = provider.configurationDirectory(in: account)
+    let directory = provider.configurationDirectory(in: account)
     switch provider {
     case .codex:
       env = ["CODEX_HOME": directory.path]
@@ -96,32 +94,6 @@ struct NativeRunSpec: Equatable, Sendable {
       ]
       unsetEnv = ["GEMINI_API_KEY", "GOOGLE_API_KEY", "AGY_ACP_FORCE_FILE_STORAGE"]
     }
-  }
-
-  func validatePreview() throws { try validateHome(create: false) }
-
-  func prepare() throws { try validateHome(create: true) }
-
-  private func validateHome(create: Bool) throws {
-    guard let account = CredentialPaths.openAccountDirectory(directory.deletingLastPathComponent())
-    else { throw CredentialError.unsafeFilesystemItem }
-    defer { close(account) }
-    var info = stat()
-    guard fstat(account, &info) == 0 else { throw CredentialError.unsafeFilesystemItem }
-    try CredentialPaths.validate(info, type: S_IFDIR, mode: 0o700)
-
-    let name = directory.lastPathComponent
-    if create, mkdirat(account, name, 0o700) != 0, errno != EEXIST {
-      throw CredentialError.filesystem(operation: "create a provider directory", code: errno)
-    }
-    guard fstatat(account, name, &info, AT_SYMLINK_NOFOLLOW) == 0 else {
-      if !create, errno == ENOENT { return }
-      throw CredentialError.unsafeFilesystemItem
-    }
-    try CredentialPaths.validate(info, type: S_IFDIR)
-    // Providers may create 0755 directories inside the 0700 account.
-    let mode = info.st_mode & 0o7777
-    guard mode == 0o700 || mode == 0o755 else { throw CredentialError.unsafeFilesystemItem }
   }
 
   func applying(to environment: [String: String]) -> [String: String] {
@@ -169,7 +141,6 @@ struct NativeRunner {
   private func launch(_ spec: NativeRunSpec, lease: ProfileLease, streams: [Int32]? = nil) throws
     -> pid_t
   {
-    try spec.prepare()
     let env = spec.applying(to: environment)
     guard
       env.allSatisfy({

@@ -28,6 +28,8 @@ private func fixture(
     #!/bin/sh
     set -eu
     test "$1" = -c && test "$2" = 'cli_auth_credentials_store="file"' || exit 17
+    test "$3" = -c && test "$4" = "sqlite_home=\\"$CODEX_HOME\\"" || exit 18
+    test "$5" = -c && test "$6" = "log_dir=\\"$CODEX_HOME/log\\"" || exit 19
     umask 077
     echo '{}' > "$CODEX_HOME/auth.json"
     """
@@ -140,6 +142,11 @@ private func fixture(
     for url in [root, app.deletingLastPathComponent(), app, app.appendingPathComponent("nested")] {
       #expect(throws: CredentialError.self) { try CredentialPaths(root: url, realHome: root) }
     }
+    let nestedHome = app.appendingPathComponent("uncreated")
+    #expect(
+      try CredentialPaths(
+        root: paths.root, environment: ["HOME": nestedHome.path], realHome: root
+      ).overlayHome == nil)
     #expect(try CredentialPaths.itemInfo(app.deletingLastPathComponent()) == nil)
     try FileManager.default.createDirectory(
       at: app, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -906,4 +913,264 @@ private func exitAfterProviderStarts(_ root: URL) async throws {
   try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
   #expect(try CredentialPaths.itemInfo(sessionURL) == nil)
   #expect(try Data(contentsOf: url).isEmpty)
+}
+
+private func overlayFixture(
+  _ body: (URL, URL, CredentialPaths, CredentialOperations) throws -> Void
+) throws {
+  try fixture { root, originalPaths, _ in
+    let home = root.appendingPathComponent("global")
+    try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+    let alias = root.appendingPathComponent("global-alias")
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: home)
+    let env = ["HOME": alias.path, "PATH": root.path]
+    let paths = try CredentialPaths(root: originalPaths.root, environment: env, realHome: root)
+    let operations = CredentialOperations(
+      paths: paths, clock: testClock, environment: env, currentDirectory: root.path)
+    try body(root, home, paths, operations)
+  }
+}
+
+@Test func codexOverlayUsesCanonicalHomeAndPreservesLocalState() throws {
+  try overlayFixture { root, home, paths, operations in
+    let fs = FileManager.default
+    let source = home.appendingPathComponent(".codex")
+    for directory in ["skills", "sessions"] {
+      try fs.createDirectory(
+        at: source.appendingPathComponent(directory), withIntermediateDirectories: true)
+    }
+    let config = source.appendingPathComponent("config.toml")
+    try Data("test = true".utf8).write(to: config)
+    try Data("instructions".utf8).write(to: source.appendingPathComponent("AGENTS.md"))
+    try #require(chmod(config.path, 0o664) == 0)
+
+    let isolatedPaths = try CredentialPaths(root: paths.root, environment: [:], realHome: root)
+    #expect(isolatedPaths.overlayHome == nil)
+    let isolated = CredentialOperations(
+      paths: isolatedPaths, clock: testClock, environment: ["PATH": root.path],
+      currentDirectory: root.path)
+    try isolated.login(provider: .codex, profile: "work")
+    let account = try paths.requireAccount(provider: .codex, profile: "work")
+    let destination = account.appendingPathComponent(".codex")
+    let local = destination.appendingPathComponent("AGENTS.md")
+    try Data().write(to: local)
+    try fs.createDirectory(
+      at: destination.appendingPathComponent("skills"), withIntermediateDirectories: false)
+
+    let registration = try operations.withRegistrations(.cli) { rows, _ in
+      try #require(rows.first)
+    }
+    let state = try Data(contentsOf: paths.state)
+    _ = try operations.exec(
+      provider: .codex, profile: "work", printEnvOnly: true, command: ["/usr/bin/true"])
+    #expect(try Data(contentsOf: paths.state) == state)
+    #expect(try CredentialPaths.itemInfo(destination.appendingPathComponent("config.toml")) == nil)
+    let nestedPaths = try CredentialPaths(
+      root: paths.root, environment: ["HOME": account.path], realHome: root)
+    #expect(nestedPaths.overlayHome == nil)
+    let nested = CredentialOperations(paths: nestedPaths, clock: testClock)
+    let unrecordedLink = destination.appendingPathComponent("config.toml")
+    try fs.createSymbolicLink(at: unrecordedLink, withDestinationURL: config)
+    do {
+      try nested.exec(provider: .codex, profile: "work", command: ["/usr/bin/true"])
+      Issue.record("Nested admission trusted a link without a recorded overlay home.")
+    } catch CredentialError.unsafeFilesystemItem {}
+    try fs.removeItem(at: unrecordedLink)
+    try operations.runBounded(registration, command: ["/usr/bin/true"]) { _ in }
+
+    let record = try operations.readState().providers["codex"]?.profiles["work"]
+    #expect(record?.overlayHome == canonicalPath(home.path))
+    #expect(record?.lastUsedAt == nil)
+    #expect(try Data(contentsOf: local).isEmpty)
+    #expect(
+      try fs.destinationOfSymbolicLink(
+        atPath: destination.appendingPathComponent("config.toml").path)
+        == canonicalPath(config.path))
+    #expect(
+      try fs.destinationOfSymbolicLink(atPath: destination.appendingPathComponent("skills").path)
+        == canonicalPath(source.appendingPathComponent("skills").path))
+    #expect(try CredentialPaths.itemInfo(destination.appendingPathComponent("sessions")) == nil)
+    #expect(
+      operations.doctor().contains {
+        $0.outcome == .warning && $0.message.contains(".codex/AGENTS.md")
+          && $0.message.contains("Move it aside")
+      })
+
+    let prompts = source.appendingPathComponent("prompts")
+    try fs.createDirectory(at: prompts, withIntermediateDirectories: false)
+    try nested.exec(provider: .codex, profile: "work", command: ["/usr/bin/true"])
+    #expect(try CredentialPaths.itemInfo(destination.appendingPathComponent("prompts")) == nil)
+    #expect(
+      try nested.readState().providers["codex"]?.profiles["work"]?.overlayHome
+        == record?.overlayHome)
+
+    let log = destination.appendingPathComponent("log/child")
+    try fs.createDirectory(at: log, withIntermediateDirectories: true)
+    try fs.createSymbolicLink(at: log.appendingPathComponent("global"), withDestinationURL: home)
+    try operations.remove(provider: .codex, profile: "work")
+    #expect(try CredentialPaths.itemInfo(account) == nil)
+    #expect(try Data(contentsOf: config) == Data("test = true".utf8))
+    #expect(try CredentialPaths.itemInfo(prompts) != nil)
+  }
+}
+
+@Test func claudeOverlayDefersBenignChangesButRequiresExclusiveSafetyCorrection() throws {
+  try overlayFixture { root, home, paths, operations in
+    let fs = FileManager.default
+    let source = home.appendingPathComponent(".claude")
+    try fs.createDirectory(at: source, withIntermediateDirectories: false)
+    let settings = source.appendingPathComponent("settings.json")
+    let localSettings = source.appendingPathComponent("settings.local.json")
+    try Data("{}".utf8).write(to: settings)
+    try Data(#"{"apiKeyHelper":null}"#.utf8).write(to: localSettings)
+    try operations.login(
+      provider: .claude, profile: "work",
+      command: [
+        "/bin/sh", "-ec", #"umask 077; echo '{}' > "$CLAUDE_CONFIG_DIR/.credentials.json""#,
+      ])
+    let account = try paths.requireAccount(provider: .claude, profile: "work")
+    let destination = account.appendingPathComponent(".claude")
+    let link = destination.appendingPathComponent("settings.json")
+    #expect(try fs.destinationOfSymbolicLink(atPath: link.path) == canonicalPath(settings.path))
+    #expect(
+      try CredentialPaths.itemInfo(destination.appendingPathComponent("settings.local.json")) == nil
+    )
+    #expect(
+      try operations.readState().providers["claude"]?.profiles["work"]?.overlayHome
+        == canonicalPath(home.path))
+
+    let peer = try operations.withCredentialLock {
+      try operations.leases.acquireShared(provider: .claude, profile: "work")
+    }
+    defer { peer.release() }
+    try Data("instructions".utf8).write(to: source.appendingPathComponent("CLAUDE.md"))
+    let command = ["/usr/bin/true"]
+    try operations.exec(provider: .claude, profile: "work", command: command)
+    #expect(try CredentialPaths.itemInfo(destination.appendingPathComponent("CLAUDE.md")) == nil)
+
+    let ineligible = Data(#"{"env":{"ANTHROPIC_PROFILE":null}}"#.utf8)
+    try ineligible.write(to: settings)
+    do {
+      try operations.exec(provider: .claude, profile: "work", command: command)
+      Issue.record("A shared launch admitted ineligible Claude settings.")
+    } catch CredentialError.profileBusy(provider: .claude, profile: "work") {}
+    let registration = try operations.withRegistrations(.cli) { rows, _ in
+      try #require(rows.first)
+    }
+    do {
+      try operations.runBounded(registration, command: command) { _ in }
+      Issue.record("A bounded launch admitted ineligible Claude settings.")
+    } catch CredentialError.profileBusy(provider: .claude, profile: "work") {}
+    let nestedPaths = try CredentialPaths(
+      root: paths.root, environment: ["HOME": account.path], realHome: root)
+    let nested = CredentialOperations(paths: nestedPaths, clock: testClock)
+    do {
+      try nested.exec(provider: .claude, profile: "work", command: command)
+      Issue.record("A nested launch admitted ineligible Claude settings.")
+    } catch CredentialError.unsafeFilesystemItem {}
+    #expect(try fs.destinationOfSymbolicLink(atPath: link.path) == canonicalPath(settings.path))
+    peer.release()
+
+    try operations.exec(provider: .claude, profile: "work", command: command)
+    #expect(try CredentialPaths.itemInfo(link) == nil)
+    #expect(try Data(contentsOf: settings) == ineligible)
+    #expect(try CredentialPaths.itemInfo(destination.appendingPathComponent("CLAUDE.md")) != nil)
+  }
+}
+
+@Test func agyOverlaySupportsDefaultRootAndSkipsDirectoriesContainingRelocatedRoots() throws {
+  try fixture { home, paths, operations in
+    let fs = FileManager.default
+    let sourceHome = try #require(paths.overlayHome)
+    #expect(paths.root == home.appendingPathComponent(".agents/credentials/cli"))
+    let directories = [".gemini/config", ".agents/skills", ".ssh"]
+    let entries = directories + [".gitconfig", ".gitignore_global"]
+    for path in directories {
+      try fs.createDirectory(
+        at: home.appendingPathComponent(path), withIntermediateDirectories: true,
+        attributes: [.posixPermissions: 0o700])
+    }
+    try Data("[core]\n".utf8).write(to: home.appendingPathComponent(".gitconfig"))
+    let ignores = home.appendingPathComponent("ignores")
+    try Data("*.log\n".utf8).write(to: ignores)
+    try fs.createSymbolicLink(
+      at: home.appendingPathComponent(".gitignore_global"), withDestinationURL: ignores)
+
+    try fakeAgyLogin(operations, profile: "default-root")
+    let account = try paths.requireAccount(provider: .agy, profile: "default-root")
+    for path in entries {
+      #expect(
+        try fs.destinationOfSymbolicLink(atPath: account.appendingPathComponent(path).path)
+          == sourceHome.appendingPathComponent(path).path)
+    }
+
+    for path in [".ssh", ".agents/skills"] {
+      let relocatedPaths = try CredentialPaths(
+        root: home.appendingPathComponent(path + "/credentials"), environment: ["HOME": home.path],
+        realHome: home)
+      let relocated = CredentialOperations(
+        paths: relocatedPaths, environment: [:], currentDirectory: home.path)
+      try fakeAgyLogin(relocated, profile: "relocated")
+      let relocatedAccount = try relocatedPaths.requireAccount(provider: .agy, profile: "relocated")
+      #expect(try CredentialPaths.itemInfo(relocatedAccount.appendingPathComponent(path)) == nil)
+      #expect(
+        relocated.doctor().contains {
+          $0.item == "agy-relocated overlay \(path)" && $0.outcome == .warning
+        })
+    }
+  }
+}
+
+@Test func agyOverlayUsesRealContainersAndRejectsAnUnsafeManagedTarget() throws {
+  try overlayFixture { _, home, paths, operations in
+    let fs = FileManager.default
+    for path in [".gemini/config", ".agents/skills", ".ssh", ".aws"] {
+      try fs.createDirectory(
+        at: home.appendingPathComponent(path), withIntermediateDirectories: true)
+    }
+    let ssh = home.appendingPathComponent(".ssh")
+    try #require(chmod(ssh.path, 0o700) == 0)
+    try fakeAgyLogin(operations, profile: "work")
+    let account = try paths.requireAccount(provider: .agy, profile: "work")
+    for path in [".gemini", ".agents"] {
+      let info = try #require(try CredentialPaths.itemInfo(account.appendingPathComponent(path)))
+      #expect(info.st_mode & S_IFMT == S_IFDIR)
+      #expect(info.st_mode & 0o7777 == 0o700)
+    }
+    for path in [".gemini/config", ".agents/skills", ".ssh"] {
+      #expect(
+        try fs.destinationOfSymbolicLink(atPath: account.appendingPathComponent(path).path)
+          == canonicalPath(home.appendingPathComponent(path).path))
+    }
+    #expect(try CredentialPaths.itemInfo(account.appendingPathComponent(".aws")) == nil)
+    try #require(chmod(ssh.path, 0o770) == 0)
+    let command = ["/usr/bin/true"]
+    do {
+      try operations.exec(provider: .agy, profile: "work", command: command)
+      Issue.record("An unsafe shared SSH directory was admitted.")
+    } catch CredentialError.unsafeFilesystemItem {}
+    #expect(
+      operations.doctor().contains { $0.item == "agy-work overlay .ssh" && $0.outcome == .fail })
+    try operations.remove(provider: .agy, profile: "work")
+    #expect(try CredentialPaths.itemInfo(ssh) != nil)
+  }
+}
+
+@Test func codexIsolationEncodesPathsAndConsolidatesProtectedOverrides() {
+  let configuration = URL(fileURLWithPath: "/tmp/quote\"slash\\tab\t/.codex")
+  let command = [
+    "/usr/local/bin/codex", "--config", #"cli_auth_credentials_store="file""#,
+    "-csqlite_home=\"/tmp/external\"", "--config=log_dir=\"/tmp/external\"",
+    "-c", "model=test", "exec", "--", "-c",
+  ]
+  #expect(
+    ProviderID.isolateCodex(command, configuration: configuration) == [
+      command[0], "-c", #"cli_auth_credentials_store="file""#,
+      "-c", #"sqlite_home="/tmp/quote\"slash\\tab\u0009/.codex""#,
+      "-c", #"log_dir="/tmp/quote\"slash\\tab\u0009/.codex/log""#,
+      "-c", "model=test", "exec", "--", "-c",
+    ])
+  #expect(
+    ProviderID.isolateCodex(["codex-wrapper", "-c", "foo=1"], configuration: configuration)
+      == ["codex-wrapper", "-c", "foo=1"])
 }

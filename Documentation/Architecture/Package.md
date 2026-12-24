@@ -83,14 +83,67 @@ launcher crash. Status and doctor use read-only lease inspection.
 `activeSessionCount` is an observation of published shared sessions. A ready
 profile outside its cooldown remains available while it has a shared lease.
 
-Execution requires a registered profile. Login and doctor verify the
-provider's authentication storage. Codex uses `$CODEX_HOME/auth.json`,
-Antigravity uses `$GEMINI_HOME/antigravity-cli/antigravity-oauth-token`, and
-Claude Code uses the isolated configuration directory's Keychain service
-on macOS or `$CLAUDE_CONFIG_DIR/.credentials.json`. File checks verify
-presence and filesystem safety without reading token contents. Explicit alias sync
-installs `<provider>-<profile>` links to the supplied CLI and removes retired
-`<provider>-auto` links that resolve to that executable.
+Execution requires a registered profile. Before launch, the credential layer
+opens the profile's provider containers without following symlinks and validates
+any existing authentication file without reading its contents. Codex uses
+`$CODEX_HOME/auth.json`, Antigravity uses
+`$GEMINI_HOME/antigravity-cli/antigravity-oauth-token`, and Claude Code uses
+`$CLAUDE_CONFIG_DIR/.credentials.json` or the isolated configuration
+directory's Keychain service on macOS. Login requires authentication evidence
+after the child exits. Doctor checks authentication when the profile is idle
+and reports active leases without probing authentication during login.
+
+### Shared global profile configuration
+
+CLI profiles can link the following entries from the canonical caller home
+into their isolated profile directory. The schema version 2 registration
+records this home for validation when a nested launch runs with a credential
+directory as its home. Nested admission validates existing links and leaves the
+overlay untouched.
+
+| Provider | Shared entries | Profile-local storage |
+| --- | --- | --- |
+| Codex | `.codex/{config.toml,AGENTS.md,skills,plugins,rules,prompts,agents}` | Authentication, sessions, databases and logs under `$CODEX_HOME` |
+| Claude Code | `.claude/{settings.json,settings.local.json,CLAUDE.md,skills,plugins,agents,commands,hooks,rules}` | `.claude.json`, file and Keychain credentials, projects, histories and provider runtime directories |
+| Antigravity | `.gemini/config`, `.agents/skills`, `.gitconfig`, `.gitignore_global`, `.ssh` | `$HOME` and `$GEMINI_HOME` point into the profile, including `.gemini/antigravity-cli` for authentication, conversations and runtime data |
+
+Direct `codex` invocations receive TOML-quoted `-c` overrides for
+`cli_auth_credentials_store="file"`, `sqlite_home` at the profile's
+`.codex`, and `log_dir` at `.codex/log`. A wrapper command whose executable
+name differs from `codex` receives the isolated `CODEX_HOME` environment.
+Antigravity uses a real `.gemini` profile directory and creates a real
+`.agents` directory when projecting skills. Its shared `.ssh` can expose the
+caller home's SSH keys and configuration to the provider.
+
+Source parents and resolved target parents must be outside both credential
+roots and the destination profile. A projected directory must also be
+physically disjoint from those boundaries. The effective user must own each
+source. External sources may be group-writable for environments using umask
+`0002`. World-writable sources are ineligible, and `.ssh` and protected profile
+paths also exclude group write access.
+
+Claude settings must be readable JSON objects. Settings with `apiKeyHelper`
+or supported authentication and backend overrides under `env` are ineligible.
+Each admission checks current settings and target safety. A change to a shared
+file after admission is visible to an already-running provider.
+
+Profile preparation runs under `.cli.lock`. Login reconciles under its
+existing exclusive lease. Shared launches repair links under a temporary
+exclusive lease when the profile is idle. Active shared sessions can defer
+ordinary link updates. An ineligible Claude settings link requires removal
+before admission and blocks a new launch while the profile is busy. Local
+files and nonempty directories stay in place. Doctor reports skipped sources,
+dangling links and local entries that can be moved aside while idle. Preview,
+status and doctor are read-only.
+
+Removal pins the provider and account directories and walks the account with
+descriptor-relative operations. It unlinks symlinks as entries, so global
+targets survive account removal. The registration is removed after the account
+tree is deleted. Explicit alias sync installs `<provider>-<profile>` links
+to the supplied CLI and removes retired `<provider>-auto` links that resolve
+to that executable.
+
+### App snapshots
 
 `AppCredentialOperations` saves native logins, stages recovery slots before
 switching and verifies writes. Rollback handles an interrupted transaction

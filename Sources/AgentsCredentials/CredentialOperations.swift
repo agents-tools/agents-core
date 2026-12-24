@@ -116,18 +116,53 @@ public struct CredentialOperations: Sendable {
     throws -> NativeRunSpec
   {
     let directory = workdir ?? currentDirectory
-    guard !directory.isEmpty else { throw CredentialError.invalidCommand }
-    let cwd = directory.hasPrefix("/") ? directory : currentDirectory + "/" + directory
-    var invocation = command
-    if provider == .codex, let first = invocation.first,
-      (first as NSString).lastPathComponent == "codex",
-      !invocation.dropFirst().starts(with: ProviderID.nativeCodex.dropFirst())
-    {
-      invocation.insert(contentsOf: ProviderID.nativeCodex.dropFirst(), at: 1)
+    guard !directory.isEmpty, !command.contains(where: { $0.utf8.contains(0) }) else {
+      throw CredentialError.invalidCommand
     }
+    let cwd = directory.hasPrefix("/") ? directory : currentDirectory + "/" + directory
+    let invocation =
+      provider == .codex
+      ? ProviderID.isolateCodex(
+        command, configuration: provider.configurationDirectory(in: account))
+      : command
     return try NativeRunSpec(
       provider: provider, account: account, command: invocation, workdir: cwd, paths: paths,
       launcher: executablePath, environment: runner.environment)
+  }
+
+  // .cli.lock serializes the plan, any exclusive reconciliation, and admission.
+  func prepareLaunch(
+    provider: ProviderID, profile: String, account: URL, record: ProfileRecord?,
+    loginLease: ProfileLease? = nil
+  ) throws -> ProfileLease {
+    let overlay = ProfileOverlay(
+      paths: paths, provider: provider, account: account, recordedHome: record?.overlayHome)
+    let inspection = try overlay.inspect()
+    let reconcile = paths.overlayHome != nil
+    try inspection.validateAdmission(canCorrect: reconcile)
+    if let loginLease {
+      try inspection.apply(reconciling: reconcile)
+      return loginLease
+    }
+
+    if reconcile ? inspection.needsMutation : inspection.needsConfiguration {
+      do {
+        let writer = try leases.acquireExclusive(
+          provider: provider, profile: profile, launchesChild: false)
+        defer { writer.release() }
+        try overlay.inspect().apply(reconciling: reconcile)
+      } catch CredentialError.profileBusy where !inspection.needsSafetyCorrection {
+        // A shared admission distinguishes an active peer from a mutator or legacy lease.
+        let lease = try leases.acquireShared(provider: provider, profile: profile)
+        let current = try overlay.inspect()
+        try current.validateAdmission(canCorrect: reconcile)
+        if current.needsSafetyCorrection {
+          throw CredentialError.profileBusy(provider: provider, profile: profile)
+        }
+        return lease
+      }
+    }
+    return try leases.acquireShared(provider: provider, profile: profile)
   }
 
   @discardableResult
@@ -143,6 +178,9 @@ public struct CredentialOperations: Sendable {
       let account = try paths.prepareAccount(provider: provider, profile: profile)
       let spec = try launchSpec(
         provider, account: account, command: command ?? provider.defaultLoginCommand)
+      _ = try prepareLaunch(
+        provider: provider, profile: profile, account: account,
+        record: state.providers[provider.rawValue]?.profiles[profile], loginLease: lease)
       return (spec: spec, lease: lease, account: account)
     }
     defer { prepared.lease.release() }
@@ -160,6 +198,7 @@ public struct CredentialOperations: Sendable {
         record.displayHint = label.isEmpty ? nil : label
       }
       record.lastLoginAt = now
+      if let home = paths.overlayHome { record.overlayHome = home.path }
       providerState.profiles[profile] = record
       state.providers[provider.rawValue] = providerState
       try writeState(&state, at: now)
@@ -170,7 +209,6 @@ public struct CredentialOperations: Sendable {
   public func remove(
     provider: ProviderID, profile: String, expectedRegistrationID: UUID? = nil
   ) throws {
-    let account = try paths.accountDirectory(provider: provider, profile: profile)
     try withCredentialLock {
       var state = try readState()
       var providerState = try registeredProvider(
@@ -180,17 +218,7 @@ public struct CredentialOperations: Sendable {
         provider: provider, profile: profile, launchesChild: false)
       defer { lease.release() }
 
-      if try CredentialPaths.itemInfo(paths.providerDirectory(provider)) != nil {
-        try paths.requireExistingDirectory(paths.providerDirectory(provider), mode: 0o700)
-        if try CredentialPaths.itemInfo(account) != nil {
-          _ = try paths.requireAccount(provider: provider, profile: profile)
-          do {
-            try FileManager.default.removeItem(at: account)
-          } catch {
-            throw CredentialError.filesystem(operation: "remove the account directory", code: 0)
-          }
-        }
-      }
+      try paths.removeAccount(provider: provider, profile: profile)
       providerState.profiles.removeValue(forKey: profile)
       state.providers[provider.rawValue] = providerState
       try writeState(&state, at: clock.now())
@@ -243,7 +271,9 @@ public struct CredentialOperations: Sendable {
       _ = try registeredProvider(in: readState(), provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let preview = try spec(for: account)
-      try preview.validatePreview()
+      let pinned = try CredentialPaths.pinAccount(account)
+      _ = try pinned.providerContainer(
+        provider.configurationDirectory(in: account).lastPathComponent)
       return ExecEnvironmentPlan(
         executablePath: preview.executablePath, env: preview.env, unsetEnv: preview.unsetEnv,
         provider: provider, profile: profile, accountDirectory: account.path,
@@ -252,12 +282,17 @@ public struct CredentialOperations: Sendable {
     let prepared = try withCredentialLock {
       var state = try readState()
       let now = clock.now()
-      _ = try registeredProvider(in: state, provider: provider, profile: profile)
+      let providerState = try registeredProvider(in: state, provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let spec = try spec(for: account)
       try ensureSchemaV2OnDisk(&state)
-      let lease = try leases.acquireShared(provider: provider, profile: profile)
+      let lease = try prepareLaunch(
+        provider: provider, profile: profile, account: account,
+        record: providerState.profiles[profile])
       state.providers[provider.rawValue]?.profiles[profile]?.lastUsedAt = now
+      if let home = paths.overlayHome {
+        state.providers[provider.rawValue]?.profiles[profile]?.overlayHome = home.path
+      }
       try writeState(&state, at: now)
       return (lease: lease, spec: spec)
     }

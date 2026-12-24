@@ -85,13 +85,21 @@ extension CredentialOperations {
         throw CredentialError.unknownProfile(provider: provider, profile: profile)
       }
       var state = try readState()
-      _ = try registeredProvider(
+      let providerState = try registeredProvider(
         in: state, provider: provider, profile: profile,
         expectedRegistrationID: registration.id)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let spec = try launchSpec(provider, account: account, command: command)
       try ensureSchemaV2OnDisk(&state)
-      let lease = try leases.acquireShared(provider: provider, profile: profile)
+      let record = providerState.profiles[profile]
+      let lease = try prepareLaunch(
+        provider: provider, profile: profile, account: account, record: record)
+      if let home = paths.overlayHome,
+        !(record?.overlayHome?.utf8.elementsEqual(home.path.utf8) ?? false)
+      {
+        state.providers[provider.rawValue]?.profiles[profile]?.overlayHome = home.path
+        try writeState(&state, at: clock.now())
+      }
       return (spec, lease)
     }
     try runner.runBounded(spec, lease: lease, exchange: exchange)

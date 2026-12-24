@@ -17,33 +17,37 @@ struct AuthenticationEvidence: Sendable {
   }
 
   func isPresent(for provider: ProviderID, in account: URL) throws -> Bool {
-    let configuration = provider.configurationDirectory(in: account)
-    let directory = configuration.lastPathComponent
-    switch provider {
-    case .codex:
-      return try hasAuthenticationFile("auth.json", in: account, components: [directory])
-    case .agy:
-      return try hasAuthenticationFile(
-        "antigravity-oauth-token", in: account, components: [directory, "antigravity-cli"])
-    case .claude:
-      if try hasAuthenticationFile(".credentials.json", in: account, components: [directory]) {
-        return true
-      }
-      let suffix = CredentialDigest.hash(data: Data(configuration.path.utf8)).prefix(4)
-        .map { String(format: "%02x", $0) }.joined()
-      return try hasKeychainCredential("Claude Code-credentials-" + suffix)
-    }
+    let directory = provider.configurationDirectory(in: account)
+    let profile = try CredentialPaths.pinAccount(account)
+    let configuration = try profile.providerContainer(directory.lastPathComponent)
+    if try Self.hasAuthenticationFile(for: provider, configuration: configuration) { return true }
+    guard provider == .claude else { return false }
+    let suffix = CredentialDigest.hash(data: Data(directory.path.utf8)).prefix(4)
+      .map { String(format: "%02x", $0) }.joined()
+    return try hasKeychainCredential("Claude Code-credentials-" + suffix)
   }
 
-  private func hasAuthenticationFile(_ name: String, in account: URL, components: [String])
+  static func hasAuthenticationFile(for provider: ProviderID, configuration: CredentialDirectory?)
     throws -> Bool
   {
-    guard
-      let parent = try CredentialPaths.openAccountDirectory(
-        account, components: components, allowMissingComponents: true)
-    else { return false }
-    defer { close(parent) }
-    let fd = openat(parent, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
+    guard let configuration else { return false }
+    let name: String
+    let parent: CredentialDirectory
+    switch provider {
+    case .codex:
+      name = "auth.json"
+      parent = configuration
+    case .claude:
+      name = ".credentials.json"
+      parent = configuration
+    case .agy:
+      name = "antigravity-oauth-token"
+      guard let native = try configuration.providerContainer("antigravity-cli") else {
+        return false
+      }
+      parent = native
+    }
+    let fd = openat(parent.fd, name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
     guard fd >= 0 else {
       if errno == ENOENT { return false }
       throw CredentialError.unsafeFilesystemItem
