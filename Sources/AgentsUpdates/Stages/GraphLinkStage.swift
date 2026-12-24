@@ -208,7 +208,8 @@ enum GraphLinkStage {
       sourcePolicy: sourcePolicy.effective, organization: organization.evaluator,
       admitOrganization: admitOrganization,
       stagedLocalSources: staged.mapValues { $0.appendingPathComponent(BundleSourceLocation.tree) },
-      acquisitions: acquisitions, instructionsOnly: instructionsOnly
+      acquisitions: acquisitions, instructionsOnly: instructionsOnly,
+      excludedHosts: intent.filter.excludedHosts
     ) { linked, session in
       let bundleSources = try BundleSourceInputs.capture(
         linked, session: session, store: store, staged: staged)

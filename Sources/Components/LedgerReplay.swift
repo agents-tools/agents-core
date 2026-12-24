@@ -83,17 +83,17 @@ package enum LedgerReplay {
 
   private static func compatibilityRenderers(outputBytes: Int) -> [String: LedgerRenderer] {
     [
-      "agents/skill@1": skill,
-      AntigravityRuleV1.format: antigravityRule,
+      "agents/skill": skill,
+      AntigravityRule.format: antigravityRule,
       InstructionLocations.Rule.cursor.rawValue: cursorRule,
-      "agents/instructions@1": { try instructions($0, $1, $2, outputBytes: outputBytes) },
-      "agents/claude-import@1": { try forwarding($0, $1, $2, outputBytes: outputBytes) },
-      "agents/chatgpt@1": { try renderPrompt($0, $1, $2, outputBytes: outputBytes) },
+      "agents/instructions": { try instructions($0, $1, $2, outputBytes: outputBytes) },
+      "agents/claude-import": { try forwarding($0, $1, $2, outputBytes: outputBytes) },
+      "agents/chatgpt": { try renderPrompt($0, $1, $2, outputBytes: outputBytes) },
       LockedLowering.instructionCopyFormat: {
         try renderPrompt($0, $1, $2, outputBytes: outputBytes)
       },
-    ].merging(MCPLayoutV1.renderers) { existing, _ in existing }
-      .merging(NativeComponentLayoutsV1.renderers(limits: .standard)) { existing, _ in existing }
+    ].merging(MCPLayout.renderers) { existing, _ in existing }
+      .merging(NativeComponentLayouts.renderers(limits: .standard)) { existing, _ in existing }
   }
 
   package static func withReplay<T>(
@@ -577,12 +577,12 @@ package enum LedgerReplay {
     let scope: InstallScope =
       deployment.target.root == InstructionLocations.Rule.antigravity.root(in: .project)
       ? .project : .user
-    let bytes = try AntigravityRuleV1.render(
+    let bytes = try AntigravityRule.render(
       FileSystem.read(at: file), path: unit.path, leaf: leaf, scope: scope
     ) {
       path in
       guard let input = inputs.removeValue(forKey: path) else {
-        throw AntigravityRuleV1.failure(leaf, "file reference is missing from the lock: \(path)")
+        throw AntigravityRule.failure(leaf, "file reference is missing from the lock: \(path)")
       }
       return try FileSystem.read(at: input)
     }
@@ -602,7 +602,7 @@ package enum LedgerReplay {
     let scope: InstallScope =
       deployment.target.root == InstructionLocations.Rule.cursor.root(in: .project)
       ? .project : .user
-    let bytes = try CursorRuleV1.render(
+    let bytes = try CursorRule.render(
       FileSystem.read(at: file), path: unit.path, leaf: deployment.target.path, scope: scope)
     guard Instructions.hash(bytes) == deployment.expectedHash else {
       throw CoreError.invalidState(

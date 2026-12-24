@@ -117,6 +117,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
   let cold: Bool
   private var untouched = Set<String>()
   private let hostAgents: Set<AgentID>?
+  private let hostTargets: Set<HostPluginIdentity>?
   private let selectedAgents: Set<AgentID>?
   private let selectedKinds: Set<DeclaredComponentKind>?
   private let selectedNames: Set<String>
@@ -156,7 +157,8 @@ package final class ReconcileCoordinator: PreparedEvidence {
     offlineBaseline: Bool = false, sourcePolicy: EffectiveSourcePolicy = .init(),
     verifyPriorSkillLinks: Bool = false, pinBaseline: ResolvedLedger? = nil, cold: Bool = false,
     prune: Bool = true,
-    agents: Set<AgentID>? = nil, hostAgents: Set<AgentID>? = nil, lockMissing: Bool = false,
+    agents: Set<AgentID>? = nil, hostAgents: Set<AgentID>? = nil,
+    hostTargets: Set<HostPluginIdentity>? = nil, lockMissing: Bool = false,
     legacy: [SkillLinkAudit.Finding] = [],
     priorOrphans: [DriftedOrphanRecord] = [], priorBundles: [CheckoutBundleReceipt] = []
   ) throws {
@@ -173,6 +175,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     for target in installations { skillTargets[target.url.path] = target }
     self.cold = cold
     self.hostAgents = hostAgents
+    self.hostTargets = hostTargets
     selectedAgents = agents
     selectedKinds = kinds
     selectedNames = names
@@ -180,7 +183,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     self.retargetedInstructions = retargetedInstructions
     let retainedArtifactEvidence = try prepareResources(workspace: workspace)
     func nativeOutput(_ lowering: LockedLowering) -> Bool {
-      lowering.format.hasSuffix("-components@1") || lowering.format.hasSuffix("-generated-plugin@1")
+      lowering.format.hasSuffix("-components") || lowering.format.hasSuffix("-generated-plugin")
     }
     let oldNative = previous.lowerings.filter(nativeOutput)
     let wantedKeys = try Set(
@@ -192,7 +195,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     }
     if lockMissing && !previous.deployments.isEmpty {
       for deployment in previous.deployments
-      where deployment.route != "agents/skill@1"
+      where deployment.route != "agents/skill"
         && !InstructionLocations.isInstructionFormat(deployment.route)
       {
         let path = try installationURL(deployment)
@@ -232,7 +235,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
         candidate, previous: previous,
         pin: pinBaseline ?? previous, roots: roots, priorArtifacts: priorArtifacts,
         filtered: filtered,
-        prune: prune, agents: agents, selected: { try isSelected($0, in: $1) })
+        prune: prune, agents: agents, selected: { try isSelected($0, in: $1, recipients: $2) })
       self.ledger = effective
       if !prune {
         let wanted = Set(candidate.lowerings.flatMap(\.inputs))
@@ -361,7 +364,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     for owner in deployment.owners {
       guard let component = previous.components[owner] else { continue }
       let kind: DriftedOrphanRecord.Kind =
-        deployment.route == "agents/skill@1"
+        deployment.route == "agents/skill"
         ? .skill
         : deployment.ownership == .generated ? .wholeFile : .region
       orphans.append(
@@ -402,7 +405,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
       }
       return try rule.file(deployment.target.path, store: store)
     }
-    guard deployment.route == "agents/skill@1" else {
+    guard deployment.route == "agents/skill" else {
       return InstructionLocations.physical(try deployment.target.resolve(roots: roots))
     }
     guard let agent = deployment.recipients.first, let root = deployment.target.root else {
@@ -424,6 +427,11 @@ package final class ReconcileCoordinator: PreparedEvidence {
     }
     guard !untouched.contains(id), let c = selected.components[id] else { return false }
     if let hostAgents, !c.isHostPlugin(for: hostAgents) { return false }
+    if let hostTargets {
+      return (recipients.isEmpty ? c.recipients : recipients).contains {
+        hostTargets.contains(.init(c.name, $0))
+      }
+    }
     if try retargetedInstructions.contains(
       LedgerImpact.identity(c, ledger: selected, roots: roots))
     {
@@ -505,7 +513,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
     }
     for change in changes
     where
-      (change.deployment.route == "agents/instructions@1"
+      (change.deployment.route == "agents/instructions"
       || change.deployment.route == InstructionLocations.Rule.cursor.rawValue)
       && ledger.deployments.contains(where: { $0.id == change.deployment.id })
     {
@@ -642,18 +650,18 @@ extension ReconcileCoordinator {
       return ("missing", "managed target is missing")
     }
     do {
-      if deployment.route == "agents/skill@1" {
+      if deployment.route == "agents/skill" {
         return try SkillReconciler.inspect(
           deployment, at: url, ledger: ledger, store: store, roots: roots)
       }
       if deployment.ownership == .ownedValues,
         let lowering = ledger.lowerings.first(where: { $0.deployments.contains(deployment.id) }),
-        lowering.format.hasSuffix("-mcp@1")
+        lowering.format.hasSuffix("-mcp")
       {
         return try NativeDocumentReconciler.inspectServer(
           lowering, at: url, ledger: ledger, store: store, roots: roots)
       }
-      if deployment.route.hasSuffix("-generated-plugin@1"),
+      if deployment.route.hasSuffix("-generated-plugin"),
         let lowering = ledger.lowerings.first(where: { $0.deployments.contains(deployment.id) })
       {
         guard permitReplay else {
@@ -667,7 +675,7 @@ extension ReconcileCoordinator {
             lowering, artifacts: artifacts, ledger: ledger, store: store)
         }
       }
-      if deployment.route.hasSuffix("-components@1"),
+      if deployment.route.hasSuffix("-components"),
         let lowering = ledger.lowerings.first(where: { $0.deployments.contains(deployment.id) })
       {
         guard permitReplay else {
@@ -675,7 +683,7 @@ extension ReconcileCoordinator {
         }
         let siblings = Set(ledger.deployments.filter { $0.target == deployment.target }.map(\.id))
         let contributors = ledger.lowerings.filter {
-          $0.format.hasSuffix("-components@1") && !siblings.isDisjoint(with: $0.deployments)
+          $0.format.hasSuffix("-components") && !siblings.isDisjoint(with: $0.deployments)
         }
         return try LedgerReplay.withLockedResources(
           ledger, store: store, roots: roots, limits: .standard,
@@ -683,7 +691,7 @@ extension ReconcileCoordinator {
         ) {
           artifacts, _, _ in
           let table = Dictionary(uniqueKeysWithValues: artifacts.map { ($0.name, $0) })
-          let contribution = try NativeComponentLayoutsV1.contribution(
+          let contribution = try NativeComponentLayouts.contribution(
             lowering, ledger: ledger,
             artifacts: try lowering.artifacts.map { item in
               guard let artifact = table[item.name] else {
@@ -749,7 +757,7 @@ extension ReconcileCoordinator {
           case .ignore:
             var patterns: [String] = []
             for candidate in contributors {
-              let other = try NativeComponentLayoutsV1.contribution(
+              let other = try NativeComponentLayouts.contribution(
                 candidate, ledger: ledger,
                 artifacts: try candidate.artifacts.map { item in
                   guard let artifact = table[item.name] else {

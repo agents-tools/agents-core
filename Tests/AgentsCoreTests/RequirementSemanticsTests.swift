@@ -235,7 +235,7 @@ extension RequirementSemanticsTests {
     ]
     ledger.lowerings = [
       .init(
-        id: "native", format: "test/value@1", inputs: [], resources: [], deployments: [],
+        id: "native", format: "test/value", inputs: [], resources: [], deployments: [],
         layout: .init("é"), platform: "macos", artifacts: [])
     ]
     let original = try ResolvedLedgerCodec.encode(ledger, limits: .standard)

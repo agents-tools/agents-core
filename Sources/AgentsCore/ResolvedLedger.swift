@@ -1,8 +1,8 @@
 import Foundation
 
-/// Version 2 of the scope's single resolved file. Arrays preserve contribution and render order.
+/// Version 1 of the scope's single resolved file. Arrays preserve contribution and render order.
 public struct ResolvedLedger: Codable, Equatable, Sendable {
-  public var version = 2
+  public var version = 1
   public var sources: [String: LedgerSource] = [:]
   public var sourceUses: [LedgerSourceUse] = []
   public var components: [String: LedgerComponent] = [:]
@@ -606,7 +606,7 @@ public struct LedgerDeployment: Codable, Equatable, Sendable {
 
 /// Format identity fixes schema, ordering, paths, resource mappings and serialization semantics.
 public struct LockedLowering: Codable, Equatable, Sendable {
-  package static let instructionCopyFormat = "agents/instruction-copy@1"
+  package static let instructionCopyFormat = "agents/instruction-copy"
 
   public var id: String
   public var format: String

@@ -28,7 +28,7 @@ public enum SkillOperations {
     store: StateStore, ledger: ResolvedLedger, roots: [String: URL], agents: [AgentID]?
   ) throws -> [InstalledSkill] {
     var result: [InstalledSkill] = []
-    for deployment in ledger.deployments where deployment.route == "agents/skill@1" {
+    for deployment in ledger.deployments where deployment.route == "agents/skill" {
       guard
         let lowering = ledger.lowerings.first(where: { $0.deployments.contains(deployment.id) }),
         let component = deployment.owners.first.flatMap({ ledger.components[$0] }),
@@ -180,7 +180,7 @@ public enum SkillOperations {
       let applied = state.appliedLedger
       let roots = store.ledgerRoots(recordedIn: applied)
       for deployment in applied.deployments
-      where deployment.route == "agents/skill@1"
+      where deployment.route == "agents/skill"
         && (agents.map { !Set($0).isDisjoint(with: deployment.recipients) } ?? true)
       {
         let url = SkillLifecycle.physicalTarget(try deployment.target.resolve(roots: roots))

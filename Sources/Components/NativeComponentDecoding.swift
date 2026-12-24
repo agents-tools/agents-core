@@ -2,7 +2,7 @@ import AgentsCore
 import Foundation
 import NativeDocuments
 
-extension NativeComponentLayoutsV1 {
+extension NativeComponentLayouts {
   /// Decode exactly one sealed lowering's replay artifacts. Call inside LedgerReplay's closure:
   /// the ledger has passed Core admission, bundle trees are borrowed there, and replay verifies
   /// source bytes and executable bits. This is not a second whole-ledger admission operation.
@@ -21,10 +21,10 @@ extension NativeComponentLayoutsV1 {
     {
       return try HostPluginLayout.projectContribution(lowering, input, artifacts: artifacts)
     }
-    let decoder = NativeComponentDecoderV1(input: input)
+    let decoder = NativeComponentDecoder(input: input)
     try decoder.admit(lowering.layout)
     if ["hook", "lspServer"].contains(input.record.kind) {
-      try NativeProgramV1.validateFrozenRun(input)
+      try NativeProgram.validateFrozenRun(input)
     }
     guard artifacts.first?.kind == .ownedValues,
       artifacts.first?.name == lowering.id,
@@ -80,7 +80,7 @@ extension NativeComponentLayoutsV1 {
       guard
         lowering.artifacts[1].hash
           == (try ResolvedLedgerCodec.digest(
-            NativeComponentTreeDigestV1(content: resource.hash, entries: entries)))
+            NativeComponentTreeDigest(content: resource.hash, entries: entries)))
       else {
         throw decoder.invalid(["resources"])
       }
@@ -99,12 +99,12 @@ extension NativeComponentLayoutsV1 {
   }
 }
 
-private struct NativeComponentTreeDigestV1: Encodable {
+private struct NativeComponentTreeDigest: Encodable {
   let content: String
   let entries: [LedgerEntry]
 }
 
-private struct NativeComponentDecoderV1 {
+private struct NativeComponentDecoder {
   let input: ComponentRenderInput
   func invalid(_ field: [String] = ["output"]) -> NativeComponentIssue {
     input.issue(field, .invalid, "invalid sealed native component contribution")
@@ -191,8 +191,10 @@ private struct NativeComponentDecoderV1 {
         directory: input.record.name, manifestPath: ".claude-plugin/plugin.json",
         manifest: try template(envelope, selection: selection))
     case "nativePlugin":
-      guard kind == .plugin, ["host", "native"].contains(input.fields["mode"]?.text ?? ""),
-        path == (input.bundleID ?? input.record.name), keys.isEmpty,
+      let directory = input.bundleID ?? input.record.name
+      guard kind == .plugin, input.fields["mode"]?.text == "host",
+        PluginIdentifier.valid(directory, for: input.request.surface),
+        path == directory, keys.isEmpty,
         input.record.resources.count == 1,
         let resource = input.record.resources.first,
         let frozen = input.ledger.resources[resource],
@@ -210,8 +212,7 @@ private struct NativeComponentDecoderV1 {
         value == .init(object: ["resource": .init(resource), "manifest": .init(manifest)])
       else { throw invalid(["resources"]) }
       _ = try input.filename()
-      content = .nativePlugin(
-        directory: input.bundleID ?? input.record.name, resource: resource, manifest: manifest)
+      content = .nativePlugin(directory: directory, resource: resource, manifest: manifest)
     default:
       content = try componentContent(
         envelope, selection: selection, kind: kind, route: route,
@@ -361,7 +362,7 @@ private struct NativeComponentDecoderV1 {
       guard kind == .ignore, path == nil, keys.isEmpty,
         (input.request.surface == .geminiCLI && route == .geminiIgnore)
           || (input.request.surface == .cursorEditor && route == .cursorIgnore),
-        value == LedgerPayload.strings(try NativeIgnoreLayoutV1.patterns(input))
+        value == LedgerPayload.strings(try NativeIgnoreLayout.patterns(input))
       else { throw invalid() }
       content = .ignore(try strings(value))
     default: throw invalid(["selection"])

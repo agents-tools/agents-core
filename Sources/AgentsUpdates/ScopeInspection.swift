@@ -349,7 +349,7 @@ extension UpdateOperations {
       }
       let code: String
       var diagnostic = record?.reason
-      if deployment.route == "agents/skill@1" {
+      if deployment.route == "agents/skill" {
         guard
           let status = try SkillLifecycle.retiredStatus(
             deployment, at: url, state: state, store: store, roots: roots)

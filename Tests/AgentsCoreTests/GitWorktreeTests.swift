@@ -5,6 +5,82 @@ import Testing
 @testable import AgentsCore
 
 @Suite(.functionalFileSystem) struct GitWorktreeTests {
+  @Test(arguments: [false, true])
+  func userTransactionDoesNotRequireClaudeProject(_ malformed: Bool) throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent("project")
+    if malformed {
+      try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+      try Data("invalid".utf8).write(to: project.appendingPathComponent(".git"))
+    }
+    let store = StateStore(
+      scope: .user,
+      environment: .init(
+        projectDirectory: project, homeDirectory: root, environment: [:]))
+    let file = store.cacheDirectory.appendingPathComponent("artifact-content/settings.local.json")
+    let bytes = Data("{}".utf8)
+    try store.withLock {
+      let transaction = FileTransaction(store: store)
+      try transaction.replace(file, with: .data(bytes))
+      try transaction.commit()
+    }
+    #expect(try Data(contentsOf: file) == bytes)
+    #expect(FileManager.default.fileExists(atPath: project.path) == malformed)
+  }
+
+  @Test func userTransactionRejectsResolvedClaudeProjectAlias() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent(".agents/cache/materialized")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    let store = StateStore(
+      scope: .user,
+      environment: .init(projectDirectory: project, homeDirectory: root, environment: [:]))
+    let settings = project.appendingPathComponent(".claude/settings.local.json")
+    let error = try #require(throws: CoreError.self) {
+      try TransactionPaths(store: store).path(for: settings)
+    }
+    #expect(String(describing: error).contains("native target belongs to another scope"))
+  }
+
+  @Test func claudeLocalAuthorityFollowsOnlyVerifiedWorktrees() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let primary = root.appendingPathComponent("main")
+    let linked = root.appendingPathComponent("linked")
+    #expect(try claudeLocalSettingsRoot(for: root) == root)
+    #expect(hasExclusiveClaudeLocalOwnership(of: root))
+    try FileManager.default.createSymbolicLink(
+      at: root.appendingPathComponent(".git"), withDestinationURL: primary)
+    #expect(throws: CoreError.self) { try claudeLocalSettingsRoot(for: root) }
+    #expect(!hasExclusiveClaudeLocalOwnership(of: root))
+    try FixtureGit.initialize(primary, branch: "main")
+    try FixtureGit.run(primary, ["commit", "--allow-empty", "-m", "fixture"])
+    #expect(hasExclusiveClaudeLocalOwnership(of: primary))
+    try FixtureGit.run(primary, ["worktree", "add", "--detach", linked.path])
+    #expect(!hasExclusiveClaudeLocalOwnership(of: primary))
+    #expect(!hasExclusiveClaudeLocalOwnership(of: linked))
+    let store = StateStore(
+      scope: .project,
+      environment: .init(projectDirectory: linked, homeDirectory: root, environment: [:]))
+    let route = NativeTargetRoute.claudeSettingsLocal
+    #expect(route.shared && route.permits(.project) && !route.permits(.user))
+    let relative = ".claude/settings.local.json"
+    try store.withLock(footprint: [route]) {
+      let target = try store.nativeTarget(for: route)
+      #expect(target.url.path == primary.appendingPathComponent(relative).path)
+      let transaction = FileTransaction(store: store)
+      try transaction.replace(target.url, with: .data(Data("{}".utf8)))
+      try transaction.commit()
+    }
+    let resolver = try GitWorktreeResolver(checkoutRoot: linked)
+    try resolver.requireUntrackedPrimaryTarget(relative)
+    try FixtureGit.run(primary, ["add", relative])
+    #expect(throws: CoreError.self) { try resolver.requireUntrackedPrimaryTarget(relative) }
+    try resolver.requireUntrackedTarget(relative)
+  }
+
   @Test func linkedCheckoutInheritsOnlyUntrackedPrimaryOverlay() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }

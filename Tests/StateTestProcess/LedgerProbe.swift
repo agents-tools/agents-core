@@ -4,7 +4,7 @@ import Components
 import Foundation
 
 /// An internal assembly probe, deliberately absent from the production renderer table.
-private let probeFormat = "test/generated-bundle@1"
+private let probeFormat = "test/generated-bundle"
 
 func ledgerProbe(_ action: String, store: StateStore) throws {
   let roots = [

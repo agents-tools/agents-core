@@ -1,7 +1,7 @@
 import Foundation
 
 extension StateStore {
-  /// Reads the complete committed v2 ledger without resolution, recovery or persistent writes.
+  /// Reads the complete committed ledger without resolution, recovery or persistent writes.
   public func loadLedger() throws -> ResolvedLedger {
     try loadLedger(limits: .standard)
   }

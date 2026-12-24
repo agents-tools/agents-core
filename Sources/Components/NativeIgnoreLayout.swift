@@ -2,7 +2,7 @@ import AgentsCore
 
 /// Patterns form an ordered managed-block contribution for E's ignore preparation.
 /// This renderer does not own a second ignore editor or infer ownership from matching lines.
-enum NativeIgnoreLayoutV1 {
+enum NativeIgnoreLayout {
   static func patterns(_ input: ComponentRenderInput) throws -> [String] {
     try (input.fields["patterns"]?.array ?? []).enumerated().map { index, value in
       guard let pattern = value.text, !pattern.isEmpty,

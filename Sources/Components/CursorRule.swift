@@ -2,7 +2,7 @@ import AgentsCore
 import AgentsInstructions
 import Foundation
 
-enum CursorRuleV1 {
+enum CursorRule {
   static func render(_ unit: Data, path: String, leaf: String, scope: InstallScope) throws -> Data {
     let section = try Instructions.validateSource(unit, id: path, allowRestrictions: true)
     let paths = scope == .project ? section.paths : []

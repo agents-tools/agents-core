@@ -21,7 +21,12 @@ extension Expansion {
       requested: declaration.agents ?? context.declaration.defaultAgents,
       scope: linking.store.scope, platform: linking.platform)
     let componentKey = key(declaration.name!, kind: .plugin, context: context, group: group)
-    if case .plugin(.host(let spec)) = declaration {
+    if case .plugin(.host(var spec)) = declaration {
+      // An unsupported host must not force acquisition or validation of its bundle.
+      spec.agents.removeAll { linking.excludedHosts.contains(.init(spec.name, $0)) }
+      guard !spec.agents.isEmpty else { return }
+      let recipients = recipients.intersection(spec.agents)
+      let declaration = ComponentDeclaration.plugin(.host(spec))
       var view = context.view
       var resources: [LinkedResource] = []
       if case .bundle(let alias, let path) = spec.selector {
@@ -116,9 +121,9 @@ extension Expansion {
     }
     _ = try view.resource(container, recursive: true)
     let proposal = try SourceImport.preview(
-      .init(profile: profile, root: view.root, document: document))
+      .init(profile: profile, root: view.root, document: document), forPluginExpansion: true)
     if let failure = proposal.diagnostics.first(where: {
-      ![.unconverted, .credentialBinding].contains($0.code)
+      $0.severity == .blocking
     }) {
       throw LinkError.invalid(
         "native plugin \(failure.code.rawValue) at \(failure.location.document)\(failure.location.pointer)",
@@ -153,7 +158,7 @@ extension Expansion {
     }
     let namespace = pluginFrame?.root ?? view.discoveryPath
     let input = LedgerInputProvenance(
-      format: "native/" + profile.rawValue + "@1", adapterVersion: "1")
+      format: "native/" + profile.rawValue, adapterVersion: "1")
     let parentIndex = components.count
     let parent = nextOccurrence
     try append(
@@ -218,7 +223,7 @@ extension Expansion {
         parent: parent, selector: coordinate.selector,
         root: namespace, containerRoot: container, origin: child.origin,
         input: .init(
-          format: "native/" + coordinate.profile.rawValue + "@" + String(coordinate.formatVersion),
+          format: "native/" + coordinate.profile.rawValue,
           adapterVersion: "1",
           pointer: child.origin.pointer), recipients: actualRecipients)
       let condition = condition.intersecting(child.declaration.condition ?? .init())

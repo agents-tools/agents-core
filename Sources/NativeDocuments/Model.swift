@@ -156,7 +156,7 @@ package enum NativeRegionEdit {
 /// Versioned native semantics, not a NativeValue projection. The caller decides whether
 /// this digest is public-safe; private-array digests belong only in D's private receipt.
 package struct NativeArrayDigest: Equatable, CustomStringConvertible, CustomDebugStringConvertible {
-  package static let currentFormat = "native-array@1"
+  package static let currentFormat = "native-array"
   package let format: String
   package let digest: String
   package init(format: String, digest: String) {

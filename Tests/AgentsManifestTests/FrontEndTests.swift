@@ -56,7 +56,7 @@ struct FrontEndTests {
     let bytes = try #require(try planned(Declaration(), typed, in: nil))
     #expect(try projected(String(decoding: bytes, as: UTF8.self)).components == typed.components)
     let dumped = try ManifestDump(document: doc)
-    #expect(dumped.schemaVersion == 2 && dumped.format == "yaml" && dumped.manifestVersion == 1)
+    #expect(dumped.schemaVersion == 1 && dumped.format == "yaml" && dumped.manifestVersion == 1)
     #expect(String(decoding: try dumped.encodedJSON(), as: UTF8.self).contains("1E+003"))
   }
   @Test func sourceMapUsesOrderedSemanticPointers() throws {

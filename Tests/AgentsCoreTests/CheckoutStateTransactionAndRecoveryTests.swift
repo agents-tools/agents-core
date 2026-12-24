@@ -12,7 +12,8 @@ struct CheckoutStateTransactionAndRecoveryTests {
     func legacy(version: String) -> Data {
       Data(#"{"version":\#(version),"appliedLedger":\#(ledger),"driftedOrphans":[]}"#.utf8)
     }
-    #expect(try CheckoutState.decode(legacy(version: "1")) == state)
+    #expect(try CheckoutState.decode(state.encoded()) == state)
+    #expect(throws: (any Error).self) { try CheckoutState.decode(legacy(version: "1")) }
     #expect(throws: (any Error).self) { try CheckoutState.decode(legacy(version: "true")) }
     state.vendorPlugins = [
       .init(
@@ -61,7 +62,7 @@ struct CheckoutStateTransactionAndRecoveryTests {
     let name = "scope-" + FileHash.sha256Hex(data: Data(statePath.utf8))
     let reservation = directory.appendingPathComponent(name)
     let bytes = try JSONSerialization.data(withJSONObject: [
-      "version": 2, "statePath": statePath, "livenessPath": missing.path, "keys": [key],
+      "version": 1, "statePath": statePath, "livenessPath": missing.path, "keys": [key],
     ])
     try bytes.write(to: reservation)
     try FileManager.default.setAttributes(
@@ -113,7 +114,7 @@ struct CheckoutStateTransactionAndRecoveryTests {
       : FileHash.sha256Hex(data: Data(statePath.utf8))
     let reservation = directory.appendingPathComponent("scope-" + hash)
     let bytes = try JSONSerialization.data(withJSONObject: [
-      "version": 2, "statePath": statePath, "livenessPath": live.path, "keys": [key],
+      "version": 1, "statePath": statePath, "livenessPath": live.path, "keys": [key],
     ])
     try bytes.write(to: reservation)
     try FileManager.default.setAttributes(
@@ -180,7 +181,7 @@ struct CheckoutStateTransactionAndRecoveryTests {
     #expect(try Data(contentsOf: userFile) == contents)
   }
 
-  @Test func legacyReservationRetainsItsArchiveWhileExpiredV2IsReclaimed() throws {
+  @Test func bareArrayReservationStopsPruning() throws {
     let candidate = try FixtureDirectory.path(prefix: "mixed-reservations-")
     try FileManager.default.createDirectory(at: candidate, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: candidate) }
@@ -210,18 +211,20 @@ struct CheckoutStateTransactionAndRecoveryTests {
     let expired = directory.appendingPathComponent(
       "scope-" + FileHash.sha256Hex(data: Data(statePath.utf8)))
     try JSONSerialization.data(withJSONObject: [
-      "version": 2, "statePath": statePath, "livenessPath": live.path, "keys": [expiredKey],
+      "version": 1, "statePath": statePath, "livenessPath": live.path, "keys": [expiredKey],
     ]).write(to: expired)
     try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: expired.path)
-    try PrivateSourceRecovery(environment: environment).withPublication(
-      store: store, previous: [], next: [], captures: nil, policy: EffectiveSourcePolicy(),
-      offline: true, checkpoint: { _ in }, {})
+    #expect(throws: (any Error).self) {
+      try PrivateSourceRecovery(environment: environment).withPublication(
+        store: store, previous: [], next: [], captures: nil, policy: EffectiveSourcePolicy(),
+        offline: true, checkpoint: { _ in }, {})
+    }
     #expect(try Data(contentsOf: legacy) == legacyBytes)
     #expect(
       FileManager.default.fileExists(atPath: directory.appendingPathComponent(legacyKey).path))
-    #expect(!FileManager.default.fileExists(atPath: expired.path))
+    #expect(FileManager.default.fileExists(atPath: expired.path))
     #expect(
-      !FileManager.default.fileExists(atPath: directory.appendingPathComponent(expiredKey).path))
+      FileManager.default.fileExists(atPath: directory.appendingPathComponent(expiredKey).path))
   }
 
   @Test func removedGitWorktreeReclaimsItsRecoveryReservation() throws {
@@ -263,7 +266,7 @@ struct CheckoutStateTransactionAndRecoveryTests {
     let reservation = directory.appendingPathComponent(
       "scope-" + FileHash.sha256Hex(data: Data(statePath.utf8)))
     try JSONSerialization.data(withJSONObject: [
-      "version": 2, "statePath": statePath, "livenessPath": physical, "keys": [key],
+      "version": 1, "statePath": statePath, "livenessPath": physical, "keys": [key],
     ]).write(to: reservation)
     try FileManager.default.setAttributes(
       [.posixPermissions: 0o600], ofItemAtPath: reservation.path)
@@ -408,12 +411,12 @@ struct CheckoutStateTransactionAndRecoveryTests {
     ledger.deployments = [
       .init(
         id: "deployment", target: .init(kind: .registered, root: rootKey, path: name),
-        route: "agents/skill@1", owners: ["skill"], recipients: [.codex], ownership: .generated,
+        route: "agents/skill", owners: ["skill"], recipients: [.codex], ownership: .generated,
         expectedHash: hash, created: false)
     ]
     ledger.lowerings = [
       .init(
-        id: "lowering", format: "agents/skill@1", inputs: ["skill"], resources: [],
+        id: "lowering", format: "agents/skill", inputs: ["skill"], resources: [],
         deployments: ["deployment"], layout: .init(), platform: "macos", artifacts: [])
     ]
     try ledger.validate()

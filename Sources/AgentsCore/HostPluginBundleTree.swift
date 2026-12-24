@@ -14,13 +14,18 @@ package enum HostPluginBundleTree {
     }
   }
 
-  package static func digest(at url: URL, physicalPath: String) throws -> Data {
+  package static func digest(at url: URL, physicalPath: String, filter: BundleTreeFilter? = nil)
+    throws -> Data
+  {
     try collect(
-      at: url, physicalPath: physicalPath, copyingTo: nil, filter: BundleTreeFilter(at: url))
+      at: url, physicalPath: physicalPath, copyingTo: nil,
+      filter: filter ?? BundleTreeFilter(at: url))
   }
 
-  package static func installedCopyDigest(at url: URL, physicalPath: String) throws -> Data {
-    try collect(at: url, physicalPath: physicalPath, copyingTo: nil, filter: .init())
+  package static func installedCopyDigest(
+    at url: URL, physicalPath: String, filter: BundleTreeFilter = .init()
+  ) throws -> Data {
+    try collect(at: url, physicalPath: physicalPath, copyingTo: nil, filter: filter)
   }
 
   package static func stage(at url: URL, physicalPath: String) throws -> Snapshot {
@@ -225,7 +230,7 @@ extension HostPluginBundleTree {
     let installedFilter = try BundleTreeFilter(at: installed, searchAncestors: false)
     let clean = sourceFilter.cleanTree != nil && sourceFilter.cleanTree == installedFilter.cleanTree
     let a = try measure(DirectoryHandle(at: source), filter: sourceFilter, gitVerified: clean)
-    let b = try measure(DirectoryHandle(at: installed), filter: installedFilter, gitVerified: clean)
+    let b = try measure(DirectoryHandle(at: installed), filter: sourceFilter, gitVerified: clean)
     return a.digest == b.digest
   }
 

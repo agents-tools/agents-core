@@ -186,7 +186,7 @@ struct HostPluginExecutorTests {
       """
       components:
         - {kind: plugin, mode: host, name: codex, pluginId: github@curated, agents: [codex]}
-        - {kind: plugin, mode: host, name: claude, pluginId: review@work, agents: [claude-code], claudeScope: local}
+        - {kind: plugin, mode: host, name: claude, pluginId: review@work, agents: [claude-code], claudeScope: user}
         - {kind: plugin, mode: host, name: agy, pluginId: notes, agents: [antigravity]}
       """, scope: .user)
     let runner = RecordingHostRunner { argv, _ in
@@ -202,7 +202,7 @@ struct HostPluginExecutorTests {
           return .timeout
         } catch { return .failed }
       case "claude":
-        #expect(argv == ["claude", "plugin", "install", "review@work", "--scope", "local"])
+        #expect(argv == ["claude", "plugin", "install", "review@work", "--scope", "user"])
         return .authRequired
       case "agy": return .cliUnavailable
       default: return .failed
@@ -218,7 +218,7 @@ struct HostPluginExecutorTests {
     #expect(result.allSatisfy { $0.commandsRun.count == 1 })
   }
 
-  @Test func antigravityProjectMarketplaceRefusalIsAtomic()
+  @Test func antigravityProjectMarketplaceRefusalAllowsIndependentRegistration()
     async throws
   {
     let fixture = try HostPluginFixture()
@@ -242,14 +242,14 @@ struct HostPluginExecutorTests {
     let runner = RecordingHostRunner { _, _ in .failed }
     let result = try await HostPluginExecutor.sync(
       apply: true, environment: fixture.environment, runner: runner)
-    #expect(result.map(\.outcome) == [.failed, .unsupported])
+    #expect(result.map(\.outcome) == [.installed, .unsupported])
     #expect(result[1].diagnostic?.contains("--scope user") == true)
     #expect(await runner.calls.isEmpty)
     let json = try #require(
       JSONSerialization.jsonObject(with: Data(contentsOf: discovery)) as? [String: Any])
     #expect(
       (json["entries"] as? [[String: String]])?.compactMap { $0["path"] }
-        == ["existing"])
+        == ["existing", "bundles/project"])
     #expect(json["exclude"] as? [String] == ["some-other"])
     #expect(
       !FileManager.default.fileExists(

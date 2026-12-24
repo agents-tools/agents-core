@@ -156,7 +156,7 @@ struct OrganizationWorkspaceInspection: PreparedEvidence {
         let target = try deployment.target.resolve(roots: roots)
         let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
         let path = parent.appendingPathComponent(target.lastPathComponent).path
-        if deployment.route == "agents/skill@1",
+        if deployment.route == "agents/skill",
           let component = deployment.owners.first.flatMap({ ledger.components[$0] }),
           component.payload.object?["mode"]?.text == InstallMode.copy.rawValue,
           let resource = component.resources.first.flatMap({ ledger.resources[$0] }),

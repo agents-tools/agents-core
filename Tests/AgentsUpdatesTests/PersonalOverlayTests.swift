@@ -27,7 +27,7 @@ struct PersonalOverlayTests {
     #expect(!FileManager.default.fileExists(atPath: store.resolvedURL.path))
     #expect(!FileManager.default.fileExists(atPath: store.declarationURL.path))
     let state = try #require(try store.readCheckoutState())
-    #expect(state.version == 2)
+    #expect(state.version == 1)
     #expect(state.deploymentOwners.values.first == [.personal])
     let installed = try #require(try SkillOperations.listManaged(environment: env).first)
     #expect(installed.isInstalled)

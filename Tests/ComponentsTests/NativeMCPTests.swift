@@ -303,7 +303,7 @@ struct NativeMCPTests {
         candidate, store: fixture.store, roots: [:], limits: .standard)
       let restored = try ResolvedLedgerCodec.decode(
         ResolvedLedgerCodec.encode(candidate, limits: .standard), limits: .standard)
-      let replayed = try MCPLayoutV1.contribution(restored.lowerings[0], ledger: restored)
+      let replayed = try MCPLayout.contribution(restored.lowerings[0], ledger: restored)
       #expect(replayed.bindings == contribution.bindings)
       #expect(replayed.value == contribution.value)
       #expect(throws: NativeAdapterIssue.self) { try replayed.referenceValue() }
@@ -313,7 +313,7 @@ struct NativeMCPTests {
       unsafeReference.layout.object?["value"]?.object?[field]?.object?[key] = .init(
         "{env:EXACT_VALUE}")
       #expect(throws: CoreError.self) {
-        try MCPLayoutV1.contribution(unsafeReference, ledger: restored)
+        try MCPLayout.contribution(unsafeReference, ledger: restored)
       }
     }
   }
@@ -459,7 +459,7 @@ struct NativeMCPTests {
         candidate, store: fixture.store, roots: [:], limits: .standard)
       let bytes = try ResolvedLedgerCodec.encode(candidate, limits: .standard)
       let restored = try ResolvedLedgerCodec.decode(bytes, limits: .standard)
-      let replayed = try MCPLayoutV1.contribution(restored.lowerings[0], ledger: restored)
+      let replayed = try MCPLayout.contribution(restored.lowerings[0], ledger: restored)
       #expect(replayed.bindings == contribution.bindings)
       #expect(replayed.value == contribution.value)
       #expect(replayed.resourcePlacements.isEmpty)
@@ -507,7 +507,7 @@ struct NativeMCPTests {
         output.map { $0.values?.object?["value"] } == contributions.map { Optional($0.value) })
     }
     for (index, lowering) in restored.lowerings.enumerated() {
-      let replayed = try MCPLayoutV1.contribution(lowering, ledger: restored)
+      let replayed = try MCPLayout.contribution(lowering, ledger: restored)
       #expect(replayed.component == contributions[index].component)
       #expect(replayed.occurrences == contributions[index].occurrences)
       #expect(replayed.descriptor.request == .init(surface: .claudeCode, scope: .local))

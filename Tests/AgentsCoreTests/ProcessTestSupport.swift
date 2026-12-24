@@ -56,6 +56,17 @@ final class ProcessSignal {
   }
 }
 
+/// The real Git child must run the fixture hook even if the host redirects hooks globally.
+func installReferenceTransactionHook(_ script: String, in hooks: URL) throws -> URL {
+  try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
+  try FixtureGit.run(
+    hooks.deletingLastPathComponent(), ["config", "--local", "core.hooksPath", hooks.path])
+  let file = hooks.appendingPathComponent("reference-transaction")
+  try Data(script.utf8).write(to: file)
+  try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+  return file
+}
+
 final class GitTransactionPause {
   private let ready: ProcessSignal
   private let release: ProcessSignal
@@ -68,7 +79,6 @@ final class GitTransactionPause {
     ready = try ProcessSignal(at: root.appendingPathComponent("git-transaction-ready"))
     release = try ProcessSignal(at: root.appendingPathComponent("git-transaction-release"))
     marker = root.appendingPathComponent("git-transaction-pids")
-    try FileManager.default.createDirectory(at: hooks, withIntermediateDirectories: true)
     func quoted(_ url: URL) -> String {
       "'" + url.path.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
@@ -88,9 +98,7 @@ final class GitTransactionPause {
         done
       fi
       """
-    let file = hooks.appendingPathComponent("reference-transaction")
-    try Data(script.utf8).write(to: file)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+    _ = try installReferenceTransactionHook(script, in: hooks)
   }
 
   func wait() throws {

@@ -1,5 +1,6 @@
 import AgentsCore
 import AgentsManifest
+import Components
 import Foundation
 
 /// A scope operation and the write permissions granted by its caller.
@@ -127,6 +128,8 @@ public struct UpdateOptions: Sendable {
 
 public struct ExecutionFilter: Sendable {
   var hostPluginsOnly = false
+  var hostTargets: Set<HostPluginIdentity>?
+  var excludedHosts: Set<HostPluginIdentity> = []
   var hostTargetIDs: Set<String> = []
 
   static func hostPlugins(names: [String], agents: [AgentID]?, targetIDs: Set<String> = []) -> Self

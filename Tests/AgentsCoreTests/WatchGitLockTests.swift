@@ -17,7 +17,6 @@ struct WatchGitLockTests {
     let replacement = try fixture.head()
     _ = try fixture.watch.status(environment: fixture.environment)
     if packed { try fixture.mirrorGit(["pack-refs", "--all"]) }
-    let hook = fixture.mirror.appendingPathComponent("hooks/reference-transaction")
     // Git's prepared hook runs with the actual ref and packed-refs locks held.
     // Stop only deletion of the old watch ref, leaving fetch and new-ref creation alone.
     let script = """
@@ -32,8 +31,8 @@ struct WatchGitLockTests {
         done
       fi
       """
-    try Data(script.utf8).write(to: hook)
-    try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: hook.path)
+    let hook = try installReferenceTransactionHook(
+      script, in: fixture.mirror.appendingPathComponent("hooks"))
     let ready = fixture.mirror.appendingPathComponent("git-deletion-ready")
     let writer = try stateTestProcess(
       root: fixture.root, arguments: [removing ? "watch-remove" : "watch-seen", ""],

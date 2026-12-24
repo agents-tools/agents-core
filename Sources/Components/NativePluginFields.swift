@@ -4,47 +4,14 @@ import NativeDocuments
 
 /// Validates documented native container fields against the frozen bundle. Native source
 /// bytes and discovery precedence are preserved; this is not decomposition or installation.
-struct NativePluginFieldsV1 {
+struct NativePluginFields {
   let surface: NativeClientSurface
   let document: String
   let entries: [LedgerEntry]
   let budget: NativeDocumentBudget
   let readJSON: (String, [String]) throws -> NativeValue
-  var issue: ([String], String, NativeAdapterIssue.Reason) -> Error
+  var issue: ([String], String, NativeAdapterIssue.Reason) -> NativeComponentFieldIssue
   var claude: Bool { surface == .claudeCode }
-
-  init(input: ComponentRenderInput, resource: LedgerResource, root: URL) {
-    surface = input.request.surface
-    document = surface == .claudeCode ? ".claude-plugin/plugin.json" : ".cursor-plugin/plugin.json"
-    entries = resource.entries
-    budget = input.budget
-    issue = { input.issue(["manifest"] + $0, $2, $1) }
-    readJSON = { relative, field in
-      try input.budget.step(resource.entries.count)
-      guard let entry = resource.entries.first(where: { $0.path == relative }),
-        entry.kind == .file, let size = entry.byteCount, size <= input.limits.resourceBytes
-      else {
-        throw input.issue(
-          ["manifest"] + field, .invalid, "native JSON resource is not a bounded frozen file")
-      }
-      try input.budget.allocate(size, stage: "native plugin JSON")
-      try input.budget.step(size)
-      let bytes = try Data(contentsOf: PathSafety.resolvedChild(base: root, subpath: relative))
-      guard bytes.count == size else {
-        throw input.issue(["manifest"] + field, .invalid, "native JSON resource size changed")
-      }
-      do {
-        let document = try NativeDocument(bytes: bytes, format: .json, budget: input.budget)
-        guard let value = try document.read(.init(keys: []))?.value else {
-          throw input.issue(
-            ["manifest"] + field, .invalid, "native JSON resource has no root value")
-        }
-        return value
-      } catch NativeDocumentError.invalidDocument {
-        throw input.issue(["manifest"] + field, .invalid, "native JSON resource is malformed")
-      }
-    }
-  }
 
   init(
     surface: NativeClientSurface, document: String, fieldPrefix: [String] = [],
@@ -71,18 +38,8 @@ struct NativePluginFieldsV1 {
       return value
     }
   }
-  static func validClaudeName(_ name: String) -> Bool {
-    !name.isEmpty
-      && name.unicodeScalars.allSatisfy {
-        !CharacterSet.whitespacesAndNewlines.contains($0)
-          && !"@:/\\".unicodeScalars.contains($0) && $0.properties.generalCategory != .control
-          && ![0x61C, 0x200E, 0x200F].contains($0.value)
-          && !(0x202A...0x202E).contains($0.value) && !(0x2066...0x2069).contains($0.value)
-      }
-  }
-
   func fail(_ path: [String], _ detail: String, _ reason: NativeAdapterIssue.Reason = .invalid)
-    -> Error
+    -> NativeComponentFieldIssue
   {
     issue(path, detail, reason)
   }
@@ -159,110 +116,135 @@ struct NativePluginFieldsV1 {
     try readJSON(relative, field)
   }
 
-  func validate(_ fields: [String: NativeValue]) throws {
-    if claude {
-      guard Self.validClaudeName(try text(fields["name"] ?? .null, ["name"])) else {
-        throw fail(["name"], "native plugin identifier contains a forbidden character")
-      }
-    } else {
-      let name = try text(fields["name"] ?? .null, ["name"])
-      guard
-        name.range(of: #"^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?$"#, options: .regularExpression) != nil
-      else {
-        throw fail(
-          ["name"],
-          "Cursor native plugin name must be a lowercase alphanumeric/hyphen/period identifier")
+  enum Field {
+    case informational, structural, unknown
+
+    init(_ key: String) {
+      switch key {
+      case "name", "displayName", "version", "description", "homepage", "repository", "license",
+        "keywords", "author", "metadata", "defaultEnabled":
+        self = .informational
+      case "commands", "agents", "skills", "rules", "hooks", "mcpServers", "lspServers",
+        "variables", "userConfig", "dependencies", "logo", "contextFileName", "excludeTools":
+        self = .structural
+      default: self = .unknown
       }
     }
-    if !claude, case .string(let version) = fields["version"] {
-      do {
-        guard try SourceRequirement.exact(version).canonicalized() == .exact(version) else {
-          throw fail(["version"], "native plugin version must be canonical SemVer")
-        }
-      } catch {
-        throw fail(["version"], "native plugin version must be canonical SemVer")
-      }
+  }
+
+  func validate(_ fields: [String: NativeValue], issues: inout [NativeComponentFieldIssue]) throws {
+    if fields["name"] == nil {
+      issues.append(fail(["name"], "native plugin requires a name"))
     }
     for (key, value) in fields.sorted(by: { $0.key < $1.key }) {
       try budget.step()
-      switch key {
-      case "name", "version", "description", "homepage", "repository", "license":
-        _ = try text(value, [key])
-      case "displayName" where claude: _ = try text(value, [key])
-      case "keywords": try strings(value, [key])
-      case "author":
-        guard case .object(let author) = value, author["name"] != nil else {
-          throw fail([key], "native author requires a name")
-        }
-        for (field, value) in author {
-          guard ["name", "email"].contains(field) || (claude && field == "url") else {
-            throw fail([key, field], "native author field is not established", .unverified)
-          }
-          _ = try text(value, [key, field])
-        }
-      case "metadata" where claude:
-        guard case .object = value else { throw fail([key], "native metadata requires an object") }
-      case "defaultEnabled" where claude:
-        guard case .boolean = value else {
-          throw fail([key], "native defaultEnabled requires a boolean")
-        }
-      case "commands":
-        if claude, case .object(let commands) = value {
-          for (name, value) in commands {
-            guard case .object(let command) = value,
-              (command["source"] == nil) != (command["content"] == nil)
-            else {
-              throw fail([key, name], "native command requires exactly one source or content")
-            }
-            for (field, value) in command {
-              switch field {
-              case "source": _ = try path(value, [key, name, field], kind: .file, suffix: ".md")
-              case "content", "description", "argumentHint", "model":
-                _ = try text(value, [key, name, field])
-              case "allowedTools": try strings(value, [key, name, field])
-              default:
-                throw fail(
-                  [key, name, field], "unknown native command field would lose intent", .unverified)
-              }
-            }
-          }
-        } else {
-          try paths(value, [key])
-        }
-      case "agents":
-        try paths(value, [key], kind: claude ? .file : nil, suffix: claude ? ".md" : nil)
-      case "skills": try paths(value, [key], kind: claude ? .directory : nil)
-      case "rules" where !claude: try paths(value, [key])
-      case "hooks", "mcpServers": try configurations(value, field: key)
-      case "lspServers" where claude: try configurations(value, field: key)
-      case "variables" where !claude:
-        try variables(value, field: [key], root: true)
-      case "userConfig" where claude:
-        try userConfig(value)
-      case "dependencies" where claude:
-        throw fail(
-          [key],
-          "native plugin dependencies require linked/frozen dependency closure rather than native installer resolution",
-          .integrationRequired)
-      case "logo" where !claude:
-        let logo = try text(value, [key])
-        if !logo.hasPrefix("https://") && !logo.hasPrefix("http://") {
-          _ = try path(value, [key], kind: .file)
-        }
-      default:
-        throw fail(
-          [key], "native field needs its exact container/registration contract", .unverified)
+      do {
+        try validateField(key, value)
+      } catch let problem as NativeComponentFieldIssue {
+        issues.append(problem)
       }
     }
-    // Native defaults retain their own merge/replacement behavior. They are not rewritten.
-    let defaults = try NativeComponentFieldsV1.pluginDefaults(
+    guard surface != .geminiCLI else { return }
+    let defaults = try NativeComponentFields.pluginDefaults(
       surface: surface, document: document, explicitFields: Set(fields.keys))
     try budget.step(entries.count * 3)
     for field in claude ? ["hooks", "mcpServers", "lspServers"] : ["hooks", "mcpServers"] {
       guard let file = defaults[field], entries.contains(where: { $0.path == file }) else {
         continue
       }
-      try configurationFile(file, field: field, coordinate: [field])
+      do {
+        try configurationFile(file, field: field, coordinate: [field])
+      } catch let problem as NativeComponentFieldIssue {
+        issues.append(problem)
+      }
+    }
+  }
+
+  private func validateField(_ key: String, _ value: NativeValue) throws {
+    if surface == .geminiCLI, Field(key) == .structural {
+      switch key {
+      case "contextFileName": try paths(value, [key], kind: .file)
+      case "excludeTools": try strings(value, [key])
+      case "mcpServers":
+        guard case .object = value else { throw fail([key], "expected a server map") }
+      default: throw fail([key], "unsupported extension field", .unverified)
+      }
+      return
+    }
+    switch key {
+    case "name":
+      guard PluginIdentifier.valid(try text(value, [key]), for: surface) else {
+        throw fail([key], "invalid native plugin identifier")
+      }
+    case "version", "description", "homepage", "repository", "license", "displayName":
+      _ = try text(value, [key])
+    case "keywords": try strings(value, [key])
+    case "author":
+      guard case .object(let author) = value, author["name"] != nil else {
+        throw fail([key], "native author requires a name")
+      }
+      for (field, value) in author {
+        guard ["name", "email", "url"].contains(field) else {
+          throw fail([key, field], "native author field is not established", .unverified)
+        }
+        _ = try text(value, [key, field])
+      }
+    case "metadata":
+      guard case .object = value else { throw fail([key], "native metadata requires an object") }
+    case "defaultEnabled":
+      guard case .boolean = value else {
+        throw fail([key], "native defaultEnabled requires a boolean")
+      }
+    case "commands":
+      if claude, case .object(let commands) = value {
+        for (name, value) in commands {
+          guard case .object(let command) = value,
+            (command["source"] == nil) != (command["content"] == nil)
+          else {
+            throw fail([key, name], "native command requires exactly one source or content")
+          }
+          for (field, value) in command {
+            switch field {
+            case "source": _ = try path(value, [key, name, field], kind: .file, suffix: ".md")
+            case "content", "description", "argumentHint", "model":
+              _ = try text(value, [key, name, field])
+            case "allowedTools": try strings(value, [key, name, field])
+            default:
+              throw fail(
+                [key, name, field], "unknown native command field would lose intent", .unverified)
+            }
+          }
+        }
+      } else {
+        try paths(value, [key])
+      }
+    case "agents":
+      try paths(value, [key], kind: claude ? .file : nil, suffix: claude ? ".md" : nil)
+    case "skills": try paths(value, [key], kind: claude ? .directory : nil)
+    case "rules" where !claude: try paths(value, [key])
+    case "hooks", "mcpServers": try configurations(value, field: key)
+    case "lspServers" where claude: try configurations(value, field: key)
+    case "variables" where !claude:
+      try variables(value, field: [key], root: true)
+    case "userConfig" where claude:
+      try userConfig(value)
+    case "dependencies":
+      throw fail(
+        [key],
+        "native plugin dependencies require linked/frozen dependency closure rather than native installer resolution",
+        .integrationRequired)
+    case "logo":
+      let logo = try text(value, [key])
+      if logo.hasPrefix("https://") || logo.hasPrefix("http://") {
+        guard ImportInput.safeLocator(logo) else {
+          throw fail([key], "native logo requires a safe URL")
+        }
+      } else {
+        _ = try path(value, [key], kind: .file)
+      }
+    default:
+      throw fail(
+        [key], "native field needs its exact container/registration contract", .unverified)
     }
   }
 
@@ -272,8 +254,6 @@ struct NativePluginFieldsV1 {
     let value = try json(relative, field: coordinate)
     var validator = self
     validator.issue = { path, detail, reason in
-      let original = self.issue(path, detail, reason)
-      guard original is NativeComponentFieldIssue else { return original }
       let local = field == "lspServers" && path.first == field ? Array(path.dropFirst()) : path
       return NativeComponentFieldIssue(
         document: relative, field: local, reason: reason, detail: detail)
@@ -375,7 +355,7 @@ struct NativePluginFieldsV1 {
     for (event, value) in events {
       try budget.step()
       guard
-        (claude ? NativeDocumentedHooksV1.claudeEvents : NativeDocumentedHooksV1.cursorEvents)
+        (claude ? NativeDocumentedHooks.claudeEvents : NativeDocumentedHooks.cursorEvents)
           .contains(event), case .array(let entries) = value
       else {
         throw fail(["hooks", event], "native hook event or handler array is invalid")
@@ -393,13 +373,13 @@ struct NativePluginFieldsV1 {
           }
           if let matcher = object["matcher"] {
             let pattern = try text(matcher, path + ["matcher"])
-            guard NativeDocumentedHooksV1.admittedMatcher(pattern) else {
+            guard NativeDocumentedHooks.admittedMatcher(pattern) else {
               throw fail(
                 path + ["matcher"],
                 "exact native JavaScript regex admission is required beyond this fragment profile",
                 .unverified)
             }
-            guard !NativeDocumentedHooksV1.claudeWithoutMatcher.contains(event) else {
+            guard !NativeDocumentedHooks.claudeWithoutMatcher.contains(event) else {
               throw fail(
                 path + ["matcher"], "this native event ignores matchers", .unsupported)
             }
@@ -502,13 +482,13 @@ struct NativePluginFieldsV1 {
         else { throw fail(field, "native if filters never run on this event", .unsupported) }
       case "matcher" where !claude:
         let pattern = try text(value, field)
-        guard NativeDocumentedHooksV1.admittedMatcher(pattern) else {
+        guard NativeDocumentedHooks.admittedMatcher(pattern) else {
           throw fail(
             field,
             "exact native JavaScript regex admission is required beyond this fragment profile",
             .unverified)
         }
-        guard NativeDocumentedHooksV1.cursorMatcherEvents.contains(event) else {
+        guard NativeDocumentedHooks.cursorMatcherEvents.contains(event) else {
           throw fail(field, "native matcher target is not established for this event", .unverified)
         }
       case "async" where claude, "asyncRewake" where claude:

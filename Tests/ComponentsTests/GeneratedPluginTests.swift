@@ -52,7 +52,7 @@ struct GeneratedPluginTests {
     _ components: [LinkedComponent], _ frozen: LedgerFreeze.Result,
     surface: NativeClientSurface = .claudeCode, scope: InstallScope = .project
   ) throws -> LockedLowering {
-    try NativeGeneratedPluginLayoutV1.lower(
+    try NativeGeneratedPluginLayout.lower(
       components.first { $0.key.kind == .plugin }!, members: components, frozen: frozen,
       request: .init(surface: surface, scope: scope), id: "generated", platform: platform)
   }
@@ -250,7 +250,7 @@ struct GeneratedPluginTests {
     let parents = components.filter { $0.key.kind == .plugin }
     var ledger = frozen.ledger
     ledger.lowerings = try parents.enumerated().map { index, parent in
-      try NativeGeneratedPluginLayoutV1.lower(
+      try NativeGeneratedPluginLayout.lower(
         parent, members: components, frozen: frozen,
         request: .init(surface: .claudeCode, scope: .project), id: "parent/" + String(index),
         platform: platform)
@@ -380,21 +380,12 @@ struct GeneratedPluginTests {
     try fixture.write(
       #"{"name":"upstream","version":"https://user:PRIVATE_VERSION_CANARY@example.test"}"#,
       to: "extension/gemini-extension.json", base: fixture.project)
-    let (components, frozen) = try freeze(fixture, declaration)
-    let parent = try #require(frozen.ledger.components.values.first { $0.kind == "plugin" })
-    #expect(parent.payload.object?["native"]?.object?["gemini-cli"]?.object?["version"] == nil)
-    let encoded = try ResolvedLedgerCodec.encode(frozen.ledger, limits: .standard)
-    #expect(!String(decoding: encoded, as: UTF8.self).contains("PRIVATE_VERSION_CANARY"))
-    var ledger = frozen.ledger
-    ledger.lowerings = [try lower(components, frozen, surface: .geminiCLI, scope: .user)]
-    ledger = try LedgerReplay.prepareLowerings(
-      ledger, store: fixture.store, roots: [:], limits: .standard)
-    _ = try LedgerReplay.withReplay(ledger, store: fixture.store, roots: [:], limits: .standard) {
-      artifacts in
-      #expect(throws: (any Error).self) {
-        try NativeGeneratedPluginContribution.decode(
-          ledger.lowerings[0], ledger: ledger, artifacts: artifacts, limits: .standard)
-      }
+    do {
+      _ = try freeze(fixture, declaration)
+      Issue.record("Admitted a credential-bearing extension version")
+    } catch {
+      #expect(String(describing: error).contains("credentialBinding"))
+      #expect(!String(describing: error).contains("PRIVATE_VERSION_CANARY"))
     }
   }
 

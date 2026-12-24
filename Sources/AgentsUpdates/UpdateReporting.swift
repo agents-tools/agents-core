@@ -22,7 +22,7 @@ enum UpdateReporting {
     func items(_ ledger: ResolvedLedger) throws -> [String: Item] {
       var result: [String: Item] = [:]
       var locations: [String: [String: String]] = [:]
-      for deployment in ledger.deployments where deployment.route == "agents/skill@1" {
+      for deployment in ledger.deployments where deployment.route == "agents/skill" {
         let target = try deployment.target.resolve(roots: roots)
         let path = target.path
         for owner in deployment.owners {
@@ -120,7 +120,7 @@ enum UpdateReporting {
         InstructionLocations.physical(URL(fileURLWithPath: $0.path)).path
       }
       let physical = changes.contains {
-        $0.deployment.route == "agents/skill@1" && physicalMembers[$0.url.path] != nil && $0.changed
+        $0.deployment.route == "agents/skill" && physicalMembers[$0.url.path] != nil && $0.changed
       }
       for target in physicalMembers.keys.sorted() where old != new || physical {
         let members = physicalMembers[target]!
@@ -182,7 +182,7 @@ enum UpdateReporting {
       let new = after.sections.first { identity($0) == id }
       return old == new ? nil : InstructionSectionChange(before: old, after: new)
     }
-    let targets = try changes.filter { !$0.native && $0.deployment.route != "agents/skill@1" }.map {
+    let targets = try changes.filter { !$0.native && $0.deployment.route != "agents/skill" }.map {
       change in
       let key = InstructionLocations.key(for: change.url, store: store)
       let old = before.targets[key]

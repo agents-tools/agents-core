@@ -29,7 +29,8 @@ extension ReconcilePlanStage.Deployment {
         preserving: intent.restoring ? impact.pins : [:],
         directPins: intent.restoring ? impact.directPins : [:], retaining: prior,
         sourcePolicy: policy, organization: organization.evaluator,
-        admitOrganization: organizationPolicy.admit, acquisitions: acquisitions, action)
+        admitOrganization: organizationPolicy.admit, acquisitions: acquisitions,
+        excludedHosts: intent.filter.excludedHosts, action)
     }
     try scope.resolveSkillSelections(repository: next) { query in
       try link(query) { linked, _ in linked.components.map { $0.key.name } }
@@ -228,7 +229,7 @@ final class CheckoutOwnership {
         continue
       }
       var ownedLink = false
-      if change.deployment.route == "agents/skill@1",
+      if change.deployment.route == "agents/skill",
         let prior = previous.deployments.first(where: {
           $0.route == change.deployment.route && $0.target == change.deployment.target
         })

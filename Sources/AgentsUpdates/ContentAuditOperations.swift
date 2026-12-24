@@ -515,7 +515,7 @@ private struct ContentAuditClaims {
         let path = ContentAuditProfile.relative(url, to: profile.root),
         !profile.excludes(path)
       else { continue }
-      if deployment.route == "agents/skill@1" {
+      if deployment.route == "agents/skill" {
         let entry = path + "/SKILL.md"
         guard profile.format(at: entry) == .text,
           let lowering = lowerings[deployment.id],

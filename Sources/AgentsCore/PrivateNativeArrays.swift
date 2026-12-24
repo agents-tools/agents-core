@@ -65,7 +65,7 @@ package struct PrivateNativeArrayRecord: Codable, Equatable, Sendable, CustomStr
 
   package init(
     path: [PrivateNativeAddressStep], documentFormat: String, token: UUID,
-    semanticFormat: String = "native-array@1", semanticDigest: String
+    semanticFormat: String = "native-array", semanticDigest: String
   ) {
     self.path = path
     self.documentFormat = documentFormat
@@ -141,7 +141,7 @@ extension PrivateNativeArrayRecord {
     for record in records {
       guard ["json", "jsonc", "jsonc-trailing-commas", "toml"].contains(record.documentFormat),
         record.documentFormat == records.first?.documentFormat,
-        record.semanticFormat == "native-array@1",
+        record.semanticFormat == "native-array",
         record.path.count <= LedgerLimits.standard.depth,
         tokens.insert(record.token).inserted,
         paths.insert(try StateStore.encode(record.path)).inserted

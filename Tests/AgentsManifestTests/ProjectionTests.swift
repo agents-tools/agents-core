@@ -28,7 +28,7 @@ struct ProjectionTests {
   @Test(arguments: [
     "groups: {g: {}}\nuses: [{group: g}]",
     "components: [{kind: skills, source: s, condition: {agents: [codex]}}]",
-    "components: [{kind: skills, source: s, native: {'claude-code/skill@1': {x: 1}}}]",
+    "components: [{kind: skills, source: s, native: {'claude-code/skill': {x: 1}}}]",
     "components: [{kind: instructions, condition: {scopes: [user]}}]",
     "components: [{kind: instructions, sections: [{name: g, condition: {}}]}]",
     "components: [{kind: instructions, chatgpt: {p: {sections: [], condition: {platforms: [linux]}}}}]",

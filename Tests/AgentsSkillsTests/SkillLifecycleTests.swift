@@ -240,7 +240,7 @@ struct SkillLifecycleTests {
     _ = try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { try $0.apply() }
     let lock = try fixture.store().loadResolved()
     let ledger = try fixture.store().loadLedger()
-    #expect(ledger.version == 2)
+    #expect(ledger.version == 1)
     try SkillOperations.remove(skillNames: ["demo"], environment: fixture.environment)
     #expect(try fixture.store().loadResolved().instructions == lock.instructions)
     #expect(try fixture.store().loadDeclaration().instructions == (try declaration.instructions))

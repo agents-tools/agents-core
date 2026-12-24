@@ -16,6 +16,17 @@ extension CheckoutOwnership {
     let selection = graph.selection
     guard selection.kinds?.contains(.plugin) ?? true, selection.agents?.contains(agent) ?? true
     else { return false }
+    if let targets = graph.intent.filter.hostTargets {
+      if graph.intent.filter.excludedHosts.contains(where: { $0.agent == agent }) {
+        return graph.next.components.values.contains {
+          $0.isHostPlugin(for: [agent]) && $0.hostTargetID == id
+            && targets.contains(.init($0.name, agent))
+        }
+      }
+      if !HostPluginSpec.usesFileTransaction(agent: agent, scope: graph.scope.store.scope) {
+        return false
+      }
+    }
     let ids = graph.intent.filter.hostTargetIDs
     if !ids.isEmpty { return ids.contains(id) }
     if selection.names.isEmpty { return true }
@@ -29,7 +40,11 @@ extension CheckoutOwnership {
 
   private func check(_ path: String, owners: Set<LayerOwner>) throws {
     guard owners == [.personal] else { return }
-    try graph.scope.overlay.resolver?.requireUntrackedTarget(path)
+    if path == ".claude/settings.local.json" {
+      try graph.scope.overlay.resolver?.requireUntrackedPrimaryTarget(path)
+    } else {
+      try graph.scope.overlay.resolver?.requireUntrackedTarget(path)
+    }
   }
 
   func reconcilePlugins(_ plan: ReconcileCoordinator, state: inout CheckoutState) throws {
@@ -135,7 +150,7 @@ extension CheckoutOwnership {
       let route: NativeTargetRoute = agent == .codex ? .codexMCPProject : .claudeSettingsLocal
       guard graph.scope.admitted.contains(route) else { throw RequiredRoutes(routes: [route]) }
       let file =
-        agent == .codex ? locations.codexConfig(.project) : locations.claudeSettings(.local)
+        agent == .codex ? locations.codexConfig(.project) : try locations.claudeSettings(.local)
       let inventory =
         try wanted.isEmpty
         ? nil : locations.inventory(agent: agent, scope: .project, claudeScope: .local)
@@ -161,6 +176,10 @@ extension CheckoutOwnership {
             store: store, forMutation: true)
         } else {
           try locations.validateClaudeAuthority(.local, scope: .project)
+          if next == nil, !hasExclusiveClaudeLocalOwnership(of: locations.project) {
+            state.vendorPlugins.removeAll { $0.agent == agent && $0.id == id }
+            continue
+          }
         }
         try plan.editSettings(file) { bytes in
           let doc = try HostPluginDocuments.parse(

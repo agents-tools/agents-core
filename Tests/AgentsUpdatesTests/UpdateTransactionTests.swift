@@ -9,6 +9,19 @@ import Testing
 
 @Suite("Combined update transactions", .functionalFileSystem)
 struct UpdateTransactionTests {
+  @Test func preparationPreservesExistingFailureDispositionAndCause() throws {
+    let fixture = try UpdateFixture(source: .local)
+    let outcome = TransactionOutcome()
+    outcome.disposition = .recoveryRequired
+    let error = try #require(throws: UpdateApplyError.self) {
+      try UpdateOperations.withPreparedUpdate(environment: fixture.environment) { _ in
+        throw UpdateApplyError(outcome: outcome, underlyingError: CancellationError())
+      }
+    }
+    #expect(error.disposition == .recoveryRequired)
+    #expect(error.underlyingError is CancellationError)
+  }
+
   @Test func failedRecoveryKeepsBackupsUntilTheRootIsRestored() throws {
     let fixture = try UpdateFixture(source: .local)
     try fixture.install()

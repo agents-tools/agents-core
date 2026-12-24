@@ -4,7 +4,7 @@ import NativeDocuments
 
 /// Native command strings use the pinned clients' POSIX shell runner on supported platforms.
 /// Each argument is quoted as one word. Source scripts remain frozen files, never inline code.
-package enum NativeProgramV1 {
+package enum NativeProgram {
   /// E supplies this only after verifying the native client's command runner, independently
   /// of the applying process's environment. Gemini's pinned Unix runner selects bash itself.
   package enum CommandShell { case posix }

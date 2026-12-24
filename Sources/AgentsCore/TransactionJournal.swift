@@ -2,7 +2,7 @@ import Foundation
 
 /// The version is independent of declaration, resolved and watch formats.
 struct TransactionJournal: Codable {
-  static let currentVersion = 4
+  static let currentVersion = 1
   static let fileName = "transaction.json"
   /// The next journal generation before it replaces `fileName`.
   static let incompleteFileName = "transaction.new"

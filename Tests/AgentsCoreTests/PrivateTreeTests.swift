@@ -496,13 +496,13 @@ extension PrivateTreeTests {
     ledger.deployments = [
       .init(
         id: "deployment", target: .init(kind: .registered, root: route.root, path: route.basename),
-        route: "fixture/command@1",
+        route: "fixture/command",
         owners: ["command"], recipients: [.claudeCode], ownership: .generated,
         expectedHash: "sha256:" + String(repeating: "a", count: 64), created: true)
     ]
     ledger.lowerings = [
       .init(
-        id: "lowering", format: "fixture/command@1", inputs: ["command"], resources: [],
+        id: "lowering", format: "fixture/command", inputs: ["command"], resources: [],
         deployments: ["deployment"], layout: .init(object: [:]), platform: "macos", artifacts: [])
     ]
     try ResolvedLedgerCodec.encode(ledger, limits: .standard).write(to: fixture.store.resolvedURL)

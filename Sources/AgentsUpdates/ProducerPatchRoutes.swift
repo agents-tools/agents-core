@@ -60,7 +60,7 @@ struct ProducerPatchRoutes {
         continue
       }
       let path: URL
-      if lowering.format == "agents/skill@1" {
+      if lowering.format == "agents/skill" {
         guard lowering.layout.object?["mode"]?.text == InstallMode.copy.rawValue else {
           skip(.linkedDeployment)
           continue
@@ -94,9 +94,9 @@ struct ProducerPatchRoutes {
         path = resolved
       } else {
         let route: NativeTargetRoute
-        if lowering.format.hasSuffix("-generated-plugin@1") {
+        if lowering.format.hasSuffix("-generated-plugin") {
           route = try DeploymentConstruction.generatedRoute(lowering, ledger: ledger)
-        } else if lowering.format.hasSuffix("-components@1"),
+        } else if lowering.format.hasSuffix("-components"),
           lowering.artifacts.contains(where: { $0.kind == .tree }),
           let root = record.target.root, let registered = NativeTargetRoute.targetRoute(root)
         {
@@ -177,7 +177,7 @@ struct ProducerPatchRoutes {
     let record = deployment.record
     let lowering = deployment.lowering
     let artifacts = lowering.artifacts.map { outputs[$0.name]! }
-    if lowering.format == "agents/skill@1" {
+    if lowering.format == "agents/skill" {
       guard artifacts.first?.tree != nil else { throw ProducerPatchError.lockedInputUnavailable }
       return [
         .init(
@@ -185,7 +185,7 @@ struct ProducerPatchRoutes {
           target: deployment.path, support: nil, recipients: record.recipients)
       ]
     }
-    if lowering.format.hasSuffix("-generated-plugin@1") {
+    if lowering.format.hasSuffix("-generated-plugin") {
       let plugin = try NativeGeneratedPluginContribution.decode(
         lowering, ledger: ledger, artifacts: artifacts, limits: ProducerPatchInputs.limits)
       try plan.skip(deployment.path.appendingPathComponent(plugin.manifestPath), .transformed)
@@ -207,7 +207,7 @@ struct ProducerPatchRoutes {
           recipients: record.recipients)
       }
     }
-    let contribution = try NativeComponentLayoutsV1.contribution(
+    let contribution = try NativeComponentLayouts.contribution(
       lowering, ledger: ledger, artifacts: artifacts, limits: ProducerPatchInputs.limits)
     for (index, output) in contribution.outputs.enumerated()
     where record.id == lowering.id + ":" + String(index) {

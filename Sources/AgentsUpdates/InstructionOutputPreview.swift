@@ -14,7 +14,7 @@ enum InstructionOutputPreview {
     var prior = previous
     prior.deployments.removeAll { !InstructionLocations.isInstructionFormat($0.route) }
     prior.lowerings.removeAll {
-      !InstructionLocations.isInstructionFormat($0.format) && $0.format != "agents/chatgpt@1"
+      !InstructionLocations.isInstructionFormat($0.format) && $0.format != "agents/chatgpt"
         && $0.instructionCopyRecipient == nil
     }
     prior.nativeAuthorities = nil

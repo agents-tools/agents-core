@@ -462,8 +462,8 @@ extension HostPluginMutationTests {
     try fixture.marketplace(
       .claudeCode, scope: scope, extra: ", claudeScope: \(selection.rawValue)")
     let locations = HostPluginLocations(environment: fixture.environment)
-    let settings = locations.claudeSettings(selection)
-    let siblingSettings = locations.claudeSettings(other)
+    let settings = try locations.claudeSettings(selection)
+    let siblingSettings = try locations.claudeSettings(other)
     let installation = fixture.root.appendingPathComponent("missing-install-location")
     try fixture.writeClaudeRows([
       fixture.claudeRow(selection, installed: installation),

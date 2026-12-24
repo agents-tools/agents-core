@@ -9,7 +9,7 @@ import Testing
 @Suite(.functionalFileSystem)
 struct CursorInstructionTests {
   private let ruleDirectory = ".cursor/rules"
-  private let format = "agents/cursor-rule@1"
+  private let format = "agents/cursor-rule"
 
   @Test func projectRuleUsesCursorBlockListWithoutScalarEscapes() throws {
     let f = try InstructionFixture()
@@ -235,11 +235,11 @@ struct CursorInstructionTests {
     let id = "instructions:AGENTS.md"
     ledger.deployments[0].id = id
     ledger.deployments[0].target = .init(kind: .registered, root: "project", path: "AGENTS.md")
-    ledger.deployments[0].route = "agents/instructions@1"
+    ledger.deployments[0].route = "agents/instructions"
     ledger.deployments[0].expectedHash = hash
     ledger.deployments[0].headingOffset = 0
     ledger.lowerings[0].id = id
-    ledger.lowerings[0].format = "agents/instructions@1"
+    ledger.lowerings[0].format = "agents/instructions"
     ledger.lowerings[0].deployments = [id]
     ledger.lowerings[0].layout = .init(object: [
       "name": .init(id), "headingOffset": .init(integer: 0),

@@ -37,8 +37,12 @@ public final class PreparedUpdate {
       return try pending.apply(outcome: outcome)
     } catch {
       pending.recover(outcome: outcome)
-      throw UpdateApplyError(outcome: outcome, underlyingError: error)
+      throw failure(error)
     }
+  }
+
+  func failure(_ error: any Error) -> UpdateApplyError {
+    UpdateApplyError(outcome: outcome, underlyingError: error)
   }
 
   func invalidate() {

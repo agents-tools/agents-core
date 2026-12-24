@@ -36,7 +36,8 @@ package enum CheckoutReconciler {
   /// Keep the smallest self-contained input graph for the retained outputs. Package
   /// provenance and plugin expansions are linked units, including their producer records.
   package static func slice(
-    _ ledger: ResolvedLedger, lowerings: Set<String>, includeMarketplace: Bool = true
+    _ ledger: ResolvedLedger, lowerings: Set<String>, includeMarketplace: Bool = true,
+    projectHostRecipients: Bool = false
   ) throws -> ResolvedLedger {
     var result = ledger
     result.pendingDeployment = nil
@@ -88,6 +89,29 @@ package enum CheckoutReconciler {
       return group
     }
     result.components = ledger.components.filter { owners.contains($0.key) }
+    if projectHostRecipients {
+      // Keep the IDs embedded in sealed artifacts, but restrict each retained owner
+      // and its occurrences to the host lowerings actually present in this slice.
+      var hosts = [String: Set<AgentID>]()
+      for lowering in result.lowerings {
+        guard let surface = lowering.layout.object?["surface"]?.text,
+          let agent = NativeClientSurface(rawValue: surface)?.agent
+        else { continue }
+        for id in lowering.inputs where result.components[id]?.isHostPlugin(for: [agent]) == true {
+          hosts[id, default: []].insert(agent)
+        }
+      }
+      for (id, agents) in hosts {
+        guard let component = result.components[id] else { continue }
+        result.components[id] = component.projectingHostRecipients(
+          component.recipients.filter(agents.contains))
+      }
+      for index in result.occurrences.indices {
+        if let agents = hosts[result.occurrences[index].component] {
+          result.occurrences[index].recipients.removeAll { !agents.contains($0) }
+        }
+      }
+    }
     for component in result.components.values {
       sources.formUnion([component.source, component.declaringSource])
       resources.formUnion(component.resources)
@@ -132,7 +156,7 @@ package enum CheckoutReconciler {
     // Sealed native values include occurrence IDs. When their inputs are unavailable,
     // reserve the original namespace and rebase the replayable generation instead.
     if retained.lowerings.contains(where: { lowering in
-      !lowering.format.hasSuffix("-mcp@1")
+      !lowering.format.hasSuffix("-mcp")
         && lowering.artifacts.contains {
           $0.kind == .ownedValues && priorArtifacts[$0.name] == nil
         }
@@ -264,7 +288,7 @@ package enum CheckoutReconciler {
       }
       lowering.id = id
       lowering.layout = rebase(lowering.layout)
-      if lowering.layout.object?["name"]?.text == original && !lowering.format.hasSuffix("-mcp@1") {
+      if lowering.layout.object?["name"]?.text == original && !lowering.format.hasSuffix("-mcp") {
         lowering.layout.object?["name"] = .init(id)
       }
       lowering.deployments = lowering.deployments.map {
@@ -277,7 +301,7 @@ package enum CheckoutReconciler {
         let digest = lowering.artifacts[index]
         let name = rename(digest.name)
         lowering.artifacts[index].name = name
-        if lowering.format.hasSuffix("-mcp@1") {
+        if lowering.format.hasSuffix("-mcp") {
           lowering.artifacts[index].hash = try ResolvedLedgerCodec.digest(lowering.layout)
         } else if var artifact = outputs[digest.name] {
           artifact.name = name
@@ -363,7 +387,7 @@ extension CheckoutReconciler {
           }
           return lowering.inputs[offset]
         }
-        if !lowering.format.hasSuffix("-mcp@1"), let hash = lowering.artifacts.first?.hash {
+        if !lowering.format.hasSuffix("-mcp"), let hash = lowering.artifacts.first?.hash {
           entry.expectedHash = hash
         }
         result.deployments.append(entry)
@@ -377,21 +401,20 @@ extension CheckoutReconciler {
   static func effective(
     _ wanted: ResolvedLedger, previous: ResolvedLedger, pin: ResolvedLedger,
     roots: [String: URL], priorArtifacts: [String: ReplayedArtifact], filtered: Bool, prune: Bool,
-    agents: Set<AgentID>?, selected: (String, ResolvedLedger) throws -> Bool
+    agents: Set<AgentID>?, selected: (String, ResolvedLedger, [AgentID]) throws -> Bool
   ) throws -> (ResolvedLedger, [ReplayedArtifact]) {
     var next = wanted
     next.nativeAuthorities = nil
     next.pendingDeployment = nil
     if !filtered && prune { return (next, []) }
     func included(_ lowering: LockedLowering, _ graph: ResolvedLedger) throws -> Bool {
-      if let agents {
-        let recipients =
-          lowering.layout.object?["surface"]?.text.flatMap(NativeClientSurface.init(rawValue:)).map
-        { [$0.agent] }
-          ?? graph.deployments.filter { lowering.deployments.contains($0.id) }.flatMap(\.recipients)
-        if !recipients.isEmpty && agents.isDisjoint(with: recipients) { return false }
-      }
-      return try lowering.inputs.contains { try selected($0, graph) }
+      let recipients =
+        lowering.layout.object?["surface"]?.text.flatMap(NativeClientSurface.init(rawValue:)).map {
+          [$0.agent]
+        }
+        ?? graph.deployments.filter { lowering.deployments.contains($0.id) }.flatMap(\.recipients)
+      if let agents, !recipients.isEmpty && agents.isDisjoint(with: recipients) { return false }
+      return try lowering.inputs.contains { try selected($0, graph, recipients) }
     }
     let touched = try Set(
       previous.lowerings.filter {
@@ -415,8 +438,8 @@ extension CheckoutReconciler {
       && (touched.contains(old.id) || touchedNext.contains(old.id))
     {
       let replacement = selectedNext.first { $0.id == old.id }
-      let preserved = try old.inputs.filter { try !selected($0, previous) }
-      let proposed = try (replacement?.inputs ?? []).filter { try !selected($0, next) }
+      let preserved = try old.inputs.filter { try !selected($0, previous, []) }
+      let proposed = try (replacement?.inputs ?? []).filter { try !selected($0, next, []) }
       if preserved != proposed && old.inputs.count > 1 && !preserved.isEmpty {
         throw CoreError.invalidState("partial update would replace an inseparable shared output")
       }

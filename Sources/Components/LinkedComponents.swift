@@ -3,6 +3,17 @@ import AgentsInstructions
 import AgentsSkills
 import Foundation
 
+/// One host declaration recipient. Scope is fixed by the enclosing operation.
+package struct HostPluginIdentity: Hashable, Sendable {
+  package let name: String
+  package let agent: AgentID
+
+  package init(_ name: String, _ agent: AgentID) {
+    self.name = name
+    self.agent = agent
+  }
+}
+
 /// Revision-independent, producer-qualified component identity. Roots remain separate namespaces.
 package struct ComponentKey: Hashable, Sendable {
   package let source: String

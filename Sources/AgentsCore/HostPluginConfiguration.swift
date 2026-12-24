@@ -206,6 +206,42 @@ package enum HostPluginConfigurationRoute {
     _ = try checkedTarget(store, forMutation: forMutation)
   }
 
+  /// Keep the same physical lock as a settings transaction through vendor readback.
+  package static func withClaudeLocalCommandLock<Result>(
+    store: StateStore, _ command: () async throws -> Result
+  ) async throws -> Result {
+    guard store.scope == .project, !TransactionLockContext.isHeld else {
+      throw CoreError.invalidState("Claude local commands require an unlocked project scope")
+    }
+    let route = NativeTargetRoute.claudeSettingsLocal
+    let resource = try SharedResource(store: store, route: route, create: true)
+    guard let metadata = resource.metadata else {
+      throw CoreError.invalidState("Missing Claude settings coordination directory")
+    }
+    try metadata.ensurePrivateFile("lock")
+    let url = metadata.url.appendingPathComponent("lock")
+    let lock: FileLock.CoordinationDescriptor
+    while true {
+      try Task.checkCancellation()
+      do {
+        lock = try FileLock.acquireCoordinationDescriptor(at: url, writable: true) { _ in
+          throw CoordinationReadmission.required
+        }
+        break
+      } catch CoordinationReadmission.required {
+        try await Task.sleep(for: .milliseconds(20))
+      }
+    }
+    defer { try? lock.finish() }
+    try resource.bindLock(lock.descriptor)
+    try resource.inspect(journal: nil, scope: "")
+    guard try route.physicalDirectory(store.environment).path == resource.parent.url.path else {
+      throw CoreError.unsafePath("Claude local settings root changed")
+    }
+    try Task.checkCancellation()
+    return try await command()
+  }
+
   package static func withCodexCommandLocks<Result>(
     stores: [StateStore], _ command: () async throws -> Result
   ) async throws -> Result {

@@ -37,7 +37,7 @@ extension CodexAdapter {
           "description": .init(description), "config_file": .init("./agents/" + name + ".toml"),
         ]))
       return try input.emitted(lowering, .init(array: [file, registration]))
-    case "hook": return try NativeHookLayoutV1.render(lowering, input)
+    case "hook": return try NativeHookLayout.render(lowering, input)
     default:
       throw input.issue(["kind"], .invalid, "component does not match this concrete native profile")
     }

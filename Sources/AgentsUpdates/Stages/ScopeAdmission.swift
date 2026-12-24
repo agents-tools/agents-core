@@ -319,11 +319,11 @@ extension UpdateOperations {
         try acquisitions.cleanup()
         return result
       }
-    } catch {
-      if returned || error is UpdateApplyError {
-        throw UpdateApplyError(outcome: outcome, underlyingError: error)
-      }
+    } catch let error as UpdateApplyError {
       throw error
+    } catch {
+      guard returned else { throw error }
+      throw UpdateApplyError(outcome: outcome, underlyingError: error)
     }
   }
 }

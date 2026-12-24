@@ -106,7 +106,7 @@ struct PublicLifecycleTests {
     try fixture.commit()
     _ = try fixture.add()
     var lock = try fixture.store().loadLedger()
-    var deployment = try #require(lock.deployments.first { $0.route == "agents/skill@1" })
+    var deployment = try #require(lock.deployments.first { $0.route == "agents/skill" })
     var lowering = try #require(lock.lowerings.first { $0.deployments.contains(deployment.id) })
     let id = deployment.id + ":cursor"
     deployment.id = id

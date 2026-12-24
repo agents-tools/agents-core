@@ -1,7 +1,7 @@
 import AgentsCore
 
 /// Native event names retain the client's own stdin/stdout contract, not portable event aliases.
-enum NativeDocumentedHooksV1 {
+enum NativeDocumentedHooks {
   static let claudeEvents: Set<String> = [
     "SessionStart", "Setup", "InstructionsLoaded", "UserPromptSubmit", "UserPromptExpansion",
     "MessageDisplay", "PreToolUse", "PermissionRequest", "PermissionDenied", "PostToolUse",
@@ -65,7 +65,7 @@ enum NativeDocumentedHooksV1 {
       throw input.issue(["run"], .invalid, "missing frozen hook program")
     }
     var result = run
-    result["executable"] = try NativeProgramV1.executable(run, input: input)
+    result["executable"] = try NativeProgram.executable(run, input: input)
     if run["workingDirectory"] != nil {
       let index = run["executable"]?.text?.contains("/") == true ? 1 : 0
       guard input.record.resources.indices.contains(index) else {
@@ -73,7 +73,7 @@ enum NativeDocumentedHooksV1 {
       }
       result["workingDirectory"] = .init(object: ["resource": .init(input.record.resources[index])])
     }
-    try NativeProgramV1.validateLiterals(.init(object: result), input: input, path: ["run"])
+    try NativeProgram.validateLiterals(.init(object: result), input: input, path: ["run"])
     return .init(object: ["program": .init(object: result)])
   }
 

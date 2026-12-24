@@ -445,6 +445,6 @@ extension LifecycleCompositionTests {
     #expect(try fixture.bytes(fixture.store.resolvedURL) == ledger)
     #expect(try FileHash.folderHash(fixture.target()) == target)
     #expect(try fixture.store.loadDeclaration().groups.count == 1)
-    #expect(try fixture.store.loadLedger().version == 2)
+    #expect(try fixture.store.loadLedger().version == 1)
   }
 }

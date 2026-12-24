@@ -26,7 +26,7 @@ extension CursorAdapter {
           "the documented subagent schema does not establish a tool allowlist")
       }
       var fields = try input.checkedNative(
-        NativeComponentFieldsV1.markdownRules(.cursorEditor, kind: "subagent"))
+        NativeComponentFields.markdownRules(.cursorEditor, kind: "subagent"))
       let name = try input.filename()
       fields["name"] = .init(name)
       fields["description"] = .init(try input.text("description"))
@@ -38,7 +38,7 @@ extension CursorAdapter {
           path: name + ".md", selection: "file",
           value: .init(try input.frontmatter(fields, body: input.prompt()))))
     case "hook":
-      return try NativeDocumentedHooksV1.cursor(lowering, input)
+      return try NativeDocumentedHooks.cursor(lowering, input)
     case "ignore":
       _ = try input.checkedNative([:])
       return try input.emitted(
@@ -46,7 +46,7 @@ extension CursorAdapter {
         input.envelope(
           route: .cursorIgnore,
           selection: "managedIgnore",
-          value: LedgerPayload.strings(try NativeIgnoreLayoutV1.patterns(input))))
+          value: LedgerPayload.strings(try NativeIgnoreLayout.patterns(input))))
     default:
       throw input.issue(["kind"], .invalid, "component does not match this concrete native profile")
     }

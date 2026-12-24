@@ -31,7 +31,7 @@ struct PromptReferenceTests {
     #endif
     ledger.lowerings = [
       .init(
-        id: "prompt:daily", format: "agents/chatgpt@1", inputs: [componentID],
+        id: "prompt:daily", format: "agents/chatgpt", inputs: [componentID],
         resources: component.resources, deployments: [],
         layout: .init(object: ["name": .init("prompt:daily"), "sectionCount": .init(integer: 1)]),
         platform: platform, artifacts: [])

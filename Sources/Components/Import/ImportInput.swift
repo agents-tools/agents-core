@@ -111,7 +111,8 @@ enum ImportInput {
   static func credentialField(_ name: String) -> Bool {
     let normalized = name.lowercased().filter { $0.isLetter || $0.isNumber }
     return [
-      "env", "headers", "token", "password", "credentials", "auth", "apikey", "accesstoken",
+      "env", "headers", "token", "password", "credentials", "auth", "apikey", "apitoken",
+      "accesstoken",
       "secret", "authorization", "clientsecret",
     ].contains(normalized)
   }
@@ -219,9 +220,11 @@ struct ImportDiagnostics {
   }
 
   mutating func add(
-    _ code: SourceImportDiagnostic.Code, _ location: ImportLocation, _ message: String
+    _ code: SourceImportDiagnostic.Code, _ location: ImportLocation, _ message: String,
+    severity: SourceImportDiagnostic.Severity = .blocking
   ) {
-    proposal.diagnostics.append(.init(code: code, location: location, message: message))
+    proposal.diagnostics.append(
+      .init(code: code, location: location, message: message, severity: severity))
   }
 
   mutating func unknown(_ fields: [String: Any], allowed: Set<String>, at location: ImportLocation)

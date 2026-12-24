@@ -148,7 +148,7 @@ public enum SkillGovernance {
       return (agent: agent, logical: root, physical: physical)
     }
     let managed = Dictionary(
-      grouping: ledger.deployments.filter { $0.route == "agents/skill@1" }, by: \.target.path)
+      grouping: ledger.deployments.filter { $0.route == "agents/skill" }, by: \.target.path)
     return try HostPluginDocuments.directory(shared, includingHidden: true).compactMap { entry in
       let owner: (AgentID, URL)?
       if let destination = try? FileManager.default.destinationOfSymbolicLink(atPath: entry.path) {

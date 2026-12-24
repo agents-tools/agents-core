@@ -7,6 +7,41 @@ import Testing
 
 @Suite("Plugin occurrence linking", .functionalFileSystem)
 struct PluginLinkingTests {
+  @Test(arguments: [
+    #""publisher":"example""#, #""future":["one","two"]"#,
+    #""future":{"command":"run"}"#, #""future":[1]"#, #""apiToken":"private""#,
+    #""metadata":{"accessToken":"private"}"#, #""future":"ok","hooks":false"#,
+  ])
+  func componentExpansionHonorsImportSeverity(_ fields: String) throws {
+    let fixture = try LinkFixture()
+    try fixture.write(
+      #"{"name":"review",\#(fields)}"#, to: "one/.claude-plugin/plugin.json", base: fixture.project)
+    try fixture.write("Review", to: "one/commands/review.md", base: fixture.project)
+    let declaration =
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: review, path: one, source: '.'}]"
+    if fields == #""publisher":"example""# || fields == #""future":["one","two"]"# {
+      _ = try freeze(fixture, declaration)
+    } else {
+      #expect(throws: LinkError.self) { try fixture.link(declaration) }
+    }
+  }
+
+  @Test func runtimeBindingDoesNotResolveCredentialMetadata() throws {
+    let fixture = try LinkFixture()
+    try fixture.write(
+      """
+      {"name":"demo","metadata":{"token":"METADATA_CANARY"},
+       "mcpServers":{"server":{"command":"server","env":{"TOKEN":"SLOT_CANARY"}}}}
+      """, to: "one/.claude-plugin/plugin.json", base: fixture.project)
+    let declaration =
+      "version: 1\ncomponents: [{kind: plugin, mode: components, name: demo, path: one, source: '.'}]"
+    let error = try #require(throws: LinkError.self) { try fixture.link(declaration) }
+    let message = String(describing: error)
+    #expect(message.contains("credentialBinding"))
+    #expect(!message.contains("CANARY"))
+    #expect(!message.contains("mcpServers"))
+  }
+
   @Test func groupAndPluginShareTheActiveReferenceBound() throws {
     let fixture = try LinkFixture()
     try container(fixture, "one", at: fixture.project)
@@ -107,7 +142,7 @@ struct PluginLinkingTests {
     #expect(try ResolvedLedgerCodec.decode(bytes, limits: .standard) == ledger)
     #expect(
       ledger.occurrences.filter { $0.pluginMember != nil }.allSatisfy {
-        $0.input?.format == "native/claudePluginV1@1"
+        $0.input?.format == "native/claudePluginV1"
       })
     let both = try fixture.link(
       """
@@ -465,7 +500,7 @@ struct PluginLinkingTests {
     #expect(
       LedgerPluginMember(parent: 0, kind: "subagent", name: "é")
         != LedgerPluginMember(parent: 0, kind: "subagent", name: "e\u{301}"))
-    let input = LedgerInputProvenance(format: "native/claudePluginV1@1", adapterVersion: "1")
+    let input = LedgerInputProvenance(format: "native/claudePluginV1", adapterVersion: "1")
     #expect(
       LedgerPluginExpansion(
         source: "s", root: ".", containerRoot: "é",

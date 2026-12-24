@@ -60,7 +60,7 @@ package struct NativeGeneratedPluginContribution {
   package func stagedBundle(
     bindings: RuntimeBindingValues, environment: RuntimeEnvironment,
     resourcePaths: [String: String], budget: NativeDocumentBudget,
-    cursorCommandShell: NativeProgramV1.CommandShell? = nil
+    cursorCommandShell: NativeProgram.CommandShell? = nil
   ) throws -> Bundle {
     var files: [String: Data] = [:]
     var manifest = metadata
@@ -157,7 +157,7 @@ package struct NativeGeneratedPluginContribution {
     _ lowering: LockedLowering, ledger: ResolvedLedger, artifacts: [ReplayedArtifact],
     limits: LedgerLimits
   ) throws -> NativeGeneratedPluginContribution {
-    let (input, nested, owners) = try NativeGeneratedPluginLayoutV1.decode(
+    let (input, nested, owners) = try NativeGeneratedPluginLayout.decode(
       lowering, ledger: ledger, limits: limits)
     func invalid() -> CoreError {
       .invalidState("invalid sealed generated native plugin contribution")
@@ -171,11 +171,11 @@ package struct NativeGeneratedPluginContribution {
     guard try artifacts[0].digest(limits: limits) == lowering.artifacts[0],
       try ResolvedLedgerCodec.bytes(artifacts[0].values!)
         == ResolvedLedgerCodec.bytes(
-          NativeGeneratedPluginLayoutV1.envelope(input, members: values))
+          NativeGeneratedPluginLayout.envelope(input, members: values))
     else { throw invalid() }
-    let (route, manifest) = try NativeGeneratedPluginLayoutV1.recipe(input)
+    let (route, manifest) = try NativeGeneratedPluginLayout.recipe(input)
     let directory = try input.filename()
-    if input.request.surface == .claudeCode, !NativePluginFieldsV1.validClaudeName(directory) {
+    if input.request.surface == .claudeCode, !PluginIdentifier.validClaudeName(directory) {
       throw invalid()
     }
     if input.request.surface == .cursorEditor,
@@ -198,7 +198,7 @@ package struct NativeGeneratedPluginContribution {
     var metadata: [String: NativeValue] = [:]
     for (key, value) in metadataFields { metadata[key] = .string(value.text!) }
     if input.request.surface != .geminiCLI {
-      _ = try NativeComponentFieldsV1.plugin(
+      _ = try NativeComponentFields.plugin(
         surface: input.request.surface, document: manifest,
         fields: metadata.merging(["name": .string(directory)]) { value, _ in value },
         entries: [], documents: [:], budget: input.budget)
@@ -231,13 +231,13 @@ package struct NativeGeneratedPluginContribution {
         content = .skill(name: record.name, resource: record.resources[0])
       } else if record.kind == "mcpServer" {
         guard values[index] == child.layout else { throw invalid() }
-        content = .mcp(try MCPLayoutV1.contribution(child, ledger: ledger))
+        content = .mcp(try MCPLayout.contribution(child, ledger: ledger))
       } else {
         let output = ReplayedArtifact(name: child.id, kind: .ownedValues, values: values[index])
         child.artifacts = [try output.digest(limits: limits)]
         var childLedger = ledger
         childLedger.lowerings = [child]
-        let contribution = try NativeComponentLayoutsV1.contribution(
+        let contribution = try NativeComponentLayouts.contribution(
           child, ledger: childLedger, artifacts: [output], limits: limits)
         content = .component(contribution)
       }

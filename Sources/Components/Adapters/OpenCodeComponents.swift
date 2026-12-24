@@ -40,7 +40,7 @@ extension OpenCodeAdapter {
         input.envelope(
           route: .openCodeConfig,
           keys: ["permissions"], selection: "orderedAppend", value: .init(array: rules)))
-    case "lspServer": return try NativeLSPLayoutV1.openCode(lowering, input)
+    case "lspServer": return try NativeLSPLayout.openCode(lowering, input)
     default:
       throw input.issue(["kind"], .invalid, "component does not match this concrete native profile")
     }

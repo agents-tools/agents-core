@@ -9,7 +9,7 @@ public struct ManifestDump: Sendable {
     public let defaulted: Bool
     public let editability: ManifestJSONValue
   }
-  public let schemaVersion = 2
+  public let schemaVersion = 1
   public let kind = "manifest"
   public let format = "yaml"
   public let manifestVersion = 1

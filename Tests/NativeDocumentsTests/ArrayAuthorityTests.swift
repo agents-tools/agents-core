@@ -7,8 +7,8 @@ struct ArrayAuthorityTests {
   @Test func nativeDigestPinsKindsLexemesDecodedBytesAndObjectOrdering() throws {
     let base = try document(#"{"a":[1,"x",true,null]}"#, .json)
     let digest = try base.arrayDigest(keyRegion("a"))
-    #expect(digest.format == "native-array@1")
-    #expect(digest.digest == "ca94654645dcd00338f30082bb9324bc2af825a26709c3507da05b9215d932fb")
+    #expect(digest.format == "native-array")
+    #expect(digest.digest == "394ba6edb94835719546df6baaf564f8e21472591fc90b90ca73e944c5055f44")
     let trivia = try document(
       #"{/* retained */"a":[1,"\u0078",true,null,]}"#, .jsonc(trailingCommas: true))
     #expect(try trivia.arrayDigest(keyRegion("a")) == digest)

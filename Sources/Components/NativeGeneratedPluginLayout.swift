@@ -2,9 +2,9 @@ import AgentsCore
 import Foundation
 
 /// A fixed closure of native members. Cold rendering consumes sealed layouts, never import input.
-package enum NativeGeneratedPluginLayoutV1 {
+package enum NativeGeneratedPluginLayout {
   package static func format(_ surface: NativeClientSurface) -> String {
-    "agents/\(surface.agent.rawValue)-generated-plugin@1"
+    "agents/\(surface.agent.rawValue)-generated-plugin"
   }
 
   static func renderers(limits: LedgerLimits) -> [String: LedgerRenderer] {
@@ -84,7 +84,7 @@ package enum NativeGeneratedPluginLayoutV1 {
             ["children", "skills"], .invalid, "generated native skill requires frozen content")
         }
         lowering = .init(
-          id: childID, format: "native/skill-resource@1", inputs: [occurrence.component],
+          id: childID, format: "native/skill-resource", inputs: [occurrence.component],
           resources: child.resources, deployments: [], layout: .init(), platform: platform.rawValue,
           artifacts: [])
       } else if child.kind == "mcpServer" {
@@ -106,7 +106,7 @@ package enum NativeGeneratedPluginLayoutV1 {
           resources: [:], ledger: ledger, limits: .standard, inPlugin: true)
         try childInput.validateProfile()
         lowering = .init(
-          id: childID, format: NativeComponentLayoutsV1.format(request.surface),
+          id: childID, format: NativeComponentLayouts.format(request.surface),
           inputs: [occurrence.component], resources: child.resources, deployments: [],
           layout: .init(object: [
             "surface": .init(request.surface.rawValue), "scope": .init(request.scope.rawValue),
@@ -167,8 +167,8 @@ package enum NativeGeneratedPluginLayoutV1 {
       guard let owner = byID[parent], owner.component == input.component,
         let expansion = owner.pluginExpansion,
         [
-          "native/agentPluginV1@1", "native/claudePluginV1@1", "native/cursorPluginV1@1",
-          "native/geminiExtensionV1@1",
+          "native/agentPluginV1", "native/claudePluginV1", "native/cursorPluginV1",
+          "native/geminiExtensionV1",
         ]
         .contains(expansion.input.format),
         expansion.input.adapterVersion == "1"
@@ -268,17 +268,17 @@ package enum NativeGeneratedPluginLayoutV1 {
         id: child["id"]!.text!, format: format, inputs: [component], resources: record.resources,
         deployments: [], layout: layout, platform: lowering.platform, artifacts: [])
       if record.kind == "skills" {
-        guard format == "native/skill-resource@1", layout == .init(), record.resources.count == 1,
+        guard format == "native/skill-resource", layout == .init(), record.resources.count == 1,
           record.payload.object?["mode"] != .init("edit")
         else { throw invalid() }
       } else if record.kind == "mcpServer" {
-        let contribution = try MCPLayoutV1.contribution(childLowering, ledger: ledger)
+        let contribution = try MCPLayout.contribution(childLowering, ledger: ledger)
         guard contribution.occurrences == owners,
           contribution.descriptor.request.surface == surface,
           contribution.descriptor.request.scope == (scope == .user ? .user : .project)
         else { throw invalid() }
       } else {
-        let parsed = try NativeComponentLayoutsV1.input(
+        let parsed = try NativeComponentLayouts.input(
           childLowering, ledger: ledger, limits: limits)
         guard parsed.inPlugin, parsed.occurrences == owners, parsed.request == input.request,
           ["command", "subagent", "hook", "lspServer"].contains(record.kind)
@@ -299,11 +299,11 @@ package enum NativeGeneratedPluginLayoutV1 {
     limits: LedgerLimits
   ) throws -> [ReplayedArtifact] {
     let (input, members, _) = try decode(lowering, ledger: ledger, limits: limits)
-    let table = NativeComponentLayoutsV1.renderers(limits: limits).merging(MCPLayoutV1.renderers) {
+    let table = NativeComponentLayouts.renderers(limits: limits).merging(MCPLayout.renderers) {
       a, _ in a
     }
     let values = try members.map { member -> LedgerValue in
-      if member.format == "native/skill-resource@1" { return .init() }
+      if member.format == "native/skill-resource" { return .init() }
       guard let renderer = table[member.format] else {
         throw CoreError.invalidState("unknown native member renderer")
       }

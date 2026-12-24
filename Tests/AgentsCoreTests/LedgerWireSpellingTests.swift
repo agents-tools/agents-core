@@ -52,7 +52,7 @@ struct LedgerWireSpellingTests {
     ]
     ledger.lowerings = [
       LockedLowering(
-        id: "value", format: "test/value@1", inputs: [], resources: [], deployments: [],
+        id: "value", format: "test/value", inputs: [], resources: [], deployments: [],
         layout: .init(), platform: "macos", artifacts: [])
     ]
     let encoded = try ResolvedLedgerCodec.encode(ledger, limits: .standard)

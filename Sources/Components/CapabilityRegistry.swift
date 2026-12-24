@@ -148,7 +148,7 @@ package enum CapabilityRegistry {
         sources: ["https://cursor.com/docs/mcp", "https://cursor.com/docs/cli/using"])
     }
     return .init(
-      request: request, format: "agents/\(name)-mcp@1", documentFormat: document,
+      request: request, format: "agents/\(name)-mcp", documentFormat: document,
       evidence: evidence)
   }
 }
@@ -286,7 +286,7 @@ extension CapabilityRegistry {
     }
     let evidence = NativeSchemaEvidence(revision: revision, sources: sources)
     return .init(
-      request: request, kind: kind, format: NativeComponentLayoutsV1.format(request.surface),
+      request: request, kind: kind, format: NativeComponentLayouts.format(request.surface),
       evidence: evidence)
   }
 }

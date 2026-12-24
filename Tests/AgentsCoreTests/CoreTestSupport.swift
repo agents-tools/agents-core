@@ -47,7 +47,10 @@ func stateTestProcess(
   let process = Process()
   process.executableURL = directory.appendingPathComponent("StateTestProcess")
   process.arguments = (functionalSync ? ["--functional-sync"] : []) + [root.path] + arguments
-  process.environment = ProcessInfo.processInfo.environment.merging(environment) { _, supplied in
+  var inherited = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("GIT_") }
+  inherited["GIT_CONFIG_GLOBAL"] = "/dev/null"
+  inherited["GIT_CONFIG_NOSYSTEM"] = "1"
+  process.environment = inherited.merging(environment) { _, supplied in
     supplied
   }
   try process.run()

@@ -65,6 +65,7 @@ package struct ImportLocation: Hashable, Sendable {
 }
 
 package struct SourceImportDiagnostic: Equatable, Sendable {
+  package enum Severity: String, Sendable { case blocking, advisory }
   package enum Code: String, Sendable {
     case invalidInput, unsupportedVersion, unconverted, incompletePin, ambiguousSource
     case unsafePath, credentialBinding, integrityMismatch, missingResource
@@ -73,6 +74,7 @@ package struct SourceImportDiagnostic: Equatable, Sendable {
   package let location: ImportLocation
   /// Messages describe fields and semantics; they never interpolate imported values.
   package let message: String
+  package var severity: Severity = .blocking
 }
 
 package struct ImportBindingRequirement: Equatable, Sendable {

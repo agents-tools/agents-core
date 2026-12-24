@@ -4,14 +4,14 @@ import Testing
 
 @testable import Components
 
-struct AntigravityRuleV1Tests {
+struct AntigravityRuleTests {
   private let path = "instructions/rule.md"
   private let leaf = "agents-rule-fixture.md"
 
   @Test func exactByteLimitIncludesDescriptionAndMultibyteExpansion() throws {
     let unit = Data("---\ndescription: Boundary.\n---\n\n# Limit\n\n@[size](content.txt)\n".utf8)
     func render(_ contents: String) throws -> Data {
-      try AntigravityRuleV1.render(unit, path: path, leaf: leaf, scope: .user) { requested in
+      try AntigravityRule.render(unit, path: path, leaf: leaf, scope: .user) { requested in
         #expect(requested == "instructions/content.txt")
         return Data(contents.utf8)
       }
@@ -48,7 +48,7 @@ struct AntigravityRuleV1Tests {
       "instructions/parts/inner.txt": "last",
     ]
     var requested: [String] = []
-    let output = try AntigravityRuleV1.render(unit, path: path, leaf: leaf, scope: .project) {
+    let output = try AntigravityRule.render(unit, path: path, leaf: leaf, scope: .project) {
       requested.append($0)
       return Data(try #require(parts[$0]).utf8)
     }
@@ -64,7 +64,7 @@ struct AntigravityRuleV1Tests {
   func refusesUnresolvedReferences(_ body: String) throws {
     let unit = Data(("---\ndescription: Rules.\n---\n# Rule\n\n" + body).utf8)
     #expect(throws: CoreError.self) {
-      try AntigravityRuleV1.render(unit, path: path, leaf: leaf, scope: .user) { requested in
+      try AntigravityRule.render(unit, path: path, leaf: leaf, scope: .user) { requested in
         throw CoreError.notFound(requested)
       }
     }
@@ -73,7 +73,7 @@ struct AntigravityRuleV1Tests {
   @Test func refusesInvalidUTF8InAnInclude() {
     let unit = Data("---\ndescription: Rules.\n---\n# Rule\n\n@[binary](binary.txt)\n".utf8)
     #expect(throws: CoreError.self) {
-      try AntigravityRuleV1.render(unit, path: path, leaf: leaf, scope: .user) { _ in
+      try AntigravityRule.render(unit, path: path, leaf: leaf, scope: .user) { _ in
         Data([0xff])
       }
     }

@@ -5,15 +5,15 @@ import Foundation
 /// does not choose a route, expand a binding or turn temporary replay trees into native paths.
 /// The owned-values artifact is the complete region-intention envelope, so its digest also pins
 /// targeting and binding placement. E decodes it to a contribution before native preparation.
-package enum MCPLayoutV1 {
+package enum MCPLayout {
   static var renderers: [String: LedgerRenderer] {
     [
-      "agents/antigravity-mcp@1": render,
-      "agents/claude-mcp@1": render,
-      "agents/codex-mcp@1": render,
-      "agents/gemini-mcp@1": render,
-      "agents/opencode-mcp@1": render,
-      "agents/cursor-mcp@1": render,
+      "agents/antigravity-mcp": render,
+      "agents/claude-mcp": render,
+      "agents/codex-mcp": render,
+      "agents/gemini-mcp": render,
+      "agents/opencode-mcp": render,
+      "agents/cursor-mcp": render,
     ]
   }
 

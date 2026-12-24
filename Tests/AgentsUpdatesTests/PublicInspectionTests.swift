@@ -37,7 +37,7 @@ struct PublicInspectionTests {
     #expect(try FileHash.folderHash(f.root) == before)
     try f.write("external drift", to: f.target(.claudeCode).appendingPathComponent("SKILL.md"))
     let drift = try UpdateOperations.inspect(environment: f.environment)
-    #expect(drift.deployments.contains { $0.format == "agents/skill@1" && $0.status == .drifted })
+    #expect(drift.deployments.contains { $0.format == "agents/skill" && $0.status == .drifted })
     #expect(drift.generation == snapshot.generation)
   }
 

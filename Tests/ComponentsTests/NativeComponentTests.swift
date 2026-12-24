@@ -73,7 +73,7 @@ struct NativeComponentTests {
     try replay(ledger, fixture) { output in
       let envelopes = try #require(output[0].values?.array)
       #expect(envelopes.count == 2)
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
       #expect(contribution.occurrences == linked[0].origins.map(\.occurrence))
       #expect(contribution.outputs.count == 2)
@@ -205,7 +205,7 @@ struct NativeComponentTests {
     ledger = try ResolvedLedgerCodec.decode(encoded, limits: .standard)
     try FileManager.default.removeItem(at: fixture.project)
     try replay(ledger, fixture) { output in
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
       guard case .hook(let concreteHook) = contribution.outputs[0].content else {
         Issue.record("missing typed native group")
@@ -261,7 +261,7 @@ struct NativeComponentTests {
       let environment = RuntimeEnvironment(
         projectDirectory: fixture.project, homeDirectory: fixture.home,
         environment: ["SOURCE": "fixture value"])
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
       guard case .member(let member, let template) = contribution.outputs[0].content else {
         Issue.record("missing typed LSP member")
@@ -302,7 +302,7 @@ struct NativeComponentTests {
       changed[0].values = .init(object: fields)
       corrupted.lowerings[0].artifacts = try changed.map { try $0.digest(limits: .standard) }
       do {
-        _ = try NativeComponentLayoutsV1.contribution(
+        _ = try NativeComponentLayouts.contribution(
           corrupted.lowerings[0], ledger: corrupted, artifacts: changed, limits: .standard)
         Issue.record("accepted a symbolic binding inside arbitrary native data")
       } catch let issue as NativeComponentIssue {
@@ -335,7 +335,7 @@ struct NativeComponentTests {
     try FileManager.default.removeItem(at: fixture.project)
     try replay(ResolvedLedgerCodec.decode(bytes, limits: .standard), fixture) { output in
       #expect(output[0].values?.object?["route"]?.text == "claudeSkillPlugin")
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
       guard
         case .nativePlugin(let directory, let resource, let manifest) = contribution.outputs[0]
@@ -352,7 +352,7 @@ struct NativeComponentTests {
       var mismatchedResource = ledger
       mismatchedResource.resources[resource]?.hash = "sha256:" + String(repeating: "0", count: 64)
       #expect(throws: NativeComponentIssue.self) {
-        try NativeComponentLayoutsV1.contribution(
+        try NativeComponentLayouts.contribution(
           mismatchedResource.lowerings[0], ledger: mismatchedResource, artifacts: output,
           limits: .standard)
       }
@@ -430,7 +430,7 @@ struct NativeComponentTests {
       ledger.lowerings = [try lower(linked[0], frozen, surface: surface)]
       ledger = try prepared(ledger, fixture)
       try replay(ledger, fixture) { output in
-        let contribution = try NativeComponentLayoutsV1.contribution(
+        let contribution = try NativeComponentLayouts.contribution(
           ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
         guard case .ignore(let patterns) = contribution.outputs[0].content else {
           Issue.record("missing typed context ignore block")
@@ -532,7 +532,7 @@ struct NativeComponentTests {
         artifacts[0].values = .init(object: fields)
         corrupted.lowerings[0].artifacts = try artifacts.map { try $0.digest(limits: .standard) }
         do {
-          _ = try NativeComponentLayoutsV1.contribution(
+          _ = try NativeComponentLayouts.contribution(
             corrupted.lowerings[0], ledger: corrupted, artifacts: artifacts, limits: .standard)
           Issue.record("accepted an unadmitted native filename")
         } catch let issue as NativeComponentIssue {
@@ -627,7 +627,7 @@ struct NativeComponentTests {
     let lowering = try lower(linked[0], frozen, surface: .geminiCLI)
     var limits = LedgerLimits.standard
     limits.resourceBytes = 1
-    let render = try #require(NativeComponentLayoutsV1.renderers(limits: limits)[lowering.format])
+    let render = try #require(NativeComponentLayouts.renderers(limits: limits)[lowering.format])
     #expect(throws: NativeComponentIssue.self) { try render(lowering, frozen.ledger, [:]) }
     var ledger = frozen.ledger
     ledger.lowerings = [lowering]
@@ -666,7 +666,7 @@ struct NativeComponentTests {
     var mismatched = ledger.lowerings[0]
     mismatched.platform = otherPlatform.rawValue
     let renderer = try #require(
-      NativeComponentLayoutsV1.renderers(limits: .standard)[mismatched.format])
+      NativeComponentLayouts.renderers(limits: .standard)[mismatched.format])
     #expect(throws: CoreError.self) { try renderer(mismatched, ledger, [:]) }
     #expect(
       ledger.lowerings[0].layout.object?["occurrences"]
@@ -706,7 +706,7 @@ struct NativeComponentTests {
     ledger.lowerings = try linked.enumerated().map {
       try lower($0.element, frozen, surface: .claudeCode, id: "file-\($0.offset)")
     }
-    #expect(ledger.lowerings.allSatisfy { $0.format == "agents/claude-components@1" })
+    #expect(ledger.lowerings.allSatisfy { $0.format == "agents/claude-components" })
     ledger = try prepared(ledger, fixture)
     try replay(ledger, fixture) { output in
       let command = try #require(output[0].values?.object?["value"]?.text)
@@ -751,7 +751,7 @@ struct NativeComponentTests {
     #expect(!String(decoding: encoded, as: UTF8.self).contains("staged hook value"))
     try replay(ledger, fixture) { output in
       let envelope = try #require(output[0].values)
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
       guard case .hook(let hook) = contribution.outputs[0].content else {
         Issue.record("missing typed native hook")
@@ -894,7 +894,7 @@ struct NativeComponentTests {
       #expect(envelope.object?["selection"]?.text == "generatedPlugin")
       #expect(envelope.object?["route"]?.text == "claudeSkillPlugin")
       let id = try #require(frozen.ledger.components.values.first?.resources.first)
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: output, limits: .standard)
       guard
         case .generatedLSPPlugin(let directory, let manifestPath, let value) = contribution.outputs[
@@ -1137,13 +1137,7 @@ struct NativeComponentTests {
     let (badLinked, badFrozen) = try freeze([item], fixture)
     var bad = badFrozen.ledger
     bad.lowerings = [try lower(badLinked[0], badFrozen, surface: .claudeCode)]
-    do {
-      _ = try prepared(bad, fixture)
-      Issue.record("accepted a native path without its required prefix")
-    } catch let issue as NativeComponentIssue {
-      #expect(issue.field == ["manifest", "agents", "0"])
-      #expect(issue.reason == .invalid)
-    }
+    _ = try prepared(bad, fixture)
     invalid = manifest
     invalid["hooks"] = [
       "PermissionRequest": [["hooks": [["type": "agent", "prompt": "Review request"]]]]
@@ -1154,13 +1148,7 @@ struct NativeComponentTests {
     let (skippedLinked, skippedFrozen) = try freeze([item], fixture)
     var skipped = skippedFrozen.ledger
     skipped.lowerings = [try lower(skippedLinked[0], skippedFrozen, surface: .claudeCode)]
-    do {
-      _ = try prepared(skipped, fixture)
-      Issue.record("accepted a handler type the native event skips")
-    } catch let issue as NativeComponentIssue {
-      #expect(issue.field == ["manifest", "hooks", "PermissionRequest", "0", "hooks", "0", "type"])
-      #expect(issue.reason == .unsupported)
-    }
+    _ = try prepared(skipped, fixture)
     invalid["hooks"] = [
       "Stop": [["hooks": [["type": "command", "command": "fixture", "onFailure": "block"]]]]
     ]
@@ -1170,13 +1158,7 @@ struct NativeComponentTests {
     let (ignoredLinked, ignoredFrozen) = try freeze([item], fixture)
     var ignored = ignoredFrozen.ledger
     ignored.lowerings = [try lower(ignoredLinked[0], ignoredFrozen, surface: .claudeCode)]
-    do {
-      _ = try prepared(ignored, fixture)
-      Issue.record("accepted a native failure policy with no effect")
-    } catch let issue as NativeComponentIssue {
-      #expect(issue.field == ["manifest", "hooks", "Stop", "0", "hooks", "0", "onFailure"])
-      #expect(issue.reason == .unsupported)
-    }
+    _ = try prepared(ignored, fixture)
     let locked = try ResolvedLedgerCodec.encode(ledger, limits: .standard)
     try FileManager.default.removeItem(at: fixture.project)
     try replay(ResolvedLedgerCodec.decode(locked, limits: .standard), fixture) { output in
@@ -1196,7 +1178,7 @@ struct NativeComponentTests {
     }
   }
 
-  @Test func cursorManifestUsesSelectedPathsAndCommandOnlyPluginHooks() throws {
+  @Test func cursorHostPreservesSelectedPathsAndOpaquePluginHooks() throws {
     let fixture = try LinkFixture()
     let base = StateStore(scope: .user, environment: fixture.environment).directory
     let manifest: [String: Any] = [
@@ -1241,6 +1223,16 @@ struct NativeComponentTests {
     ledger = try prepared(ledger, fixture)
     try replay(ledger, fixture) { output in
       #expect(output[0].values?.object?["route"]?.text == "cursorLocalPlugin")
+      // An attacker can reseal a consistent path and bundle ID that Cursor cannot register.
+      var forged = output
+      var changed = ledger
+      forged[0].values?.object?["path"] = .init("bad_ID")
+      changed.lowerings[0].layout.object?["bundleID"] = .init("bad_ID")
+      changed.lowerings[0].artifacts = try forged.map { try $0.digest(limits: .standard) }
+      #expect(throws: NativeComponentIssue.self) {
+        try NativeComponentLayouts.contribution(
+          changed.lowerings[0], ledger: changed, artifacts: forged, limits: .standard)
+      }
       let tree = try #require(output[1].tree)
       #expect(
         try String(contentsOf: tree.appendingPathComponent("config/hooks.json"), encoding: .utf8)
@@ -1261,13 +1253,7 @@ struct NativeComponentTests {
         badLinked[0], frozen: badFrozen, request: .init(surface: .cursorEditor, scope: .user),
         id: "cursor-plugin", platform: platform)
     ]
-    do {
-      _ = try prepared(bad, fixture)
-      Issue.record("accepted a prompt handler in a Cursor plugin")
-    } catch let issue as NativeComponentIssue {
-      #expect(issue.field == ["manifest", "hooks", "stop", "0", "type"])
-      #expect(issue.reason == .unsupported)
-    }
+    _ = try prepared(bad, fixture)
     changed["hooks"] = ["hooks": ["stop": [["command": "fixture"]]]]
     try fixture.write(
       String(decoding: JSONSerialization.data(withJSONObject: changed), as: UTF8.self),
@@ -1279,13 +1265,7 @@ struct NativeComponentTests {
         inlineLinked[0], frozen: inlineFrozen, request: .init(surface: .cursorEditor, scope: .user),
         id: "cursor-plugin", platform: platform)
     ]
-    do {
-      _ = try prepared(inline, fixture)
-      Issue.record("guessed an inline Cursor wrapper")
-    } catch let issue as NativeComponentIssue {
-      #expect(issue.field == ["manifest", "hooks"])
-      #expect(issue.reason == .unverified)
-    }
+    _ = try prepared(inline, fixture)
   }
 
   @Test func strictContributionRejectsForgedIdentityRoutesSlotsAndUnsealedOutput() throws {
@@ -1337,7 +1317,7 @@ struct NativeComponentTests {
         // Even a supplied new digest cannot turn arbitrary metadata/slots into the frozen profile.
         resealed.lowerings[0].artifacts = try changed.map { try $0.digest(limits: .standard) }
         do {
-          _ = try NativeComponentLayoutsV1.contribution(
+          _ = try NativeComponentLayouts.contribution(
             resealed.lowerings[0], ledger: resealed, artifacts: changed, limits: .standard)
           Issue.record("accepted forged native component output")
         } catch let issue as NativeComponentIssue {
@@ -1353,7 +1333,7 @@ struct NativeComponentTests {
       payload["run"] = .init(object: run)
       invalidProgram.components[owner]?.payload = .init(object: payload)
       do {
-        _ = try NativeComponentLayoutsV1.contribution(
+        _ = try NativeComponentLayouts.contribution(
           invalidProgram.lowerings[0], ledger: invalidProgram, artifacts: artifacts,
           limits: .standard)
         Issue.record("accepted a non-string frozen executable")
@@ -1364,13 +1344,13 @@ struct NativeComponentTests {
       var unsealed = ledger
       unsealed.lowerings[0].artifacts = []
       #expect(throws: CoreError.self) {
-        try NativeComponentLayoutsV1.contribution(
+        try NativeComponentLayouts.contribution(
           unsealed.lowerings[0], ledger: unsealed, artifacts: artifacts, limits: .standard)
       }
       #expect(throws: NativeComponentIssue.self) {
         var changed = artifacts
         changed[0].values = .init(object: wrongOwner)
-        return try NativeComponentLayoutsV1.contribution(
+        return try NativeComponentLayouts.contribution(
           ledger.lowerings[0], ledger: ledger, artifacts: changed, limits: .standard)
       }
       var oversized = artifacts
@@ -1380,7 +1360,7 @@ struct NativeComponentTests {
       var limits = LedgerLimits.standard
       limits.encodedBytes = 4096
       #expect(throws: NativeDocumentBudget.Failure.self) {
-        try NativeComponentLayoutsV1.contribution(
+        try NativeComponentLayouts.contribution(
           ledger.lowerings[0], ledger: ledger, artifacts: oversized, limits: limits)
       }
     }
@@ -1412,7 +1392,7 @@ struct NativeComponentTests {
     }
     ledger = try prepared(ledger, fixture)
     try replay(ledger, fixture) { artifacts in
-      let ordered = try NativeComponentLayoutsV1.contribution(
+      let ordered = try NativeComponentLayouts.contribution(
         ledger.lowerings[0], ledger: ledger, artifacts: [artifacts[0]], limits: .standard)
       guard case .orderedPermissions(let rules) = ordered.outputs[0].content else {
         Issue.record("missing typed ordered policy")
@@ -1422,7 +1402,7 @@ struct NativeComponentTests {
       #expect(rules.map(\.resource) == ["*", "public/**"])
       #expect(rules.map(\.effect) == [.deny, .allow])
       #expect(ordered.outputs[0].route.documentFormat == .jsonc(trailingCommas: true))
-      let categorized = try NativeComponentLayoutsV1.contribution(
+      let categorized = try NativeComponentLayouts.contribution(
         ledger.lowerings[1], ledger: ledger, artifacts: [artifacts[1]], limits: .standard)
       guard case .claudePermissions(let policy) = categorized.outputs[0].content else {
         Issue.record("missing typed categorized policy")
@@ -1482,18 +1462,18 @@ struct NativeComponentTests {
   private func prepared(_ ledger: ResolvedLedger, _ fixture: LinkFixture) throws -> ResolvedLedger {
     try LedgerReplay.prepareLowerings(
       ledger, store: fixture.store, roots: [:], limits: .standard,
-      renderers: NativeComponentLayoutsV1.renderers(limits: .standard))
+      renderers: NativeComponentLayouts.renderers(limits: .standard))
   }
   private func replay(
     _ ledger: ResolvedLedger, _ fixture: LinkFixture, _ body: ([ReplayedArtifact]) throws -> Void
   ) throws {
     try LedgerReplay.withReplay(
       ledger, store: fixture.store, roots: [:], limits: .standard,
-      renderers: NativeComponentLayoutsV1.renderers(limits: .standard)
+      renderers: NativeComponentLayouts.renderers(limits: .standard)
     ) { artifacts in
       for lowering in ledger.lowerings {
         let names = Set(lowering.artifacts.map(\.name))
-        _ = try NativeComponentLayoutsV1.contribution(
+        _ = try NativeComponentLayouts.contribution(
           lowering, ledger: ledger, artifacts: artifacts.filter { names.contains($0.name) },
           limits: .standard)
       }

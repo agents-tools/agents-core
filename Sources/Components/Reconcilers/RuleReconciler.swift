@@ -65,7 +65,7 @@ struct RuleReconciler: ResourceReconciler {
   ) throws {
     guard store.scope == .user,
       let unitID = lowering.resources.first, let unit = ledger.resources[unitID],
-      let leaf = AntigravityRuleV1.legacyLeaf(path: unit.path), let file = plan.resources[unitID]
+      let leaf = AntigravityRule.legacyLeaf(path: unit.path), let file = plan.resources[unitID]
     else { return }
     let legacy = try InstructionLocations.Rule.antigravity.file(leaf, store: store, legacy: true)
     plan.instructionDecisionLocations.append(legacy)
@@ -82,7 +82,7 @@ struct RuleReconciler: ResourceReconciler {
     }
     guard let installedBytes = installed.bytes else { return }
     guard let revision = ledger.sources[unit.source]?.revision, SourceCache.isObjectID(revision),
-      try AntigravityRuleV1.legacyBytes(
+      try AntigravityRule.legacyBytes(
         unit: FileSystem.read(at: file), path: unit.path, revision: revision) == installedBytes
     else {
       plan.antigravityConflicts.append(

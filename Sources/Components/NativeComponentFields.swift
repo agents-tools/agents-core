@@ -15,7 +15,7 @@ package struct NativeComponentFieldIssue: Error {
 /// Callers own syntax, source locations, aggregate admission and source capture.
 /// Supply the document coordinate and the parsed value's field prefix; failures retain
 /// both, switching to producer-relative document roots for referenced plugin JSON.
-package enum NativeComponentFieldsV1 {
+package enum NativeComponentFields {
   static func markdownRules(_ surface: NativeClientSurface, kind: String) -> [String:
     MCPNativeField]
   {
@@ -49,7 +49,7 @@ package enum NativeComponentFieldsV1 {
   }
 }
 
-extension NativeComponentFieldsV1 {
+extension NativeComponentFields {
   /// Applicable default coordinates beneath the explicitly selected producer container.
   /// Explicit Claude commands/agents replace discovery; skills add and configs merge.
   /// Cursor explicit component fields replace default discovery for that component.
@@ -87,7 +87,20 @@ extension NativeComponentFieldsV1 {
     fields: [String: NativeValue],
     entries: [LedgerEntry], documents: [String: NativeValue], budget: NativeDocumentBudget
   ) throws -> [String: NativeValue] {
-    guard surface == .claudeCode || surface == .cursorEditor else {
+    var issues = [NativeComponentFieldIssue]()
+    try validatePlugin(
+      surface: surface, document: document, fieldPrefix: fieldPrefix, fields: fields,
+      entries: entries, documents: documents, budget: budget, issues: &issues)
+    if let issue = issues.first { throw issue }
+    return fields
+  }
+
+  static func validatePlugin(
+    surface: NativeClientSurface, document: String, fieldPrefix: [String] = [],
+    fields: [String: NativeValue], entries: [LedgerEntry], documents: [String: NativeValue],
+    budget: NativeDocumentBudget, issues: inout [NativeComponentFieldIssue]
+  ) throws {
+    guard [.claudeCode, .cursorEditor, .geminiCLI].contains(surface) else {
       throw failure(
         document, fieldPrefix, .unverified,
         "this container profile has no shared parsed-field contract")
@@ -110,11 +123,10 @@ extension NativeComponentFieldsV1 {
       try budget.allocate(path.utf8.count, stage: "native document coordinate")
       try admit(value, budget: budget)
     }
-    let validator = NativePluginFieldsV1(
+    let validator = NativePluginFields(
       surface: surface, document: document, fieldPrefix: fieldPrefix, entries: entries,
       budget: budget, documents: documents)
-    try validator.validate(fields)
-    return fields
+    try validator.validate(fields, issues: &issues)
   }
 
   /// One native Claude/OpenCode LSP entry, without launch or placeholder expansion. Native
@@ -127,7 +139,7 @@ extension NativeComponentFieldsV1 {
     try admit(.object(fields), budget: budget)
     switch surface {
     case .claudeCode:
-      try NativePluginFieldsV1(
+      try NativePluginFields(
         surface: surface, document: document, fieldPrefix: fieldPrefix, entries: [], budget: budget,
         documents: [:]
       )
@@ -135,7 +147,7 @@ extension NativeComponentFieldsV1 {
     case .openCodeCLI:
       // A disabled built-in entry has no explicit executable to project into a declaration.
       if fields == ["disabled": .boolean(true)] { return fields }
-      var rules = NativeLSPLayoutV1.openCodeNativeFields
+      var rules = NativeLSPLayout.openCodeNativeFields
       rules["command"] = .strings
       rules["env"] = .object
       rules["initialization"] = .object

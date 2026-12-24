@@ -85,7 +85,7 @@ struct OpaquePluginIdentityTests {
     let restored = try ResolvedLedgerCodec.decode(bytes, limits: .standard)
     try LedgerReplay.withReplay(restored, store: fixture.store, roots: [:], limits: .standard) {
       artifacts in
-      let contribution = try NativeComponentLayoutsV1.contribution(
+      let contribution = try NativeComponentLayouts.contribution(
         restored.lowerings[0], ledger: restored,
         artifacts: artifacts, limits: .standard)
       #expect(contribution.occurrences == linked.origins.map(\.occurrence))

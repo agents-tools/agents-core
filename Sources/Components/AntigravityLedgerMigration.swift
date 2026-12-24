@@ -80,7 +80,7 @@ package struct AntigravityLedgerMigration {
 
     func isInstructionOutput(_ format: String) -> Bool {
       InstructionLocations.isInstructionFormat(format)
-        || format == "agents/chatgpt@1" || format == LockedLowering.instructionCopyFormat
+        || format == "agents/chatgpt" || format == LockedLowering.instructionCopyFormat
     }
     let newIDs = Set(oldToNew.values)
     let old = previous.lowerings.filter {
@@ -96,7 +96,7 @@ package struct AntigravityLedgerMigration {
         rule.inputs.compactMap({ oldToNew[$0] }) == result.inputs.filter(newIDs.contains)
       else { throw conflict(rule.id) }
       let sameInputs = rule.inputs.map { oldToNew[$0] ?? $0 } == result.inputs
-      if rule.format == AntigravityRuleV1.format || sameInputs {
+      if rule.format == AntigravityRule.format || sameInputs {
         guard rule.artifacts == result.artifacts,
           rule.resources.map({ oldResourcesToNew[$0] ?? $0 }) == result.resources
         else { throw conflict(rule.id) }

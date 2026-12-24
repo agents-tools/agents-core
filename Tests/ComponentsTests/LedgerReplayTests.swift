@@ -155,7 +155,7 @@ struct LedgerReplayFailureTests {
     #endif
     ledger.lowerings = [
       LockedLowering(
-        id: "test", format: "test/frozen@1", inputs: [], resources: ["file"], deployments: [],
+        id: "test", format: "test/frozen", inputs: [], resources: ["file"], deployments: [],
         layout: .init(), platform: platform, artifacts: [])
     ]
     var borrowed: URL?
@@ -167,7 +167,7 @@ struct LedgerReplayFailureTests {
     }
     ledger = try LedgerReplay.prepareLowerings(
       ledger, store: fixture.store,
-      roots: ["project": fixture.project], limits: .standard, renderers: ["test/frozen@1": renderer]
+      roots: ["project": fixture.project], limits: .standard, renderers: ["test/frozen": renderer]
     )
     #expect(borrowed.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
     #expect(throws: (any Error).self) {
@@ -181,7 +181,7 @@ struct LedgerReplayFailureTests {
     #expect(throws: (any Error).self) {
       try LedgerReplay.withReplay(
         ledger, store: fixture.store, roots: [:], limits: .standard,
-        renderers: ["test/frozen@1": changed]
+        renderers: ["test/frozen": changed]
       ) { _ in }
     }
     let cancelled: LedgerRenderer = { _, _, resources in
@@ -191,19 +191,19 @@ struct LedgerReplayFailureTests {
     #expect(throws: CancellationError.self) {
       try LedgerReplay.withReplay(
         ledger, store: fixture.store, roots: [:], limits: .standard,
-        renderers: ["test/frozen@1": cancelled]
+        renderers: ["test/frozen": cancelled]
       ) { _ in }
     }
     #expect(borrowed.map { !FileManager.default.fileExists(atPath: $0.path) } == true)
     try LedgerReplay.withReplay(
       ledger, store: fixture.store, roots: [:], limits: .standard,
-      renderers: ["test/frozen@1": renderer]
+      renderers: ["test/frozen": renderer]
     ) { #expect($0.count == 1) }
     ledger.resources["file"]?.hash = "sha256:" + String(repeating: "0", count: 64)
     #expect(throws: (any Error).self) {
       try LedgerReplay.withReplay(
         ledger, store: fixture.store, roots: [:], limits: .standard,
-        renderers: ["test/frozen@1": renderer]
+        renderers: ["test/frozen": renderer]
       ) { _ in }
     }
   }
@@ -240,7 +240,7 @@ struct LedgerResourceClosureTests {
     #endif
     ledger.lowerings = [
       .init(
-        id: "closure", format: "test/closure@1", inputs: [], resources: [resource], deployments: [],
+        id: "closure", format: "test/closure", inputs: [], resources: [resource], deployments: [],
         layout: .init(), platform: platform, artifacts: [])
     ]
     let renderer: LedgerRenderer = { _, _, resources in
@@ -252,7 +252,7 @@ struct LedgerResourceClosureTests {
     }
     ledger = try LedgerReplay.prepareLowerings(
       ledger, store: fixture.store, roots: [:], limits: .standard,
-      renderers: ["test/closure@1": renderer])
+      renderers: ["test/closure": renderer])
     let bytes = try ResolvedLedgerCodec.encode(ledger, limits: .standard)
     try FileManager.default.removeItem(at: fixture.project)
     let cold = fixture.root.appendingPathComponent("cold")
@@ -263,7 +263,7 @@ struct LedgerResourceClosureTests {
         projectDirectory: cold, homeDirectory: fixture.home, environment: [:]))
     try LedgerReplay.withReplay(
       ResolvedLedgerCodec.decode(bytes, limits: .standard), store: coldStore,
-      roots: [:], limits: .standard, renderers: ["test/closure@1": renderer]
+      roots: [:], limits: .standard, renderers: ["test/closure": renderer]
     ) { artifacts in
       #expect(artifacts[0].bytes == Data("outside selected subtree".utf8))
     }
@@ -314,7 +314,7 @@ struct LedgerExactGitTests {
     #endif
     ledger.lowerings = [
       .init(
-        id: "exact", format: "test/exact@1", inputs: [], resources: [resource], deployments: [],
+        id: "exact", format: "test/exact", inputs: [], resources: [resource], deployments: [],
         layout: .init(), platform: platform, artifacts: [])
     ]
     let renderer: LedgerRenderer = { _, _, resources in
@@ -327,10 +327,10 @@ struct LedgerExactGitTests {
     let roots = ["project": fixture.project]
     ledger = try LedgerReplay.prepareLowerings(
       ledger, store: fixture.store, roots: roots, limits: .standard,
-      renderers: ["test/exact@1": renderer])
+      renderers: ["test/exact": renderer])
     try LedgerReplay.withReplay(
       ledger, store: fixture.store, roots: roots, limits: .standard,
-      renderers: ["test/exact@1": renderer]
+      renderers: ["test/exact": renderer]
     ) { #expect($0[0].bytes == Data("original".utf8)) }
     #expect(!FileManager.default.fileExists(atPath: fixture.store.cacheDirectory.path))
   }

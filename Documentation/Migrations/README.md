@@ -2,7 +2,7 @@
 
 This directory holds transition and cutover records.
 
-There are no migrations yet.
+- [Pre-1.0 schema cutover](SchemaBaseline.md)
 
 ## Placement
 

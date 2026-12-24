@@ -22,6 +22,36 @@ enum NativeContainerImport {
     }
     let root = input.document == suffix ? "." : String(input.document.dropLast(suffix.count + 1))
     let parsed = try NativeImportDocument(input, format: .json, limits: limits)
+    var fields = parsed.fields
+    if input.profile != .agentPluginV1 {
+      for (index, key) in parsed.fields.keys.sorted().enumerated() {
+        let kind = NativePluginFields.Field(key)
+        guard kind != .structural || key == "logo" || key == "variables" else { continue }
+        let value = parsed.fields[key]!
+        let location =
+          kind == .structural
+          ? parsed.location([key]) : parsed.location([key], display: "/member[\(index)]")
+        let credential = ImportInput.credentialField(key)
+        if credential { diagnostics.binding(location) }
+        let nested = NativeImportInput.sensitive(value, at: location, into: &diagnostics)
+        if key.utf8.contains(0) || containsNUL(value) {
+          diagnostics.add(.invalidInput, location, "Native metadata contains NUL.")
+        }
+        if kind == .unknown {
+          fields.removeValue(forKey: key)
+          guard !credential && !nested else { continue }
+          let structured: Bool
+          switch value {
+          case .object: structured = true
+          case .array: structured = value.importStrings == nil
+          default: structured = false
+          }
+          diagnostics.add(
+            .unconverted, location, "Unrecognized native manifest field.",
+            severity: structured ? .blocking : .advisory)
+        }
+      }
+    }
     guard let name = parsed.fields["name"]?.importString, NativeImportInput.name(name) else {
       throw ImportReadFailure.invalid
     }
@@ -55,7 +85,7 @@ enum NativeContainerImport {
           "commands": "commands", "agents": "agents", "skills": "skills",
           "hooks": "hooks/hooks.json",
         ]
-        : try NativeComponentFieldsV1.pluginDefaults(
+        : try NativeComponentFields.pluginDefaults(
           surface: surface, document: suffix, fieldPrefix: [],
           explicitFields: Set(parsed.fields.keys))
     } catch let issue as NativeComponentFieldIssue {
@@ -64,13 +94,6 @@ enum NativeContainerImport {
       return
     }
     var documents: [String: NativeImportDocument] = [:]
-    let metadata: Set<String> = ["name", "version"]
-    let members: Set<String> =
-      agent == .geminiCLI
-      ? ["mcpServers", "contextFileName"]
-      : ["commands", "agents", "skills", "hooks", "mcpServers", "lspServers", "rules"]
-    NativeImportInput.unknown(
-      parsed.fields, allowed: metadata.union(members), at: parsed.location(), into: &diagnostics)
     if agent == .geminiCLI {
       guard let version = parsed.fields["version"]?.importString, !version.isEmpty else {
         diagnostics.add(
@@ -212,7 +235,10 @@ enum NativeContainerImport {
     {
       documents[hookDefault] = document
       NativeImportInput.unknown(
-        document.fields, allowed: ["hooks"], at: document.location(), into: &diagnostics)
+        document.fields,
+        allowed: agent == .cursor
+          ? ["hooks", "version"] : agent == .claudeCode ? ["hooks", "description"] : ["hooks"],
+        at: document.location(), into: &diagnostics)
       if let value = document.fields["hooks"] { hookSources.append((value, document, ["hooks"])) }
     }
     if let value = parsed.fields["hooks"] {
@@ -238,11 +264,12 @@ enum NativeContainerImport {
         path, root: root, input: input, origin: document.location(), limits: limits,
         rewrite: rewrite, into: &diagnostics, admission: parsed.admission)
     }
-    for field in ["rules", "contextFileName"] where parsed.fields[field] != nil {
+    for field in ["rules", "contextFileName", "excludeTools", "userConfig", "variables"]
+    where parsed.fields[field] != nil {
       NativeImportInput.unconverted(
         parsed.fields[field]!, at: parsed.location([field]), into: &diagnostics)
     }
-    if agent != .geminiCLI {
+    do {
       for (_, document, _) in mcpSources + lspSources + hookSources {
         guard document.input.document != input.document else { continue }
         let path =
@@ -250,12 +277,17 @@ enum NativeContainerImport {
           ? document.input.document : String(document.input.document.dropFirst(root.count + 1))
         documents[path] = document
       }
+      var issues = [NativeComponentFieldIssue]()
       do {
-        _ = try NativeComponentFieldsV1.plugin(
-          surface: surface, document: suffix, fieldPrefix: [], fields: parsed.fields,
+        try NativeComponentFields.validatePlugin(
+          surface: surface, document: suffix, fieldPrefix: [], fields: fields,
           entries: try inventory(snapshot, root: root, limits: limits),
-          documents: documents.mapValues { .object($0.fields) }, budget: parsed.admission.parser)
+          documents: documents.mapValues { .object($0.fields) }, budget: parsed.admission.parser,
+          issues: &issues)
       } catch let issue as NativeComponentFieldIssue {
+        issues.append(issue)
+      }
+      for issue in issues {
         if issue.document == suffix, issue.field == ["name"] {
           diagnostics.proposal.packageMetadata = nil
         }
@@ -268,11 +300,6 @@ enum NativeContainerImport {
         }
         NativeImportSemantics.report(
           issue, at: document.fieldLocation(issue.field), into: &diagnostics)
-      }
-    }
-    for field in metadata {
-      if let value = parsed.fields[field] {
-        _ = NativeImportInput.sensitive(value, at: parsed.location([field]), into: &diagnostics)
       }
     }
     if let options = parsed.fields["userConfig"]?.importObject {
@@ -293,10 +320,20 @@ enum NativeContainerImport {
     if diagnostics.proposal.components.isEmpty {
       diagnostics.add(
         .unconverted, parsed.location(),
-        "No typed child was converted; native container registration is required to preserve this container."
+        "No typed child was converted; native container registration is required to preserve this container.",
+        severity: .advisory
       )
     }
     _ = alias
+  }
+
+  private static func containsNUL(_ value: NativeValue) -> Bool {
+    switch value {
+    case .string(let text): text.utf8.contains(0)
+    case .array(let array): array.contains(where: containsNUL)
+    case .object(let map): map.contains { $0.key.utf8.contains(0) || containsNUL($0.value) }
+    default: false
+    }
   }
 
   private static func inventory(

@@ -223,14 +223,17 @@ stages checkout state in the same transaction as the corresponding edits.
 
 ## Resolved ledger
 
-`agents.resolved` is a version 2 JSON ledger. It records exact sources and source
+`agents.resolved` is a version 1 JSON ledger. It records exact sources and source
 uses, symbolic components, ordered occurrences and group dependencies, complete
-resources, ownership, deployments and versioned lowerings. Marketplace pins record
+resources, ownership, deployments and lowerings. Marketplace pins record
 exact declared catalog/package/version selections, acquired archive digests and
 the imported component closure. Local and artifact
 resources retain deduplicated non-secret content objects; Git resources retain
 exact acquisition coordinates and commits. Trees record empty directories,
 symlinks and execute flags. Runtime bindings remain symbolic.
+
+For installations with earlier derived state, follow the
+[reversible cutover](../Migrations/SchemaBaseline.md) before upgrading.
 
 The codec accepts one ledger version and rejects unknown fields, duplicate keys,
 invalid references, unsupported versions and corrupt content objects. Admission
@@ -318,7 +321,7 @@ the denial. Existing user content and metadata are preserved.
 
 ### Journal records
 
-Journal format version 4 is independent of the manifest language, lock and watch
+Journal format version 1 is independent of the manifest language, lock and watch
 versions.
 The root records its version, transaction UUID, scope identity, registered root
 identities, transaction phase, operations, private containers, disposal
@@ -457,7 +460,8 @@ remain available while a journal conflict is unresolved.
 
 Recovery treats any observed `transaction.json` as possibly renamed without its
 directory barrier: before granting permissions, renaming objects or deleting any
-resource it syncs that file and its parent, including on retry. A lone unstarted
+resource it syncs that file and its parent, including on retry. Both journal names
+must be readable and use the current schema. A lone verified unstarted
 `transaction.new` owns no object and is discarded directly. An applying journal
 reverses verified publications in reverse order. A committed journal completes
 terminal disposal. Physical identity and digest distinguish a transaction's
@@ -606,6 +610,13 @@ adversaries are outside this boundary. Snapshot capture may retry a transient
 stat/ACL generation race; retries never refresh prepared or sealed evidence.
 
 ### Shared physical native targets
+
+Claude local plugin settings use the primary checkout's
+`.claude/settings.local.json`. Direct edits and local CLI commands share a
+physical resource lock. Direct transactions also reserve that resource for
+recovery. Project settings and installation rows remain specific to the
+current checkout. When linked worktrees exist or ownership is uncertain,
+retirement preserves shared toggles.
 
 Claude project MCP uses project `.mcp.json` and remains scope-local. Claude local
 and user MCP use the same `.claude.json`: a nonempty supplied `CLAUDE_CONFIG_DIR`

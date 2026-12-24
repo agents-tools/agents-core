@@ -6,6 +6,39 @@ import Testing
 
 @Suite(.functionalFileSystem)
 struct ImportNativeLifecycleTests {
+  @Test(arguments: [
+    #""future":"text""#, #""future":["one","two"]"#, #""future":{"mode":"run"}"#,
+    #""apiToken":"CANARY""#, #""metadata":{"token":"CANARY"}"#,
+  ])
+  func importAppliesOnlyAdvisoryMetadata(_ field: String) throws {
+    let f = try UpdateFixture()
+    let root = f.root.appendingPathComponent("producer")
+    let document = ".claude-plugin/plugin.json"
+    try f.write(#"{"name":"producer",\#(field)}"#, to: root.appendingPathComponent(document))
+    try f.write(
+      "---\nname: helper\ndescription: Help\n---\nBody\n",
+      to: root.appendingPathComponent("skills/helper/SKILL.md"))
+    let report = try SourceImportOperations.inspect(
+      format: "claudePluginV1", root: root, document: document)
+    let scope = try UpdateOperations.inspect(environment: f.environment)
+    let diagnostic = try #require(report.diagnostics.first)
+    if field.contains("{") || field.contains("CANARY") {
+      #expect(diagnostic.severity == "blocking")
+      #expect(!String(describing: diagnostic).contains("CANARY"))
+      #expect(throws: (any Error).self) { try report.updateRequest(in: scope) }
+    } else {
+      #expect(diagnostic.severity == "advisory")
+      let request = try report.updateRequest(in: scope)
+      _ = try UpdateOperations.withPreparedUpdate(request, environment: f.environment) {
+        try $0.apply()
+      }
+      #expect(
+        try UpdateOperations.inspect(environment: f.environment).components.compactMap(\.name) == [
+          "helper"
+        ])
+    }
+  }
+
   @Test(arguments: [AgentID.claudeCode, .cursor, .geminiCLI], [false, true])
   func standaloneNativeSkillRetainsContainerSupportThroughColdRestore(
     _ agent: AgentID, _ atInputRoot: Bool

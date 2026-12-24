@@ -2,7 +2,7 @@ import Foundation
 
 extension ResolvedLedger {
   package func validate() throws {
-    guard version == 2 else { throw CoreError.invalidState("unsupported ledger version") }
+    guard version == 1 else { throw CoreError.invalidState("unsupported ledger version") }
     try pendingDeployment?.validate(in: self)
     var packageNames = Set<String>()
     var packageAliases = Set<String>()
@@ -478,7 +478,7 @@ extension ResolvedLedger {
             guard index >= 0 else { throw CoreError.invalidState("negative native ordinal") }
             switch evidence {
             case .semantic(let format, let digest):
-              guard format == "native-array@1" else {
+              guard format == "native-array" else {
                 throw CoreError.invalidState("unsupported native array evidence")
               }
               try StateValidation.digest(digest)

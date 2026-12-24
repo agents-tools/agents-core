@@ -124,7 +124,7 @@ package final class SkillLifecycle {
   {
     var targets: [String: SkillInstallationTarget] = [:]
     var resolver = SkillInstallationTargetResolver(store: store)
-    for deployment in ledger.deployments where deployment.route == "agents/skill@1" {
+    for deployment in ledger.deployments where deployment.route == "agents/skill" {
       guard deployment.target.kind == .registered,
         let agent = deployment.recipients.first, deployment.recipients.count == 1,
         let root = deployment.target.root,

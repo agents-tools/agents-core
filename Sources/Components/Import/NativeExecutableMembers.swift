@@ -13,7 +13,7 @@ extension NativeSourceImport {
     }
     let admitted =
       agent == .claudeCode
-      ? NativeDocumentedHooksV1.claudeEvents : NativeDocumentedHooksV1.cursorEvents
+      ? NativeDocumentedHooks.claudeEvents : NativeDocumentedHooks.cursorEvents
     for event in events.keys.sorted() {
       let location = parsed.location(keys + [event])
       guard admitted.contains(event), case .array(let groups) = events[event] else {
@@ -40,10 +40,10 @@ extension NativeSourceImport {
           matcher = group.importObject?["matcher"]?.importString
         }
         if let matcher,
-          !NativeDocumentedHooksV1.admittedMatcher(matcher)
+          !NativeDocumentedHooks.admittedMatcher(matcher)
             || (agent == .claudeCode
-              && NativeDocumentedHooksV1.claudeWithoutMatcher.contains(event))
-            || (agent == .cursor && !NativeDocumentedHooksV1.cursorMatcherEvents.contains(event))
+              && NativeDocumentedHooks.claudeWithoutMatcher.contains(event))
+            || (agent == .cursor && !NativeDocumentedHooks.cursorMatcherEvents.contains(event))
         {
           diagnostics.add(
             .unconverted, groupLocation,
@@ -140,7 +140,7 @@ extension NativeSourceImport {
         continue
       }
       do {
-        _ = try NativeComponentFieldsV1.lsp(
+        _ = try NativeComponentFields.lsp(
           surface: NativeImportSemantics.surface(parsed.input.profile),
           document: parsed.input.document, fieldPrefix: keys + [name], fields: fields,
           budget: parsed.admission.parser)

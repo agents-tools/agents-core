@@ -403,7 +403,7 @@ struct OrganizationInstallEvaluation {
       let entries = component.resources.compactMap { ledger.resources[$0] }.flatMap(\.entries)
       let plugin =
         component.kind == DeclaredComponentKind.plugin.rawValue
-        && ["host", "native"].contains(component.payload.object?["mode"]?.text ?? "")
+        && component.payload.object?["mode"]?.text == "host"
       let executable =
         component.kind == DeclaredComponentKind.hook.rawValue
         || component.kind == DeclaredComponentKind.lspServer.rawValue

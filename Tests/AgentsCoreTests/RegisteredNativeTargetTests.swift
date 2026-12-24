@@ -569,12 +569,12 @@ private final class NativeRouteFixture {
       LedgerDeployment(
         id: "deployment",
         target: .init(kind: .registered, root: "skills-" + agent.rawValue, path: name),
-        route: "agents/skill@1", owners: ["skill"], recipients: [agent], ownership: .generated,
+        route: "agents/skill", owners: ["skill"], recipients: [agent], ownership: .generated,
         expectedHash: "sha256:" + FileHash.sha256Hex(data: Data("old".utf8)), created: true)
     ]
     ledger.lowerings = [
       LockedLowering(
-        id: "lowering", format: "agents/skill@1", inputs: ["skill"], resources: [],
+        id: "lowering", format: "agents/skill", inputs: ["skill"], resources: [],
         deployments: ["deployment"], layout: .init(object: [:]), platform: "macos", artifacts: [])
     ]
     try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)

@@ -22,8 +22,8 @@ package enum DeploymentConstruction {
   }
   package static func routes(_ ledger: ResolvedLedger) throws -> Set<NativeTargetRoute> {
     var result = Set<NativeTargetRoute>()
-    for lowering in ledger.lowerings where lowering.format.hasSuffix("-mcp@1") {
-      let contribution = try MCPLayoutV1.contribution(lowering, ledger: ledger)
+    for lowering in ledger.lowerings where lowering.format.hasSuffix("-mcp") {
+      let contribution = try MCPLayout.contribution(lowering, ledger: ledger)
       let route = try route(contribution)
       result.insert(route)
       if contribution.descriptor.request.surface == .openCodeCLI {
@@ -32,8 +32,8 @@ package enum DeploymentConstruction {
             ? .openCodeMCPProjectJSONC : .openCodeMCPUserJSONC)
       }
     }
-    for lowering in ledger.lowerings where lowering.format.hasSuffix("-components@1") {
-      let input = try NativeComponentLayoutsV1.input(lowering, ledger: ledger, limits: .standard)
+    for lowering in ledger.lowerings where lowering.format.hasSuffix("-components") {
+      let input = try NativeComponentLayouts.input(lowering, ledger: ledger, limits: .standard)
       let scope = input.request.scope
       let name = input.bundleID ?? input.record.name
       switch (input.request.surface, input.record.kind) {
@@ -81,7 +81,7 @@ package enum DeploymentConstruction {
       default: throw CoreError.invalidState("native surface has no integrated closed route")
       }
     }
-    for lowering in ledger.lowerings where lowering.format.hasSuffix("-generated-plugin@1") {
+    for lowering in ledger.lowerings where lowering.format.hasSuffix("-generated-plugin") {
       result.insert(try generatedRoute(lowering, ledger: ledger))
     }
     return result
@@ -145,7 +145,7 @@ package enum DeploymentConstruction {
     let surface = surface(agent)
     let parents = Set(
       ledger.lowerings.filter {
-        $0.format.hasSuffix("-generated-plugin@1")
+        $0.format.hasSuffix("-generated-plugin")
           && $0.layout.object?["surface"]?.text == surface.rawValue
       }.flatMap { $0.layout.object?["occurrences"]?.array?.compactMap(\.integer) ?? [] })
     let consumed = Set(
@@ -247,7 +247,7 @@ package enum DeploymentConstruction {
   ) throws -> ResolvedLedger {
     var ledger = frozen.ledger
     func portable(_ component: LinkedComponent) -> Bool {
-      component.origins.first?.pluginExpansion?.input.format == "native/agentPluginV1@1"
+      component.origins.first?.pluginExpansion?.input.format == "native/agentPluginV1"
     }
     for parent in linked.components where parent.key.kind == .plugin {
       guard case .declaration = parent.payload,
@@ -258,11 +258,11 @@ package enum DeploymentConstruction {
       else { continue }
       _ = record
       for agent in parent.recipients.sorted(by: { $0.rawValue < $1.rawValue }) {
-        if portable(parent), !NativeGeneratedPluginLayoutV1.supports(surface(agent), scope: scope) {
+        if portable(parent), !NativeGeneratedPluginLayout.supports(surface(agent), scope: scope) {
           continue
         }
         ledger.lowerings.append(
-          try NativeGeneratedPluginLayoutV1.lower(
+          try NativeGeneratedPluginLayout.lower(
             parent, members: linked.components, frozen: frozen,
             request: .init(surface: surface(agent), scope: scope),
             id: "plugin:" + String(parent.origins[0].occurrence) + ":" + agent.rawValue,
@@ -274,7 +274,7 @@ package enum DeploymentConstruction {
       if original.key.kind == .plugin,
         portable(original)
           || ledger.lowerings.contains(where: {
-            $0.format.hasSuffix("-generated-plugin@1")
+            $0.format.hasSuffix("-generated-plugin")
               && $0.layout.object?["occurrences"]?.array?.contains(
                 .init(integer: original.origins[0].occurrence)) == true
           })
@@ -360,7 +360,7 @@ package enum DeploymentConstruction {
         guard let origin = directComponent.origins.first else { continue }
         let id = "skill:" + String(origin.occurrence) + ":" + agent.rawValue
         add(
-          id: id, format: "agents/skill@1", inputs: [key], resources: record.resources,
+          id: id, format: "agents/skill", inputs: [key], resources: record.resources,
           location: .init(
             kind: .registered, root: AgentRegistry.skillRootKey(for: agent, scope: store.scope),
             path: PathSafety.sanitizeName(component.key.name)),
@@ -383,19 +383,19 @@ package enum DeploymentConstruction {
       _ = try InstructionLocations.Rule.antigravity.file(leaf, store: store)
       if let (priorSource, priorUnit) = ruleOwners[leaf] {
         guard priorSource == record.source, priorUnit == record.resources[0] else {
-          throw AntigravityRuleV1.failure(leaf, "incompatible selections share this rule")
+          throw AntigravityRule.failure(leaf, "incompatible selections share this rule")
         }
         continue
       }
       ruleOwners[leaf] = (record.source, record.resources[0])
-      let bytes = try AntigravityRuleV1.render(
+      let bytes = try AntigravityRule.render(
         unit.bytes, path: unit.path, leaf: leaf, scope: store.scope
       ) {
         try FileSystem.read(at: session.resource(snapshot: component.snapshot, path: $0))
       }
       let id = "antigravity:" + leaf
       add(
-        id: id, format: AntigravityRuleV1.format, inputs: [key], resources: record.resources,
+        id: id, format: AntigravityRule.format, inputs: [key], resources: record.resources,
         location: .init(
           kind: .registered, root: InstructionLocations.Rule.antigravity.root(in: store.scope),
           path: leaf),
@@ -437,7 +437,7 @@ package enum DeploymentConstruction {
         continue
       }
       cursorOwners[leaf] = (record.source, resource)
-      let bytes = try CursorRuleV1.render(
+      let bytes = try CursorRule.render(
         unit.bytes, path: unit.path, leaf: leaf, scope: store.scope)
       let id = "cursor:" + leaf
       add(
@@ -506,7 +506,7 @@ package enum DeploymentConstruction {
         throw CoreError.invalidState("missing instruction recipient")
       }
       let id = "instructions:" + path
-      let format = target.import == nil ? "agents/instructions@1" : "agents/claude-import@1"
+      let format = target.import == nil ? "agents/instructions" : "agents/claude-import"
       add(
         id: id, format: format, inputs: owners, resources: target.import == nil ? resources : [],
         location: location, agents: Array(Set(target.agents)).sorted { $0.rawValue < $1.rawValue },
@@ -531,7 +531,7 @@ package enum DeploymentConstruction {
         resources.append(append)
       }
       add(
-        id: "prompt:" + name, format: "agents/chatgpt@1", inputs: owners, resources: resources,
+        id: "prompt:" + name, format: "agents/chatgpt", inputs: owners, resources: resources,
         location: nil, agents: [], hash: "sha256:" + String(repeating: "0", count: 64),
         layout: ["name": .init("prompt:" + name), "sectionCount": .init(integer: selected.count)])
     }

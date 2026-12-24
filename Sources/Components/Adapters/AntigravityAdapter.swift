@@ -36,10 +36,10 @@ enum AntigravityAdapter {
   static func components(_ lowering: LockedLowering, _ input: ComponentRenderInput) throws
     -> [ReplayedArtifact]
   {
-    let event = try NativeDocumentedHooksV1.event(input, allowed: events)
+    let event = try NativeDocumentedHooks.event(input, allowed: events)
     var hook = try input.checkedNative(["enabled": .boolean])
     var handler: [String: LedgerValue] = [
-      "type": .init("command"), "command": try NativeDocumentedHooksV1.program(input),
+      "type": .init("command"), "command": try NativeDocumentedHooks.program(input),
     ]
     if let timeout = input.fields["timeoutSeconds"] {
       guard timeout.integer.map({ $0 > 0 }) == true else {
@@ -50,7 +50,7 @@ enum AntigravityAdapter {
     let matcher = input.fields["matcher"]
     if toolEvents.contains(event) {
       let pattern = matcher?.text ?? ""
-      guard NativeDocumentedHooksV1.admittedMatcher(pattern) else {
+      guard NativeDocumentedHooks.admittedMatcher(pattern) else {
         throw input.issue(["matcher"], .unverified, "matcher is outside the verified regex profile")
       }
       let group: [String: LedgerValue] = [

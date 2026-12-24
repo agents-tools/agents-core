@@ -38,39 +38,38 @@ extension FileTransaction {
     guard try directory.info(primary) != nil else {
       guard try directory.info(incomplete) != nil else { return false }
       let bytes = try directory.read(incomplete)
-      if (try? JSONSerialization.jsonObject(with: bytes)) != nil {
-        let journal = try readJournal(bytes)
-        if journal.finalized {
-          try validateRecoveryCoordination(journal, store: store, directory: directory)
-          try directory.syncFile(incomplete)
-          if outcome?.journalID == journal.id {
-            outcome?.recordTerminal(journal.phase)
-            outcome?.recoveryPending = true
-          }
-          try cleanupFinalized(journal, store: store, directory: directory, checkpoint: checkpoint)
-          if outcome?.journalID == journal.id {
-            outcome?.recordTerminal(journal.phase)
-            outcome?.recoveryPending = false
-          }
-          return true
+      let journal = try readJournal(bytes)
+      if journal.finalized {
+        try validateRecoveryCoordination(journal, store: store, directory: directory)
+        try directory.syncFile(incomplete)
+        if outcome?.journalID == journal.id {
+          outcome?.recordTerminal(journal.phase)
+          outcome?.recoveryPending = true
         }
-        if journal.isReservationOnly {
-          try validateRecoveryCoordination(journal, store: store, directory: directory)
-          try finalizeReservationConstruction(
-            journal, store: store, directory: directory, checkpoint: checkpoint)
-          if outcome?.journalID == journal.id {
-            outcome?.recordTerminal(.rolledBack)
-            outcome?.recoveryPending = false
-          }
-          return true
+        try cleanupFinalized(journal, store: store, directory: directory, checkpoint: checkpoint)
+        if outcome?.journalID == journal.id {
+          outcome?.recordTerminal(journal.phase)
+          outcome?.recoveryPending = false
         }
+        return true
+      }
+      if journal.isReservationOnly {
+        try validateRecoveryCoordination(journal, store: store, directory: directory)
+        try finalizeReservationConstruction(
+          journal, store: store, directory: directory, checkpoint: checkpoint)
+        if outcome?.journalID == journal.id {
+          outcome?.recordTerminal(.rolledBack)
+          outcome?.recoveryPending = false
+        }
+        return true
       }
       // An unstarted journal owns no object, so it is discarded without a journal barrier.
-      try requireUnstartedIncompleteJournal(in: directory)
+      try requireUnstarted(journal)
       try directory.remove(incomplete)
       return true
     }
     let journal = try readJournal(directory.read(primary))
+    if try directory.info(incomplete) != nil { _ = try readJournal(directory.read(incomplete)) }
     try validateRecoveryCoordination(journal, store: store, directory: directory)
     if journal.isReservationOnly {
       try finalizeReservationConstruction(
@@ -103,8 +102,6 @@ extension FileTransaction {
     }
     let session = try recoverySession(
       journal, store: store, directory: directory, checkpoint: checkpoint)
-    // Validate the incomplete next generation before any recovery mutation.
-    if try directory.info(incomplete) != nil { _ = try directory.read(incomplete) }
     // Any observed journal may have been renamed without its directory barrier. Persist it
     // before granting permissions, renaming objects or deleting any resource, including on retry.
     if outcome?.journalID != journal.id { try directory.syncFile(primary) }
@@ -132,25 +129,26 @@ extension FileTransaction {
       if try directory.info(TransactionJournal.fileName) == nil {
         if try directory.info(TransactionJournal.incompleteFileName) != nil {
           let bytes = try directory.read(TransactionJournal.incompleteFileName)
-          if (try? JSONSerialization.jsonObject(with: bytes)) != nil {
-            let journal = try readJournal(bytes)
-            if journal.finalized {
-              try validateRecoveryCoordination(journal, store: store, directory: directory)
-              return .init(
-                requiresOwner: false,
-                message: "Transaction metadata cleanup is pending (\(journal.phase.rawValue)).")
-            }
-            if journal.isReservationOnly {
-              try validateRecoveryCoordination(journal, store: store, directory: directory)
-              return .init(
-                requiresOwner: false, message: TransactionRecoveryDiagnostic.pendingMessage)
-            }
+          let journal = try readJournal(bytes)
+          if journal.finalized {
+            try validateRecoveryCoordination(journal, store: store, directory: directory)
+            return .init(
+              requiresOwner: false,
+              message: "Transaction metadata cleanup is pending (\(journal.phase.rawValue)).")
           }
-          try requireUnstartedIncompleteJournal(in: directory)
+          if journal.isReservationOnly {
+            try validateRecoveryCoordination(journal, store: store, directory: directory)
+            return .init(
+              requiresOwner: false, message: TransactionRecoveryDiagnostic.pendingMessage)
+          }
+          try requireUnstarted(journal)
         }
         return .init(requiresOwner: false, message: TransactionRecoveryDiagnostic.pendingMessage)
       }
       let journal = try readJournal(directory.read(TransactionJournal.fileName))
+      if try directory.info(TransactionJournal.incompleteFileName) != nil {
+        _ = try readJournal(directory.read(TransactionJournal.incompleteFileName))
+      }
       try validateRecoveryCoordination(journal, store: store, directory: directory)
       if journal.finalized {
         return .init(
@@ -184,11 +182,8 @@ extension FileTransaction {
     }
   }
 
-  /// A lone incomplete journal may be discarded only while it is unparseable or unstarted.
-  private static func requireUnstartedIncompleteJournal(in directory: DirectoryHandle) throws {
-    let bytes = try directory.read(TransactionJournal.incompleteFileName)
-    guard (try? JSONSerialization.jsonObject(with: bytes)) != nil else { return }
-    guard try readJournal(bytes).isUnstarted else {
+  private static func requireUnstarted(_ journal: TransactionJournal) throws {
+    guard journal.isUnstarted else {
       throw CoreError.invalidState(
         "missing primary journal; retained transaction.new needs owner action")
     }

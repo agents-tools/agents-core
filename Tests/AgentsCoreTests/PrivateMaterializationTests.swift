@@ -473,7 +473,7 @@ struct PrivateMaterializationTests {
     var value = try #require(
       JSONSerialization.jsonObject(with: Data(contentsOf: path)) as? [String: Any])
     if field == "version" {
-      value["version"] = 1
+      value["version"] = TransactionJournal.currentVersion + 1
     } else {
       var entries = try #require(value["entries"] as? [[String: Any]])
       if field == "security" {

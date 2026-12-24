@@ -620,7 +620,7 @@ extension AntigravityInstructionTests {
     let ruleURL = try rule.target.resolve(roots: f.store.ledgerRoots)
     let initialRule = try f.bytes(ruleURL)
     let legacy = try embeddedRuleLock(pinned, repository: f.repo)
-    let native = try #require(legacy.lowerings.firstIndex { $0.format == "agents/instructions@1" })
+    let native = try #require(legacy.lowerings.firstIndex { $0.format == "agents/instructions" })
     let deployment = try #require(
       legacy.deployments.firstIndex { legacy.lowerings[native].deployments.contains($0.id) })
     let copyIndex = try #require(

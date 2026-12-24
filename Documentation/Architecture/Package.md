@@ -122,7 +122,7 @@ full expected IR. Public changes are domain-valid, including no-op preparations.
 `DeclarationEditPlan` privately composes bounded drafts for complete domain changes
 and validates final IR, domain and declaring environments before returning bytes.
 
-`ManifestDump` exposes schema version 2, format `yaml`, manifest version 1, typed
+`ManifestDump` exposes schema version 1, format `yaml`, manifest version 1, typed
 IR records and semantic indexed source locations. Parsing, projection, dump and
 edit preparation do not resolve sources, read resources or execute programs.
 
@@ -167,7 +167,7 @@ manifest and its project scope.
   carry document coordinates and origins without syntax or source access.
 - `Declaration` holds complete typed symbolic manifest intent: ordered component
   and group occurrences, conditions, native values, symbolic group references and
-  source declaration directories. It has no serialized form. `ResolvedLedger` owns version 2 resolved state. `ResolvedState` is the derived
+  source declaration directories. It has no serialized form. `ResolvedLedger` owns version 1 resolved state. `ResolvedState` is the derived
   skill/instruction inventory view, including sections, prompts and physical targets.
 - `StateStore` owns scope paths, validation, deterministic lock and watch
   encoding and state persistence. It holds declaration bytes, their evidence,
