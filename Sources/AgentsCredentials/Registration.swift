@@ -90,7 +90,7 @@ extension CredentialOperations {
         expectedRegistrationID: registration.id)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let spec = try launchSpec(provider, account: account, command: command)
-      try writeState(&state, at: state.updatedAt)
+      try ensureSchemaV2OnDisk(&state)
       let lease = try leases.acquireShared(provider: provider, profile: profile)
       return (spec, lease)
     }

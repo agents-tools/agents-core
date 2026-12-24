@@ -22,6 +22,13 @@ extension CredentialOperations {
     return state
   }
 
+  // The caller holds .cli.lock exclusively through lease admission.
+  func ensureSchemaV2OnDisk(_ state: inout CredentialState) throws {
+    if try state.schemaVersion < 2 || CredentialPaths.itemInfo(paths.state) == nil {
+      try writeState(&state, at: state.updatedAt)
+    }
+  }
+
   func writeState(_ state: inout CredentialState, at now: Date) throws {
     state.schemaVersion = 2
     state.updatedAt = now

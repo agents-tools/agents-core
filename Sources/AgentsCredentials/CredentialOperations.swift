@@ -137,7 +137,7 @@ public struct CredentialOperations: Sendable {
     guard ProviderID.isValidProfileName(profile) else { throw CredentialError.invalidProfileName }
     let prepared = try withCredentialLock {
       var state = try readState()
-      try writeState(&state, at: state.updatedAt)
+      try ensureSchemaV2OnDisk(&state)
       let lease = try leases.acquireExclusive(
         provider: provider, profile: profile, launchesChild: true)
       let account = try paths.prepareAccount(provider: provider, profile: profile)
@@ -255,7 +255,7 @@ public struct CredentialOperations: Sendable {
       _ = try registeredProvider(in: state, provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let spec = try spec(for: account)
-      try writeState(&state, at: state.updatedAt)
+      try ensureSchemaV2OnDisk(&state)
       let lease = try leases.acquireShared(provider: provider, profile: profile)
       state.providers[provider.rawValue]?.profiles[profile]?.lastUsedAt = now
       try writeState(&state, at: now)
