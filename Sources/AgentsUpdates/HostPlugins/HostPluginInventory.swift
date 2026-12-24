@@ -101,25 +101,44 @@ struct HostPluginLocations: Sendable {
       throw CoreError.unsupported("Claude Code plugin scope exceeds declaration authority.")
     }
     guard scope == .project else { return }
+
+    func childPath(_ name: String, in directory: String) -> String {
+      directory + (directory.hasSuffix("/") ? "" : "/") + name
+    }
+
+    func resolveDirectory(_ directory: URL, under base: String?) -> String? {
+      if let physical = PathSafety.realPath(directory.path) { return physical }
+      // Only a missing entry can inherit the spelling of its physical parent.
+      var info = stat()
+      guard lstat(directory.path, &info) == -1, errno == ENOENT, let base else { return nil }
+      return childPath(directory.lastPathComponent, in: base)
+    }
+
+    let authorityError = CoreError.unsupported(
+      "Claude Code settings resolve outside project authority.")
     let file = try claudeSettings(selection)
-    let root = file.deletingLastPathComponent().deletingLastPathComponent()
-      .resolvingSymlinksInPath()
     let parent = file.deletingLastPathComponent()
-    let resolved = parent.resolvingSymlinksInPath().appendingPathComponent(file.lastPathComponent)
-    let userSettings = try claudeSettings(.user).resolvingSymlinksInPath()
-    guard PathSafety.isContained(resolved, in: root),
-      selection != .local
-        || resolved.deletingLastPathComponent().path
-          != userSettings.deletingLastPathComponent().path,
+    let rootURL = parent.deletingLastPathComponent()
+    guard let rootPath = PathSafety.realPath(rootURL.path),
+      let resolvedParent = resolveDirectory(parent, under: rootPath),
+      PathSafety.isContained(resolvedParent, in: rootPath),
       selection != .local
         || (try? FileManager.default.destinationOfSymbolicLink(atPath: parent.path)) == nil,
-      !resolved.path.utf8.elementsEqual(userSettings.path.utf8),
-      (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil,
-      (try? FileManager.default.destinationOfSymbolicLink(atPath: parent.path)) == nil
-        || PathSafety.realPath(parent.path) != nil
-    else {
-      throw CoreError.unsupported("Claude Code settings resolve outside project authority.")
-    }
+      (try? FileManager.default.destinationOfSymbolicLink(atPath: file.path)) == nil
+    else { throw authorityError }
+
+    let userFile = try claudeSettings(.user)
+    let userDirectory = userFile.deletingLastPathComponent()
+    let userBase = PathSafety.realPath(userDirectory.deletingLastPathComponent().path)
+    let userParent = resolveDirectory(userDirectory, under: userBase)
+    let userSettingsFile =
+      PathSafety.realPath(userFile.path)
+      ?? userParent.map { childPath(userFile.lastPathComponent, in: $0) }
+    let resolvedFile =
+      PathSafety.realPath(file.path) ?? childPath(file.lastPathComponent, in: resolvedParent)
+    guard selection != .local || userParent?.utf8.elementsEqual(resolvedParent.utf8) != true,
+      userSettingsFile?.utf8.elementsEqual(resolvedFile.utf8) != true
+    else { throw authorityError }
   }
 
   func inventory(
