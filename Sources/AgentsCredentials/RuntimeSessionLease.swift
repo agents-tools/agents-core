@@ -52,6 +52,9 @@ extension CredentialOperations {
       entry.profiles[profile]?.lastUsedAt = now
       state.providers[provider.rawValue] = entry
       let lease = try leases.acquireShared(provider: provider, profile: profile, runtime: runtime)
+      let upgradesStore =
+        runtime == .container && state.schemaVersion < CredentialState.containerRuntimeSchemaVersion
+      if upgradesStore { try leases.requireNoExclusiveLeasesForSchemaUpgrade() }
       let session = RuntimeSessionLease(
         provider: provider, profile: profile,
         registrationID: entry.profiles[profile]!.registrationID,
@@ -62,7 +65,7 @@ extension CredentialOperations {
         throw CredentialError.filesystem(operation: "identify the runtime lease owner", code: code)
       }
       try lease.register(identity: identity)
-      if runtime == .container {
+      if upgradesStore {
         state.schemaVersion = CredentialState.containerRuntimeSchemaVersion
       }
       try writeState(&state, at: now)

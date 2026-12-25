@@ -67,7 +67,8 @@ primary lock bars admission in either mode.
 
 Under `.cli.lock`, launch preparation ensures CLI `state.json` is at least
 schema version 2 before staging a marker. The first successful container
-admission persists version 3 before returning its lease. The CLI state reader
+admission persists version 3 before returning its lease. The upgrade requires
+exclusive operations across all providers to finish. The CLI state reader
 accepts versions 1 through 3. Clients that only support versions 1 and 2 must
 upgrade to read the store after its first container session. The
 `usage-snapshots.json` sidecar uses version 1. Login commits its profile only

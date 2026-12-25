@@ -43,6 +43,7 @@ private struct LeaseEntry {
 
   let stem: String
   let provider: ProviderID
+  let profile: String
   let kind: Kind
 
   init?(_ name: String) {
@@ -55,6 +56,7 @@ private struct LeaseEntry {
     }
     stem = String(first)
     provider = invocation.provider
+    profile = invocation.profile
     switch (hidden, Array(parts.dropFirst())) {
     case (false, ["lock"]): kind = .primary
     case (false, ["mutator", "lease"]): kind = .mutator
@@ -125,6 +127,23 @@ struct LeaseStore {
     try acquire(
       provider: provider, profile: profile, exclusive: true, recordsProcess: launchesChild,
       runtime: runtime)
+  }
+
+  // The caller holds .cli.lock through the schema write.
+  func requireNoExclusiveLeasesForSchemaUpgrade() throws {
+    let directory = try openDirectory()
+    defer { close(directory) }
+    for name in try names(in: directory) {
+      guard let entry = LeaseEntry(name) else { continue }
+      switch entry.kind {
+      case .primary, .mutator:
+        if try isActive(at: directory, name: name) {
+          throw CredentialError.profileBusy(provider: entry.provider, profile: entry.profile)
+        }
+      case .session, .staging, .runtime:
+        break
+      }
+    }
   }
 
   // The caller holds .cli.lock exclusively during admission.
@@ -210,7 +229,6 @@ struct LeaseStore {
       return (name, entry)
     }
     var containerMarkers: Set<String> = []
-    var containerStems: Set<String> = []
     for (name, entry) in entries {
       guard case .runtime(let active, let processMarker) = entry.kind,
         try sweep(at: directory, name: name, processMarker: processMarker)
@@ -220,20 +238,21 @@ struct LeaseStore {
           provider: provider, active: active, requested: runtime)
       }
       containerMarkers.insert(processMarker)
-      containerStems.insert(entry.stem)
     }
     guard runtime == .container else { return }
 
     let conflict = CredentialError.runtimeDomainConflict(
       provider: provider, active: .native, requested: .container)
-    // Legacy launches can publish outside .cli.lock. Probe the permanent lock
-    // before rescanning for published children so a staging rename cannot hide one.
+    // Legacy launches publish outside .cli.lock. Check staging entries before
+    // rescanning so a concurrently renamed marker is visible at its final name.
     for (name, entry) in entries {
-      guard case .primary = entry.kind else { continue }
-      if try primaryIsReserved(
-        at: directory, name: name, allowingShared: containerStems.contains(entry.stem))
-      {
-        throw conflict
+      switch entry.kind {
+      case .primary:
+        if try isActive(at: directory, name: name) { throw conflict }
+      case .staging:
+        if try sweep(at: directory, name: name, staging: true) { throw conflict }
+      case .mutator, .session, .runtime:
+        break
       }
     }
     for name in try names(in: directory) {
@@ -243,27 +262,10 @@ struct LeaseStore {
         if !containerMarkers.contains(name), try isActive(at: directory, name: name) {
           throw conflict
         }
-      case .staging:
-        if try sweep(at: directory, name: name, staging: true) { throw conflict }
-      case .primary, .runtime:
+      case .primary, .staging, .runtime:
         break
       }
     }
-  }
-
-  private func primaryIsReserved(at directory: Int32, name: String, allowingShared: Bool) throws
-    -> Bool
-  {
-    if allowingShared { return try isActive(at: directory, name: name) }
-    guard
-      let fd = try FileLock.openDescriptor(
-        at: directory, name: name, flags: O_RDONLY, allowMissing: true)
-    else { return false }
-    guard let lock = try FileLock.lockDescriptor(fd, operation: LOCK_EX | LOCK_NB) else {
-      return true
-    }
-    defer { lock.release() }
-    return try LeaseMarker.active(readMarker(lock))
   }
 
   private func reserve(at directory: Int32, name: String, busy: CredentialError)

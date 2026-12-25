@@ -213,6 +213,62 @@ func containerAdmissionChecksLegacyMarkersAcrossProfiles(suffix: String) throws 
   }
 }
 
+@Test func statusReadersDoNotBlockContainerAdmission() throws {
+  try withRuntimeFixture { operations, _ in
+    try registerRuntimeProfile(operations, provider: .codex, profile: "observed")
+    try registerRuntimeProfile(operations, provider: .codex, profile: "container")
+    let primary = try operations.paths.leaseFile(provider: .codex, profile: "observed")
+    try AtomicFileStore().write(Data(), to: primary)
+    let failures = Mutex<[String]>([])
+    // Keep an observational lock open so every admission encounters it.
+    try FileLock(url: primary).reading {
+      DispatchQueue.concurrentPerform(iterations: 2) { worker in
+        for _ in 0..<100 {
+          do {
+            if worker == 0 {
+              _ = try operations.status(provider: .codex)
+            } else {
+              try operations.borrowRuntimeSession(
+                provider: .codex, profile: "container", runtime: .container
+              ).release()
+            }
+          } catch {
+            failures.withLock { $0.append(String(describing: error)) }
+          }
+        }
+      }
+    }
+    #expect(failures.withLock { $0 }.isEmpty)
+    #expect(try operations.readState().schemaVersion == 3)
+  }
+}
+
+@Test func firstContainerAdmissionWaitsForLegacyLoginOnAnotherProvider() throws {
+  try withRuntimeFixture { operations, _ in
+    try registerRuntimeProfile(operations, provider: .claude, profile: "work")
+    try registerRuntimeProfile(operations, provider: .codex, profile: "container")
+    let legacyLogin = try operations.withCredentialLock {
+      try operations.leases.acquireExclusive(
+        provider: .claude, profile: "work", launchesChild: true)
+    }
+    defer { legacyLogin.release() }
+    let before = try Data(contentsOf: operations.paths.state)
+    do {
+      _ = try operations.borrowRuntimeSession(
+        provider: .codex, profile: "container", runtime: .container)
+      Issue.record("Container admission upgraded the store during a legacy login.")
+    } catch CredentialError.profileBusy(.claude, "work") {}
+    #expect(try Data(contentsOf: operations.paths.state) == before)
+    #expect(try operations.readState().schemaVersion == 2)
+
+    legacyLogin.release()
+    let lease = try operations.borrowRuntimeSession(
+      provider: .codex, profile: "container", runtime: .container)
+    defer { lease.release() }
+    #expect(try operations.readState().schemaVersion == 3)
+  }
+}
+
 @Test func firstContainerAdmissionPersistsTheLegacyClientBarrier() throws {
   try withRuntimeFixture { operations, _ in
     let registration = try registerRuntimeProfile(operations, provider: .codex, profile: "one")
