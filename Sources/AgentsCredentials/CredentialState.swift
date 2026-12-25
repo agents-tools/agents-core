@@ -1,6 +1,8 @@
 import Foundation
 
 struct CredentialState: Codable, Equatable, Sendable {
+  static let containerRuntimeSchemaVersion = 3
+
   var schemaVersion: Int
   var updatedAt: Date
   var providers: [String: ProviderState]

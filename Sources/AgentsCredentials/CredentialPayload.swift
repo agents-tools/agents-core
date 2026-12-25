@@ -87,9 +87,8 @@ extension CredentialOperations {
     { account, pinned in
       let file = provider.authenticationFile
       if let parent = try file.parent(in: pinned),
-        let bytes = try files.readProfileFile(at: parent, name: file.name)
+        let bytes = try files.readProfileFile(at: parent, name: file.name), !bytes.isEmpty
       {
-        guard !bytes.isEmpty else { throw CredentialError.loginProducedNoAuthFiles }
         return CredentialPayload(bytes: bytes, kind: .file, relativePath: file.relativePath)
       }
       if provider == .claude,
@@ -110,28 +109,35 @@ extension CredentialOperations {
     try withProfileFiles(provider, profile: profile, expectedRegistrationID: expectedRegistrationID)
     { account, pinned in
       let parent = try file.parent(in: pinned)
-      if provider == .claude, try parent?.item(file.name) == nil,
-        try withClaudeKeychain(
-          in: account,
-          { backend, item in
-            guard try backend.metadata(item) != nil else { return false }
-            try backend.write(SecretBlob(bytes), to: item)
-            return true
-          }) == true
-      {
-        return
+      if provider == .claude {
+        let existing = try parent?.item(file.name)
+        if let existing { try AtomicFileStore.validateProfileFile(existing) }
+        if (existing?.st_size ?? 0) == 0,
+          try withClaudeKeychain(
+            in: account,
+            { backend, item in
+              guard try backend.metadata(item) != nil else { return false }
+              try backend.write(SecretBlob(bytes), to: item)
+              return true
+            }) == true
+        {
+          return
+        }
       }
       try writeProfileFile(bytes, file: file, in: pinned, parent: parent)
     }
   }
 
-  public func readAuxiliaryState(provider: ProviderID, profile: String, name: AuxiliaryProfileFile)
-    throws -> Data?
-  {
+  public func readAuxiliaryState(
+    provider: ProviderID, profile: String, name: AuxiliaryProfileFile,
+    expectedRegistrationID: UUID? = nil
+  ) throws -> Data? {
     guard name.provider == provider else {
       throw CredentialError.invalidMetadata(file: name.rawValue)
     }
-    return try withProfileFiles(provider, profile: profile) { _, pinned in
+    return try withProfileFiles(
+      provider, profile: profile, expectedRegistrationID: expectedRegistrationID
+    ) { _, pinned in
       let file = ProfileFile(name.rawValue)
       guard let parent = try file.parent(in: pinned) else { return nil }
       return try files.readProfileFile(at: parent, name: file.name)
@@ -139,12 +145,14 @@ extension CredentialOperations {
   }
 
   public func commitAuxiliaryState(
-    _ bytes: Data, provider: ProviderID, profile: String, name: AuxiliaryProfileFile
+    _ bytes: Data, provider: ProviderID, profile: String, name: AuxiliaryProfileFile,
+    expectedRegistrationID: UUID? = nil
   ) throws {
     guard name.provider == provider else {
       throw CredentialError.invalidMetadata(file: name.rawValue)
     }
-    try withProfileFiles(provider, profile: profile) { _, pinned in
+    try withProfileFiles(provider, profile: profile, expectedRegistrationID: expectedRegistrationID)
+    { _, pinned in
       try writeProfileFile(bytes, file: ProfileFile(name.rawValue), in: pinned)
     }
   }
@@ -157,6 +165,9 @@ extension CredentialOperations {
       _ = try registeredProvider(
         in: readState(), provider: provider, profile: profile,
         expectedRegistrationID: expectedRegistrationID)
+      guard try leases.inspect(provider: provider, profile: profile).mode != .exclusive else {
+        throw CredentialError.profileBusy(provider: provider, profile: profile)
+      }
       let account = try paths.requireAccount(provider: provider, profile: profile)
       return try body(account, CredentialPaths.pinAccount(account))
     }

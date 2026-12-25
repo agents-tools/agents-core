@@ -137,15 +137,7 @@ struct LeaseStore {
     var transferred = false
     defer { if !transferred { close(directory) } }
     if let runtime {
-      for name in try names(in: directory) {
-        guard let entry = LeaseEntry(name), entry.provider == provider,
-          case .runtime(let active, let processMarker) = entry.kind
-        else { continue }
-        if try sweep(at: directory, name: name, processMarker: processMarker), active != runtime {
-          throw CredentialError.runtimeDomainConflict(
-            provider: provider, active: active, requested: runtime)
-        }
-      }
+      try checkRuntimeAdmission(at: directory, provider: provider, runtime: runtime)
     }
     let busy = CredentialError.profileBusy(provider: provider, profile: profile)
     let flags = (exclusive ? O_RDWR : O_RDONLY) | O_CREAT
@@ -206,6 +198,72 @@ struct LeaseStore {
     transferred = true
     return ProfileLease(
       primary: primary, directory: directory, marker: marker, runtime: reservation)
+  }
+
+  private func checkRuntimeAdmission(
+    at directory: Int32, provider: ProviderID, runtime: RuntimeDomain
+  )
+    throws
+  {
+    let entries = try names(in: directory).compactMap { name -> (String, LeaseEntry)? in
+      guard let entry = LeaseEntry(name), entry.provider == provider else { return nil }
+      return (name, entry)
+    }
+    var containerMarkers: Set<String> = []
+    var containerStems: Set<String> = []
+    for (name, entry) in entries {
+      guard case .runtime(let active, let processMarker) = entry.kind,
+        try sweep(at: directory, name: name, processMarker: processMarker)
+      else { continue }
+      guard active == runtime else {
+        throw CredentialError.runtimeDomainConflict(
+          provider: provider, active: active, requested: runtime)
+      }
+      containerMarkers.insert(processMarker)
+      containerStems.insert(entry.stem)
+    }
+    guard runtime == .container else { return }
+
+    let conflict = CredentialError.runtimeDomainConflict(
+      provider: provider, active: .native, requested: .container)
+    // Legacy launches can publish outside .cli.lock. Probe the permanent lock
+    // before rescanning for published children so a staging rename cannot hide one.
+    for (name, entry) in entries {
+      guard case .primary = entry.kind else { continue }
+      if try primaryIsReserved(
+        at: directory, name: name, allowingShared: containerStems.contains(entry.stem))
+      {
+        throw conflict
+      }
+    }
+    for name in try names(in: directory) {
+      guard let entry = LeaseEntry(name), entry.provider == provider else { continue }
+      switch entry.kind {
+      case .session, .mutator:
+        if !containerMarkers.contains(name), try isActive(at: directory, name: name) {
+          throw conflict
+        }
+      case .staging:
+        if try sweep(at: directory, name: name, staging: true) { throw conflict }
+      case .primary, .runtime:
+        break
+      }
+    }
+  }
+
+  private func primaryIsReserved(at directory: Int32, name: String, allowingShared: Bool) throws
+    -> Bool
+  {
+    if allowingShared { return try isActive(at: directory, name: name) }
+    guard
+      let fd = try FileLock.openDescriptor(
+        at: directory, name: name, flags: O_RDONLY, allowMissing: true)
+    else { return false }
+    guard let lock = try FileLock.lockDescriptor(fd, operation: LOCK_EX | LOCK_NB) else {
+      return true
+    }
+    defer { lock.release() }
+    return try LeaseMarker.active(readMarker(lock))
   }
 
   private func reserve(at directory: Int32, name: String, busy: CredentialError)
@@ -422,7 +480,6 @@ final class ProfileLease: @unchecked Sendable {
     defer {
       self.marker = nil
       marker.lock.release()
-      releaseRuntime(removing: true)
     }
     if marker.isPublished {
       let code = try marker.lock.withDescriptor { fd in ftruncate(fd, 0) == 0 ? 0 : errno }
@@ -439,15 +496,16 @@ final class ProfileLease: @unchecked Sendable {
     mutex.lock()
     defer { mutex.unlock() }
     guard directory >= 0 else { return }
-    releaseRuntime(removing: marker?.isPublished != true)
+    let published = marker?.isPublished == true
     if let marker {
       if !marker.isPublished { try? unlinkLease(at: directory, name: marker.staged) }
       marker.lock.release()
       self.marker = nil
     }
+    primary.release()
+    releaseRuntime(removing: !published)
     close(directory)
     directory = -1
-    primary.release()
   }
 
   private func releaseRuntime(removing: Bool) {

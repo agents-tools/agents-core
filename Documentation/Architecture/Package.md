@@ -65,11 +65,18 @@ Login and removal take exclusive locks through authentication verification or
 account deletion and the registration commit. A live legacy marker in the
 primary lock bars admission in either mode.
 
-Under `.cli.lock`, launch preparation saves CLI `state.json` at schema version 2
-before staging a marker. The reader accepts versions 1 and 2, and older clients
-reject version 2 before they can launch using the old lease protocol. The
+Under `.cli.lock`, launch preparation ensures CLI `state.json` is at least
+schema version 2 before staging a marker. The first successful container
+admission persists version 3 before returning its lease. The CLI state reader
+accepts versions 1 through 3. Clients that only support versions 1 and 2 must
+upgrade to read the store after its first container session. The
 `usage-snapshots.json` sidecar uses version 1. Login commits its profile only
 after verifying authentication evidence.
+
+Runtime reservations exclude the opposite kernel domain across all profiles of
+the same provider. Container admission also checks older native leases that
+predate runtime reservations. After a launcher crash, the published profile
+marker supplies the process identity for its runtime reservation.
 
 Each child has a separately locked marker. The launcher writes and syncs
 the child's PID and exact start identity in a hidden staging file, publishes
@@ -96,10 +103,9 @@ and reports active leases without probing authentication during login.
 ### Shared global profile configuration
 
 CLI profiles can link the following entries from the canonical caller home
-into their isolated profile directory. The schema version 2 registration
-records this home for validation when a nested launch runs with a credential
-directory as its home. Nested admission validates existing links and leaves the
-overlay untouched.
+into their isolated profile directory. The registration records this home for
+validation when a nested launch runs with a credential directory as its home.
+Nested admission validates existing links and leaves the overlay untouched.
 
 | Provider | Shared entries | Profile-local storage |
 | --- | --- | --- |

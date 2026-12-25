@@ -62,6 +62,9 @@ extension CredentialOperations {
         throw CredentialError.filesystem(operation: "identify the runtime lease owner", code: code)
       }
       try lease.register(identity: identity)
+      if runtime == .container {
+        state.schemaVersion = CredentialState.containerRuntimeSchemaVersion
+      }
       try writeState(&state, at: now)
       return session
     }

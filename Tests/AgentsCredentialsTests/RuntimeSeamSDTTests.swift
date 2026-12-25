@@ -142,7 +142,12 @@ import Testing
       _ = try ops.syncShims(executablePath: executable.path)
       try ops.commitRefreshedCredential(Data("{}".utf8), provider: .codex, profile: "a")
       let lease = try ops.borrowRuntimeSession(provider: .codex, profile: "a", runtime: .container)
-      #expect(ops.doctor().filter { $0.outcome != .pass }.isEmpty)
+      let active = ops.doctor()
+      #expect(active.allSatisfy { $0.outcome != .fail })
+      #expect(
+        active.filter { $0.outcome == .warning }.map(\.message) == [
+          "Account is in use (1 active session(s))."
+        ])
       lease.release()
       #expect(ops.doctor().filter { $0.outcome != .pass }.isEmpty)
     }

@@ -6,7 +6,8 @@ extension CredentialOperations {
       return CredentialState(updatedAt: clock.now())
     }
     var state = try decode(
-      CredentialState.self, from: data, file: "state.json", allowedVersions: 1...2)
+      CredentialState.self, from: data, file: "state.json",
+      allowedVersions: 1...CredentialState.containerRuntimeSchemaVersion)
     for (provider, entry) in state.providers {
       guard ProviderID(rawValue: provider) != nil else {
         throw CredentialError.invalidMetadata(file: "state.json")
@@ -30,7 +31,7 @@ extension CredentialOperations {
   }
 
   func writeState(_ state: inout CredentialState, at now: Date) throws {
-    state.schemaVersion = 2
+    state.schemaVersion = max(2, state.schemaVersion)
     state.updatedAt = now
     try files.write(try encode(state), to: paths.state)
   }

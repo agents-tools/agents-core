@@ -159,6 +159,92 @@ private func registerRuntimeProfile(
   }
 }
 
+@Test(arguments: [".lock", ".mutator.lease", ".00000000-0000-0000-0000-000000000001.lease"])
+func containerAdmissionChecksLegacyMarkersAcrossProfiles(suffix: String) throws {
+  try withRuntimeFixture { operations, _ in
+    try registerRuntimeProfile(operations, provider: .codex, profile: "legacy")
+    try registerRuntimeProfile(operations, provider: .codex, profile: "container")
+    let marker = operations.paths.leases.appendingPathComponent("codex-legacy" + suffix)
+    var identity = platform_process_identity()
+    try #require(platform_process_identity_read(getpid(), &identity) == 0)
+    let files = AtomicFileStore()
+    try files.write(JSONEncoder().encode(LeaseMarker(identity)), to: marker)
+    do {
+      _ = try operations.borrowRuntimeSession(
+        provider: .codex, profile: "container", runtime: .container)
+      Issue.record("Container admission ignored a live legacy lease.")
+    } catch CredentialError.runtimeDomainConflict(.codex, .native, .container) {}
+    #expect(try operations.readState().schemaVersion == 2)
+
+    try files.write(Data(#"{"pid":\#(getpid()),"start":"stale"}"#.utf8), to: marker)
+    let lease = try operations.borrowRuntimeSession(
+      provider: .codex, profile: "container", runtime: .container)
+    lease.release()
+  }
+}
+
+@Test func unpublishedLegacyLaunchBlocksContainerAdmission() throws {
+  try withRuntimeFixture { operations, _ in
+    try registerRuntimeProfile(operations, provider: .codex, profile: "legacy")
+    try registerRuntimeProfile(operations, provider: .codex, profile: "container")
+    try registerRuntimeProfile(operations, provider: .claude, profile: "container")
+    let legacy = try operations.withCredentialLock {
+      try operations.leases.acquireShared(provider: .codex, profile: "legacy")
+    }
+    defer { legacy.release() }
+    func expectConflict() throws {
+      do {
+        _ = try operations.borrowRuntimeSession(
+          provider: .codex, profile: "container", runtime: .container)
+        Issue.record("Container admission ignored a legacy launch before marker publication.")
+      } catch CredentialError.runtimeDomainConflict(.codex, .native, .container) {}
+    }
+    try expectConflict()
+    #expect(try operations.readState().schemaVersion == 2)
+    let otherProvider = try operations.borrowRuntimeSession(
+      provider: .claude, profile: "container", runtime: .container)
+    defer { otherProvider.release() }
+    #expect(try operations.readState().schemaVersion == 3)
+    try expectConflict()
+    legacy.release()
+    let lease = try operations.borrowRuntimeSession(
+      provider: .codex, profile: "container", runtime: .container)
+    lease.release()
+  }
+}
+
+@Test func firstContainerAdmissionPersistsTheLegacyClientBarrier() throws {
+  try withRuntimeFixture { operations, _ in
+    let registration = try registerRuntimeProfile(operations, provider: .codex, profile: "one")
+    func legacyRead() throws -> CredentialState {
+      try operations.withCredentialLock {
+        let data = try #require(try AtomicFileStore().read(from: operations.paths.state))
+        return try operations.decode(
+          CredentialState.self, from: data, file: "state.json", allowedVersions: 1...2)
+      }
+    }
+    func expectLegacySchemaRejection() throws {
+      do {
+        _ = try legacyRead()
+        Issue.record("The schema-v2 reader accepted a runtime-enabled store.")
+      } catch CredentialError.unsupportedSchema(file: "state.json") {}
+    }
+    #expect(try legacyRead().schemaVersion == 2)
+    let lease = try operations.borrowRuntimeSession(
+      provider: .codex, profile: "one", runtime: .container, expectedRegistrationID: registration)
+    defer { lease.release() }
+    try expectLegacySchemaRejection()
+    #expect(try operations.status().first?.activeSessionCount == 1)
+
+    lease.release()
+    _ = try operations.cooldown(provider: .codex, profile: "one", duration: 60)
+    try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
+    #expect(try operations.readState().schemaVersion == 3)
+    #expect(try operations.list().first?.registrationID == registration)
+    try expectLegacySchemaRejection()
+  }
+}
+
 @Test(arguments: [
   (ProviderID.codex, ".codex/auth.json"),
   (.claude, ".claude/.credentials.json"),
@@ -189,7 +275,8 @@ func runtimeFileCredentialsRoundTrip(provider: ProviderID, relativePath: String)
   }
 }
 
-@Test func runtimeClaudeKeychainRefreshUsesTheProfileItemAndFileTakesPrecedence() throws {
+@Test(arguments: [false, true])
+func runtimeClaudeKeychainRefreshUsesTheProfileItemAndFileTakesPrecedence(emptyFile: Bool) throws {
   let backend = MockKeychainBackend()
   try withRuntimeFixture(keychain: backend) { operations, _ in
     try registerRuntimeProfile(operations, provider: .claude, profile: "test")
@@ -199,6 +286,10 @@ func runtimeFileCredentialsRoundTrip(provider: ProviderID, relativePath: String)
     let item = KeychainItem(
       service: ProviderID.claudeKeychainService(for: config),
       account: try AppPaths.current().username)
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
+    if emptyFile {
+      try AtomicFileStore().write(Data(), to: fallback)
+    }
     backend.seed("before", item)
     let original = try operations.readCredentialPayload(provider: .claude, profile: "test")
     #expect(original.kind == .keychain && original.bytes == Data("before".utf8))
@@ -206,8 +297,7 @@ func runtimeFileCredentialsRoundTrip(provider: ProviderID, relativePath: String)
     try operations.commitRefreshedCredential(refreshed, provider: .claude, profile: "test")
     #expect(backend.state.withLock { $0.writes } == [item])
     #expect(backend.state.withLock { $0.values[item]?.bytes } == refreshed)
-    #expect(try CredentialPaths.itemInfo(fallback) == nil)
-    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
+    #expect(try AtomicFileStore().read(from: fallback) == (emptyFile ? Data() : nil))
     try AtomicFileStore().write(Data("file".utf8), to: fallback)
     #expect(try operations.readCredentialPayload(provider: .claude, profile: "test").kind == .file)
     try operations.commitRefreshedCredential(refreshed, provider: .claude, profile: "test")
@@ -222,7 +312,7 @@ func runtimeFileCredentialsRoundTrip(provider: ProviderID, relativePath: String)
 func runtimeAuxiliaryStateIsOptionalAndProviderBound(name: AuxiliaryProfileFile) throws {
   try withRuntimeFixture { operations, _ in
     let provider = name.provider
-    try registerRuntimeProfile(operations, provider: provider, profile: "test")
+    let registration = try registerRuntimeProfile(operations, provider: provider, profile: "test")
     #expect(
       try operations.readAuxiliaryState(provider: provider, profile: "test", name: name) == nil)
     let bytes = Data("private account state".utf8)
@@ -232,5 +322,65 @@ func runtimeAuxiliaryStateIsOptionalAndProviderBound(name: AuxiliaryProfileFile)
     #expect(throws: CredentialError.self) {
       try operations.commitAuxiliaryState(bytes, provider: .codex, profile: "test", name: name)
     }
+    try operations.remove(provider: provider, profile: "test")
+    let replacement = try registerRuntimeProfile(operations, provider: provider, profile: "test")
+    try operations.commitAuxiliaryState(
+      bytes, provider: provider, profile: "test", name: name, expectedRegistrationID: replacement)
+    do {
+      _ = try operations.readAuxiliaryState(
+        provider: provider, profile: "test", name: name, expectedRegistrationID: registration)
+      Issue.record("A stale registration could read auxiliary state.")
+    } catch CredentialError.registrationChanged(provider: provider, profile: "test") {}
+    do {
+      try operations.commitAuxiliaryState(
+        Data(), provider: provider, profile: "test", name: name,
+        expectedRegistrationID: registration)
+      Issue.record("A stale registration could replace auxiliary state.")
+    } catch CredentialError.registrationChanged(provider: provider, profile: "test") {}
+    #expect(
+      try operations.readAuxiliaryState(
+        provider: provider, profile: "test", name: name, expectedRegistrationID: replacement)
+        == bytes)
+  }
+}
+
+@Test func profileFilesRejectExclusiveLoginAndAllowSharedRuntimeAccess() throws {
+  try withRuntimeFixture { operations, _ in
+    try registerRuntimeProfile(operations, provider: .claude, profile: "one")
+    let credential = Data("credential".utf8)
+    let metadata = Data("metadata".utf8)
+    let name = AuxiliaryProfileFile.claudeAccountMetadata
+    let login = try operations.withCredentialLock {
+      try operations.leases.acquireExclusive(provider: .claude, profile: "one", launchesChild: true)
+    }
+    defer { login.release() }
+    func writeCredential() throws {
+      try operations.commitRefreshedCredential(credential, provider: .claude, profile: "one")
+    }
+    func writeMetadata() throws {
+      try operations.commitAuxiliaryState(metadata, provider: .claude, profile: "one", name: name)
+    }
+    let actions: [() throws -> Void] = [
+      { _ = try operations.readCredentialPayload(provider: .claude, profile: "one") },
+      writeCredential,
+      { _ = try operations.readAuxiliaryState(provider: .claude, profile: "one", name: name) },
+      writeMetadata,
+    ]
+    for action in actions {
+      do {
+        try action()
+        Issue.record("Exclusive login allowed access to profile files.")
+      } catch CredentialError.profileBusy(.claude, "one") {}
+    }
+    login.release()
+    let shared = try operations.borrowRuntimeSession(
+      provider: .claude, profile: "one", runtime: .container)
+    defer { shared.release() }
+    try writeCredential()
+    try writeMetadata()
+    #expect(
+      try operations.readCredentialPayload(provider: .claude, profile: "one").bytes == credential)
+    #expect(
+      try operations.readAuxiliaryState(provider: .claude, profile: "one", name: name) == metadata)
   }
 }
