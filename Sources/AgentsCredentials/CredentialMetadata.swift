@@ -1,6 +1,19 @@
 import Foundation
 
 extension CredentialOperations {
+  func readStateForInspection() throws -> CredentialState {
+    guard try paths.requireExistingRoot() else {
+      return CredentialState(updatedAt: clock.now())
+    }
+    // Check state first. The writer creates the lock before publishing state.
+    if try CredentialPaths.itemInfo(paths.state) == nil,
+      try CredentialPaths.itemInfo(paths.cliLock) == nil
+    {
+      return CredentialState(updatedAt: clock.now())
+    }
+    return try FileLock(url: paths.cliLock).reading { try readState() }
+  }
+
   func readState() throws -> CredentialState {
     guard try paths.requireExistingRoot(), let data = try files.read(from: paths.state) else {
       return CredentialState(updatedAt: clock.now())

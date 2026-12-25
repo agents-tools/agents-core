@@ -213,6 +213,18 @@ func containerAdmissionChecksLegacyMarkersAcrossProfiles(suffix: String) throws 
   }
 }
 
+@Test func statusDoesNotInitializeTheCredentialStore() throws {
+  try withRuntimeFixture { operations, _ in
+    #expect(try operations.list().isEmpty)
+    #expect(try CredentialPaths.itemInfo(operations.paths.root) == nil)
+
+    try operations.paths.prepare()
+    #expect(try operations.status().isEmpty)
+    #expect(try CredentialPaths.itemInfo(operations.paths.cliLock) == nil)
+    #expect(try CredentialPaths.itemInfo(operations.paths.state) == nil)
+  }
+}
+
 @Test func statusReadersDoNotBlockContainerAdmission() throws {
   try withRuntimeFixture { operations, _ in
     try registerRuntimeProfile(operations, provider: .codex, profile: "observed")

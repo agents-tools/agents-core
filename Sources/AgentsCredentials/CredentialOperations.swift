@@ -229,7 +229,7 @@ public struct CredentialOperations: Sendable {
   }
 
   public func list(provider: ProviderID? = nil) throws -> [ProfileSnapshot] {
-    let state = try readState()
+    let state = try readStateForInspection()
     let now = clock.now()
     var snapshots: [ProfileSnapshot] = []
     for id in ProviderID.allCases where provider == nil || provider == id {
@@ -271,7 +271,7 @@ public struct CredentialOperations: Sendable {
       try launchSpec(provider, account: account, command: command, workdir: workdir)
     }
     if printEnvOnly {
-      _ = try registeredProvider(in: readState(), provider: provider, profile: profile)
+      _ = try registeredProvider(in: readStateForInspection(), provider: provider, profile: profile)
       let account = try paths.requireAccount(provider: provider, profile: profile)
       let preview = try spec(for: account)
       let pinned = try CredentialPaths.pinAccount(account)
@@ -336,7 +336,7 @@ public struct CredentialOperations: Sendable {
   }
 
   public func plannedShims() throws -> [String] {
-    try ShimManager.namedShims(state: readState()).sorted()
+    try ShimManager.namedShims(state: readStateForInspection()).sorted()
   }
 
   public func syncShims(executablePath: String) throws -> [String] {
