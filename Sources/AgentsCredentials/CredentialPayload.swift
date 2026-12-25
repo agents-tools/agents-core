@@ -86,29 +86,33 @@ extension CredentialOperations {
     try withProfileFiles(provider, profile: profile, expectedRegistrationID: expectedRegistrationID)
     { account, pinned in
       let file = provider.authenticationFile
-      if let parent = try file.parent(in: pinned),
-        let bytes = try files.readProfileFile(at: parent, name: file.name), !bytes.isEmpty
-      {
-        return CredentialPayload(bytes: bytes, kind: .file, relativePath: file.relativePath)
+      guard
+        let payload = try credentialPayload(
+          provider: provider, file: file, parent: file.parent(in: pinned), account: account)
+      else {
+        throw CredentialError.loginProducedNoAuthFiles
       }
-      if provider == .claude,
-        let secret = try withClaudeKeychain(in: account, { try $0.read($1) }), !secret.bytes.isEmpty
-      {
-        return CredentialPayload(
-          bytes: secret.bytes, kind: .keychain, relativePath: file.relativePath)
-      }
-      throw CredentialError.loginProducedNoAuthFiles
+      return payload
     }
   }
 
+  /// Pass the raw SHA-256 digest of the observed bytes, or empty data to require absence.
   public func commitRefreshedCredential(
-    _ bytes: Data, provider: ProviderID, profile: String, expectedRegistrationID: UUID? = nil
+    _ bytes: Data, provider: ProviderID, profile: String, expectedRegistrationID: UUID? = nil,
+    expectedPreviousDigest: Data? = nil
   ) throws {
     let file = provider.authenticationFile
     guard !bytes.isEmpty else { throw CredentialError.invalidMetadata(file: file.relativePath) }
     try withProfileFiles(provider, profile: profile, expectedRegistrationID: expectedRegistrationID)
     { account, pinned in
       let parent = try file.parent(in: pinned)
+      if let expectedPreviousDigest {
+        let current = try credentialPayload(
+          provider: provider, file: file, parent: parent, account: account)
+        try requirePreviousDigest(
+          expectedPreviousDigest, currentBytes: current?.bytes, provider: provider, profile: profile
+        )
+      }
       if provider == .claude {
         let existing = try parent?.item(file.name)
         if let existing { try AtomicFileStore.validateProfileFile(existing) }
@@ -144,16 +148,50 @@ extension CredentialOperations {
     }
   }
 
+  /// Pass the raw SHA-256 digest of the observed bytes, or empty data to require absence.
   public func commitAuxiliaryState(
     _ bytes: Data, provider: ProviderID, profile: String, name: AuxiliaryProfileFile,
-    expectedRegistrationID: UUID? = nil
+    expectedRegistrationID: UUID? = nil, expectedPreviousDigest: Data? = nil
   ) throws {
     guard name.provider == provider else {
       throw CredentialError.invalidMetadata(file: name.rawValue)
     }
     try withProfileFiles(provider, profile: profile, expectedRegistrationID: expectedRegistrationID)
     { _, pinned in
-      try writeProfileFile(bytes, file: ProfileFile(name.rawValue), in: pinned)
+      let file = ProfileFile(name.rawValue)
+      let parent = try file.parent(in: pinned)
+      if let expectedPreviousDigest {
+        let current = try parent.flatMap { try files.readProfileFile(at: $0, name: file.name) }
+        try requirePreviousDigest(
+          expectedPreviousDigest, currentBytes: current, provider: provider, profile: profile)
+      }
+      try writeProfileFile(bytes, file: file, in: pinned, parent: parent)
+    }
+  }
+
+  private func credentialPayload(
+    provider: ProviderID, file: ProfileFile, parent: CredentialDirectory?, account: URL
+  ) throws -> CredentialPayload? {
+    if let parent, let bytes = try files.readProfileFile(at: parent, name: file.name),
+      !bytes.isEmpty
+    {
+      return CredentialPayload(bytes: bytes, kind: .file, relativePath: file.relativePath)
+    }
+    if provider == .claude,
+      let secret = try withClaudeKeychain(in: account, { try $0.read($1) }), !secret.bytes.isEmpty
+    {
+      return CredentialPayload(
+        bytes: secret.bytes, kind: .keychain, relativePath: file.relativePath)
+    }
+    return nil
+  }
+
+  private func requirePreviousDigest(
+    _ expected: Data, currentBytes: Data?, provider: ProviderID, profile: String
+  ) throws {
+    let current = currentBytes.map { Data(CredentialDigest.hash(data: $0)) } ?? Data()
+    guard expected == current else {
+      throw CredentialError.credentialRevisionConflict(provider: provider, profile: profile)
     }
   }
 

@@ -10,6 +10,7 @@ public enum CredentialError: Error, LocalizedError, Sendable {
   case nativeFailed(status: Int32)
   case unknownProfile(provider: ProviderID, profile: String)
   case registrationChanged(provider: ProviderID, profile: String)
+  case credentialRevisionConflict(provider: ProviderID, profile: String)
   case profileBusy(provider: ProviderID, profile: String)
   case runtimeDomainConflict(provider: ProviderID, active: RuntimeDomain, requested: RuntimeDomain)
   case invalidMetadata(file: String)
@@ -36,6 +37,8 @@ public enum CredentialError: Error, LocalizedError, Sendable {
       "The requested \(provider.rawValue) profile is not registered."
     case .registrationChanged(let provider, _):
       "The \(provider.rawValue) registration changed. Refresh the profile list and try again."
+    case .credentialRevisionConflict(let provider, let profile):
+      "Credentials or auxiliary state changed for \(provider.rawValue)-\(profile). Read the current bytes before retrying."
     case .profileBusy(let provider, let profile):
       "Profile \(provider.rawValue)-\(profile) is already in use."
     case .runtimeDomainConflict(let provider, let active, let requested):

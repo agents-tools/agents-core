@@ -412,6 +412,90 @@ func runtimeAuxiliaryStateIsOptionalAndProviderBound(name: AuxiliaryProfileFile)
   }
 }
 
+private func raceRevisionCommits(
+  previous: Data, provider: ProviderID,
+  commit: @Sendable (Data, Data) throws -> Void
+) throws -> Data {
+  let digest = Data(CredentialDigest.hash(data: previous))
+  let committed = Mutex<[Data]>([])
+  DispatchQueue.concurrentPerform(iterations: 2) { index in
+    let update = Data("revision \(index)".utf8)
+    do {
+      try commit(update, digest)
+      committed.withLock { $0.append(update) }
+    } catch CredentialError.credentialRevisionConflict(let actual, "test") where actual == provider
+    {
+    } catch {
+      Issue.record("Unexpected conditional commit error: \(error)")
+    }
+  }
+  let winners = committed.withLock { $0 }
+  try #require(winners.count == 1)
+  return winners[0]
+}
+
+@Test(arguments: [CredentialStorageKind.file, .keychain])
+func runtimeConditionalCredentialCommitAllowsOnlyOneWriter(kind: CredentialStorageKind) throws {
+  let backend = MockKeychainBackend()
+  try withRuntimeFixture(keychain: backend) { operations, _ in
+    let provider: ProviderID = kind == .file ? .codex : .claude
+    let id = try registerRuntimeProfile(operations, provider: provider, profile: "test")
+    let initial = Data("before".utf8)
+    let account = try operations.paths.accountDirectory(provider: provider, profile: "test")
+    let config = ProviderID.claude.configurationDirectory(in: account)
+    let item = KeychainItem(
+      service: ProviderID.claudeKeychainService(for: config),
+      account: try AppPaths.current().username)
+    if kind == .keychain {
+      try FileManager.default.createDirectory(at: config, withIntermediateDirectories: false)
+      try AtomicFileStore().write(Data(), to: config.appendingPathComponent(".credentials.json"))
+      backend.seed("before", item)
+    } else {
+      try operations.commitRefreshedCredential(
+        initial, provider: provider, profile: "test", expectedPreviousDigest: Data())
+    }
+    let observed = try operations.readCredentialPayload(provider: provider, profile: "test")
+    #expect(observed.kind == kind)
+    let winner = try raceRevisionCommits(previous: observed.bytes, provider: provider) {
+      bytes, digest in
+      try operations.commitRefreshedCredential(
+        bytes, provider: provider, profile: "test", expectedRegistrationID: id,
+        expectedPreviousDigest: digest)
+    }
+    let persisted = try operations.readCredentialPayload(provider: provider, profile: "test")
+    #expect(persisted.kind == kind && persisted.bytes == winner)
+    if kind == .keychain {
+      #expect(backend.state.withLock { $0.writes } == [item])
+    }
+  }
+}
+
+@Test func runtimeConditionalAuxiliaryCommitDistinguishesAbsenceAndAllowsOnlyOneWriter() throws {
+  try withRuntimeFixture { operations, _ in
+    let id = try registerRuntimeProfile(operations, provider: .agy, profile: "test")
+    let name = AuxiliaryProfileFile.agyJetskiState
+    let emptyDigest = Data(CredentialDigest.hash(data: Data()))
+    do {
+      try operations.commitAuxiliaryState(
+        Data("stale".utf8), provider: .agy, profile: "test", name: name,
+        expectedPreviousDigest: emptyDigest)
+      Issue.record("A missing auxiliary file matched the digest of an empty file.")
+    } catch CredentialError.credentialRevisionConflict(.agy, "test") {}
+    #expect(try operations.readAuxiliaryState(provider: .agy, profile: "test", name: name) == nil)
+    try operations.commitAuxiliaryState(
+      Data(), provider: .agy, profile: "test", name: name, expectedPreviousDigest: Data())
+    let observed = try #require(
+      try operations.readAuxiliaryState(provider: .agy, profile: "test", name: name))
+    let winner = try raceRevisionCommits(previous: observed, provider: .agy) { bytes, digest in
+      try operations.commitAuxiliaryState(
+        bytes, provider: .agy, profile: "test", name: name, expectedRegistrationID: id,
+        expectedPreviousDigest: digest)
+    }
+    #expect(
+      try operations.readAuxiliaryState(provider: .agy, profile: "test", name: name) == winner)
+  }
+}
+
 @Test func profileFilesRejectExclusiveLoginAndAllowSharedRuntimeAccess() throws {
   try withRuntimeFixture { operations, _ in
     try registerRuntimeProfile(operations, provider: .claude, profile: "one")
