@@ -1,0 +1,69 @@
+import CPlatform
+import Foundation
+
+public enum RuntimeDomain: String, Codable, Equatable, Sendable {
+  case native
+  case container
+}
+
+public final class RuntimeSessionLease: Sendable {
+  public let provider: ProviderID
+  public let profile: String
+  public let registrationID: UUID
+  public let runtime: RuntimeDomain
+  public let accountDirectory: URL
+  private let lease: ProfileLease
+
+  init(
+    provider: ProviderID, profile: String, registrationID: UUID, runtime: RuntimeDomain,
+    accountDirectory: URL, lease: ProfileLease
+  ) {
+    self.provider = provider
+    self.profile = profile
+    self.registrationID = registrationID
+    self.runtime = runtime
+    self.accountDirectory = accountDirectory
+    self.lease = lease
+  }
+
+  public func release() {
+    try? lease.retireMarker()
+    lease.release()
+  }
+
+  deinit { release() }
+}
+
+extension CredentialOperations {
+  /// Keep the lease alive until the runtime exits and any credential refresh is committed.
+  public func borrowRuntimeSession(
+    provider: ProviderID, profile: String, runtime: RuntimeDomain,
+    expectedRegistrationID: UUID? = nil
+  ) throws -> RuntimeSessionLease {
+    try withCredentialLock {
+      var state = try readState()
+      var entry = try registeredProvider(
+        in: state, provider: provider, profile: profile,
+        expectedRegistrationID: expectedRegistrationID
+      )
+      let account = try paths.requireAccount(provider: provider, profile: profile)
+      _ = try CredentialPaths.pinAccount(account)
+      let now = clock.now()
+      entry.profiles[profile]?.lastUsedAt = now
+      state.providers[provider.rawValue] = entry
+      let lease = try leases.acquireShared(provider: provider, profile: profile, runtime: runtime)
+      let session = RuntimeSessionLease(
+        provider: provider, profile: profile,
+        registrationID: entry.profiles[profile]!.registrationID,
+        runtime: runtime, accountDirectory: account, lease: lease)
+      var identity = platform_process_identity()
+      let code = platform_process_identity_read(getpid(), &identity)
+      guard code == 0 else {
+        throw CredentialError.filesystem(operation: "identify the runtime lease owner", code: code)
+      }
+      try lease.register(identity: identity)
+      try writeState(&state, at: now)
+      return session
+    }
+  }
+}

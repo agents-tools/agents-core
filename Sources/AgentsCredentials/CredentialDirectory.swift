@@ -62,6 +62,18 @@ final class CredentialDirectory {
     return directory
   }
 
+  func createProviderContainer(_ name: String, privateOnly: Bool = false) throws
+    -> CredentialDirectory
+  {
+    if mkdirat(fd, name, 0o700) != 0, errno != EEXIST {
+      throw CredentialError.filesystem(operation: "create a provider directory", code: errno)
+    }
+    guard let directory = try providerContainer(name, privateOnly: privateOnly) else {
+      throw CredentialError.unsafeFilesystemItem
+    }
+    return directory
+  }
+
   func contains(_ other: CredentialDirectory) throws -> Bool {
     var contains = false
     guard platform_directory_contains(fd, other.fd, &contains) == 0 else {

@@ -84,6 +84,7 @@ public struct CredentialOperations: Sendable {
   let currentDirectory: String
   let runner: NativeRunner
   let authentication: AuthenticationEvidence
+  let keychain: (any KeychainBackend)?
   let files = AtomicFileStore()
   var leases: LeaseStore { LeaseStore(paths: paths) }
   var shims: ShimManager { ShimManager(paths: paths) }
@@ -102,13 +103,15 @@ public struct CredentialOperations: Sendable {
   init(
     paths: CredentialPaths, clock: any CredentialClock = SystemClock(),
     executablePath: String? = nil, environment: [String: String],
-    currentDirectory: String, authentication: AuthenticationEvidence
+    currentDirectory: String, authentication: AuthenticationEvidence,
+    keychain: (any KeychainBackend)? = CredentialOperations.liveKeychain
   ) {
     self.paths = paths
     self.clock = clock
     self.executablePath = executablePath
     self.currentDirectory = currentDirectory
     self.authentication = authentication
+    self.keychain = keychain
     runner = NativeRunner(environment: environment)
   }
 
@@ -153,7 +156,7 @@ public struct CredentialOperations: Sendable {
         try overlay.inspect().apply(reconciling: reconcile)
       } catch CredentialError.profileBusy where !inspection.needsSafetyCorrection {
         // A shared admission distinguishes an active peer from a mutator or legacy lease.
-        let lease = try leases.acquireShared(provider: provider, profile: profile)
+        let lease = try leases.acquireShared(provider: provider, profile: profile, runtime: .native)
         let current = try overlay.inspect()
         try current.validateAdmission(canCorrect: reconcile)
         if current.needsSafetyCorrection {
@@ -162,7 +165,7 @@ public struct CredentialOperations: Sendable {
         return lease
       }
     }
-    return try leases.acquireShared(provider: provider, profile: profile)
+    return try leases.acquireShared(provider: provider, profile: profile, runtime: .native)
   }
 
   @discardableResult
@@ -174,7 +177,7 @@ public struct CredentialOperations: Sendable {
       var state = try readState()
       try ensureSchemaV2OnDisk(&state)
       let lease = try leases.acquireExclusive(
-        provider: provider, profile: profile, launchesChild: true)
+        provider: provider, profile: profile, launchesChild: true, runtime: .native)
       let account = try paths.prepareAccount(provider: provider, profile: profile)
       let spec = try launchSpec(
         provider, account: account, command: command ?? provider.defaultLoginCommand)

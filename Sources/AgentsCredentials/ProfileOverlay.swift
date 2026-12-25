@@ -76,13 +76,7 @@ struct ProfileOverlay {
     }
 
     private func createContainer(_ name: String) throws -> CredentialDirectory {
-      let account = parents[""]!
-      if mkdirat(account.fd, name, 0o700) != 0, errno != EEXIST {
-        throw CredentialError.filesystem(operation: "create a provider directory", code: errno)
-      }
-      guard let directory = try account.providerContainer(name, privateOnly: name == ".agents")
-      else { throw CredentialError.unsafeFilesystemItem }
-      return directory
+      try parents[""]!.createProviderContainer(name, privateOnly: name == ".agents")
     }
 
     func apply(reconciling: Bool) throws {

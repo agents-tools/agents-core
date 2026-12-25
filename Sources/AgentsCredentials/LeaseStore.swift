@@ -36,7 +36,10 @@ struct LeaseInspection {
 }
 
 private struct LeaseEntry {
-  enum Kind { case primary, mutator, session, staging }
+  enum Kind {
+    case primary, mutator, session, staging
+    case runtime(RuntimeDomain, processMarker: String)
+  }
 
   let stem: String
   let provider: ProviderID
@@ -55,6 +58,11 @@ private struct LeaseEntry {
     switch (hidden, Array(parts.dropFirst())) {
     case (false, ["lock"]): kind = .primary
     case (false, ["mutator", "lease"]): kind = .mutator
+    case (false, let suffix)
+    where suffix.count == 3 && suffix[2] == "runtime"
+      && (suffix[0] == "mutator" || UUID(uuidString: String(suffix[0])) != nil):
+      guard let domain = RuntimeDomain(rawValue: String(suffix[1])) else { return nil }
+      kind = .runtime(domain, processMarker: "\(stem).\(suffix[0]).lease")
     case (false, let suffix)
     where suffix.count == 2 && suffix[1] == "lease"
       && UUID(uuidString: String(suffix[0])) != nil:
@@ -93,7 +101,7 @@ struct LeaseStore {
     }
     var count = 0
     for name in try names(in: directory) {
-      guard let entry = LeaseEntry(name), entry.stem == stem, entry.kind == .session else {
+      guard let entry = LeaseEntry(name), entry.stem == stem, case .session = entry.kind else {
         continue
       }
       if try isActive(at: directory, name: name) { count += 1 }
@@ -101,25 +109,44 @@ struct LeaseStore {
     return LeaseInspection(mode: count > 0 ? .shared : .idle, activeSessionCount: count)
   }
 
-  func acquireShared(provider: ProviderID, profile: String) throws -> ProfileLease {
-    try acquire(provider: provider, profile: profile, exclusive: false, launchesChild: true)
-  }
-
-  func acquireExclusive(provider: ProviderID, profile: String, launchesChild: Bool) throws
+  func acquireShared(provider: ProviderID, profile: String, runtime: RuntimeDomain? = nil) throws
     -> ProfileLease
   {
     try acquire(
-      provider: provider, profile: profile, exclusive: true, launchesChild: launchesChild)
+      provider: provider, profile: profile, exclusive: false, recordsProcess: true, runtime: runtime
+    )
+  }
+
+  func acquireExclusive(
+    provider: ProviderID, profile: String, launchesChild: Bool, runtime: RuntimeDomain? = nil
+  ) throws
+    -> ProfileLease
+  {
+    try acquire(
+      provider: provider, profile: profile, exclusive: true, recordsProcess: launchesChild,
+      runtime: runtime)
   }
 
   // The caller holds .cli.lock exclusively during admission.
   private func acquire(
-    provider: ProviderID, profile: String, exclusive: Bool, launchesChild: Bool
+    provider: ProviderID, profile: String, exclusive: Bool, recordsProcess: Bool,
+    runtime: RuntimeDomain?
   ) throws -> ProfileLease {
     let stem = try paths.leaseStem(provider: provider, profile: profile)
     let directory = try openDirectory()
     var transferred = false
     defer { if !transferred { close(directory) } }
+    if let runtime {
+      for name in try names(in: directory) {
+        guard let entry = LeaseEntry(name), entry.provider == provider,
+          case .runtime(let active, let processMarker) = entry.kind
+        else { continue }
+        if try sweep(at: directory, name: name, processMarker: processMarker), active != runtime {
+          throw CredentialError.runtimeDomainConflict(
+            provider: provider, active: active, requested: runtime)
+        }
+      }
+    }
     let busy = CredentialError.profileBusy(provider: provider, profile: profile)
     let flags = (exclusive ? O_RDWR : O_RDONLY) | O_CREAT
     guard
@@ -153,33 +180,44 @@ struct LeaseStore {
       case .staging:
         // A shared launch may already be preparing its marker outside .cli.lock.
         _ = try sweep(at: directory, name: name, staging: true)
-      case .primary, .mutator:
+      case .primary, .mutator, .runtime:
         break
       }
     }
 
     var marker: ProfileLease.Marker?
-    if launchesChild {
+    var reservation: ProfileLease.RuntimeReservation?
+    defer {
+      if !transferred, let marker { try? unlinkLease(at: directory, name: marker.staged) }
+    }
+    if recordsProcess {
       let session = UUID().uuidString
       let published = exclusive ? mutator : "\(stem).\(session).lease"
       let staged =
         exclusive ? ".\(stem).mutator.\(session).lease.tmp" : ".\(published).tmp"
-      marker = try stage(at: directory, staged: staged, published: published, busy: busy)
+      let lock = try reserve(at: directory, name: staged, busy: busy)
+      marker = ProfileLease.Marker(staged: staged, published: published, lock: lock)
+      if let runtime {
+        let name = "\(published.dropLast(".lease".count)).\(runtime.rawValue).runtime"
+        let lock = try reserve(at: directory, name: name, busy: busy)
+        reservation = ProfileLease.RuntimeReservation(name: name, lock: lock)
+      }
     }
     transferred = true
-    return ProfileLease(primary: primary, directory: directory, marker: marker)
+    return ProfileLease(
+      primary: primary, directory: directory, marker: marker, runtime: reservation)
   }
 
-  private func stage(at directory: Int32, staged: String, published: String, busy: CredentialError)
-    throws -> ProfileLease.Marker
+  private func reserve(at directory: Int32, name: String, busy: CredentialError)
+    throws -> LockHandle
   {
     let flags = O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC
-    let opened = openat(directory, staged, flags, mode_t(0o600))
+    let opened = openat(directory, name, flags, mode_t(0o600))
     guard opened >= 0 else {
       throw CredentialError.filesystem(operation: "stage a lease", code: errno)
     }
     var transferred = false
-    defer { if !transferred { unlinkat(directory, staged, 0) } }
+    defer { if !transferred { unlinkat(directory, name, 0) } }
     let fd = try FileLock.aboveStandardStreams(opened)
     guard let lock = try FileLock.lockDescriptor(fd, operation: LOCK_EX | LOCK_NB) else {
       throw busy
@@ -190,7 +228,7 @@ struct LeaseStore {
       }
     }
     transferred = true
-    return ProfileLease.Marker(staged: staged, published: published, lock: lock)
+    return lock
   }
 
   private func isActive(at directory: Int32, name: String) throws -> Bool {
@@ -206,7 +244,9 @@ struct LeaseStore {
   }
 
   // Returns whether the entry still reserves the profile or session.
-  private func sweep(at directory: Int32, name: String, staging: Bool = false) throws -> Bool {
+  private func sweep(
+    at directory: Int32, name: String, staging: Bool = false, processMarker: String? = nil
+  ) throws -> Bool {
     guard
       let fd = try FileLock.openDescriptor(
         at: directory, name: name, flags: O_RDWR, allowMissing: true)
@@ -215,7 +255,13 @@ struct LeaseStore {
       return true
     }
     defer { lock.release() }
-    if !staging, try LeaseMarker.active(readMarker(lock)) { return true }
+    if let processMarker {
+      // The reservation's name is stable during launch. After its flock is gone,
+      // the published profile marker is the authority for a surviving child.
+      if try isActive(at: directory, name: processMarker) { return true }
+    } else if !staging, try LeaseMarker.active(readMarker(lock)) {
+      return true
+    }
     try unlinkLease(at: directory, name: name)
     return false
   }
@@ -259,10 +305,12 @@ struct LeaseStore {
   }
 
   private func names(in directory: Int32) throws -> [String] {
-    let fd = fcntl(directory, F_DUPFD_CLOEXEC, STDERR_FILENO + 1)
-    guard fd >= 0 else {
-      throw CredentialError.filesystem(operation: "duplicate the leases directory", code: errno)
+    let opened = openat(directory, ".", CredentialDirectory.flags)
+    guard opened >= 0 else {
+      throw CredentialError.filesystem(
+        operation: "open a scan of the leases directory", code: errno)
     }
+    let fd = try FileLock.aboveStandardStreams(opened)
     guard let stream = fdopendir(fd) else {
       let code = errno
       close(fd)
@@ -313,15 +361,24 @@ final class ProfileLease: @unchecked Sendable {
     var isPublished = false
   }
 
+  struct RuntimeReservation {
+    let name: String
+    let lock: LockHandle
+  }
+
   private let primary: LockHandle
   private let mutex = NSLock()
   private var directory: Int32
   private var marker: Marker?
+  private var runtime: RuntimeReservation?
 
-  init(primary: LockHandle, directory: Int32, marker: Marker?) {
+  init(
+    primary: LockHandle, directory: Int32, marker: Marker?, runtime: RuntimeReservation?
+  ) {
     self.primary = primary
     self.directory = directory
     self.marker = marker
+    self.runtime = runtime
   }
 
   func register(identity: platform_process_identity) throws {
@@ -365,6 +422,7 @@ final class ProfileLease: @unchecked Sendable {
     defer {
       self.marker = nil
       marker.lock.release()
+      releaseRuntime(removing: true)
     }
     if marker.isPublished {
       let code = try marker.lock.withDescriptor { fd in ftruncate(fd, 0) == 0 ? 0 : errno }
@@ -381,6 +439,7 @@ final class ProfileLease: @unchecked Sendable {
     mutex.lock()
     defer { mutex.unlock() }
     guard directory >= 0 else { return }
+    releaseRuntime(removing: marker?.isPublished != true)
     if let marker {
       if !marker.isPublished { try? unlinkLease(at: directory, name: marker.staged) }
       marker.lock.release()
@@ -389,6 +448,13 @@ final class ProfileLease: @unchecked Sendable {
     close(directory)
     directory = -1
     primary.release()
+  }
+
+  private func releaseRuntime(removing: Bool) {
+    guard let runtime else { return }
+    if removing { try? unlinkLease(at: directory, name: runtime.name) }
+    runtime.lock.release()
+    self.runtime = nil
   }
 
   deinit { release() }

@@ -11,6 +11,7 @@ public enum CredentialError: Error, LocalizedError, Sendable {
   case unknownProfile(provider: ProviderID, profile: String)
   case registrationChanged(provider: ProviderID, profile: String)
   case profileBusy(provider: ProviderID, profile: String)
+  case runtimeDomainConflict(provider: ProviderID, active: RuntimeDomain, requested: RuntimeDomain)
   case invalidMetadata(file: String)
   case unsupportedSchema(file: String)
   case unsafeFilesystemItem
@@ -37,6 +38,8 @@ public enum CredentialError: Error, LocalizedError, Sendable {
       "The \(provider.rawValue) registration changed. Refresh the profile list and try again."
     case .profileBusy(let provider, let profile):
       "Profile \(provider.rawValue)-\(profile) is already in use."
+    case .runtimeDomainConflict(let provider, let active, let requested):
+      "Stop the active \(active.rawValue) \(provider.rawValue) sessions before starting a \(requested.rawValue) session. Concurrent writes across native macOS and Linux container kernels are unsafe for SQLite WAL."
     case .invalidMetadata(let file): "Invalid credential metadata in \(file)."
     case .unsupportedSchema(let file): "Unsupported schema version in \(file)."
     case .unsafeFilesystemItem:

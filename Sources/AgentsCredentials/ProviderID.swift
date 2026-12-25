@@ -80,6 +80,20 @@ public enum ProviderID: String, CaseIterable, Codable, Sendable {
     }
   }
 
+  public static func claudeKeychainService(for configurationDirectory: URL) -> String {
+    let suffix = CredentialDigest.hash(data: Data(configurationDirectory.path.utf8)).prefix(4)
+      .map { String(format: "%02x", $0) }.joined()
+    return "Claude Code-credentials-" + suffix
+  }
+
+  var authenticationFile: ProfileFile {
+    switch self {
+    case .agy: ProfileFile(".gemini/antigravity-cli/antigravity-oauth-token")
+    case .claude: ProfileFile(".claude/.credentials.json")
+    case .codex: ProfileFile(".codex/auth.json")
+    }
+  }
+
   public var defaultLoginCommand: [String] {
     switch self {
     case .agy: ["agy", "acp", "--login"]
