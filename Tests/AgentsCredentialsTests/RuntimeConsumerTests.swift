@@ -130,6 +130,63 @@ private func registerRuntimeProfile(
   }
 }
 
+@Test func runtimeWorkerKeepsOneLeaseAfterSupervisorExit() async throws {
+  let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+  defer { try? FileManager.default.removeItem(at: home) }
+  let operations = CredentialOperations(
+    paths: try CredentialPaths(realHome: home), environment: [:])
+  try registerRuntimeProfile(operations, provider: .codex, profile: "test")
+  let worker = try Process.run(URL(fileURLWithPath: "/bin/sleep"), arguments: ["15"])
+  defer {
+    if worker.isRunning { worker.terminate() }
+    worker.waitUntilExit()
+  }
+  let workerPID = worker.processIdentifier
+  try await #require(processExitsWith: .exitCode(42)) {
+    [home = home as URL, workerPID = workerPID as pid_t] in
+    let supervisor = CredentialOperations(
+      paths: try CredentialPaths(realHome: home), environment: [:])
+    let lease = try supervisor.borrowRuntimeSession(
+      provider: .codex, profile: "test", runtime: .container, ownerPID: workerPID)
+    withExtendedLifetime(lease) {
+      guard (try? supervisor.status().first?.activeSessionCount) == 1 else { _exit(1) }
+      _exit(42)
+    }
+  }
+
+  #expect(try operations.status().first?.activeSessionCount == 1)
+  do {
+    _ = try operations.borrowRuntimeSession(provider: .codex, profile: "test", runtime: .native)
+    Issue.record("Native admission ignored the surviving runtime worker.")
+  } catch CredentialError.runtimeDomainConflict(.codex, .container, .native) {}
+
+  worker.terminate()
+  worker.waitUntilExit()
+  #expect(try operations.status().first?.activeSessionCount == 0)
+  let lease = try operations.borrowRuntimeSession(
+    provider: .codex, profile: "test", runtime: .native)
+  lease.release()
+}
+
+@Test func invalidRuntimeOwnerLeavesProfileIdle() throws {
+  try withRuntimeFixture { operations, _ in
+    try registerRuntimeProfile(operations, provider: .codex, profile: "test")
+    let worker = try Process.run(URL(fileURLWithPath: "/usr/bin/true"), arguments: [])
+    worker.waitUntilExit()
+    for pid in [0, -1, worker.processIdentifier] {
+      do {
+        _ = try operations.borrowRuntimeSession(
+          provider: .codex, profile: "test", runtime: .container, ownerPID: pid)
+        Issue.record("Admission accepted an invalid runtime owner.")
+      } catch CredentialError.filesystem(operation: "identify the runtime lease owner", code: ESRCH)
+      {}
+    }
+    #expect(try operations.status().first?.activeSessionCount == 0)
+    #expect(try operations.readState().schemaVersion == 2)
+  }
+}
+
 @Test func oppositeRuntimeAdmissionsRaceForOneProvider() throws {
   try withRuntimeFixture { operations, _ in
     try registerRuntimeProfile(operations, provider: .codex, profile: "a")

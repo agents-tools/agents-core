@@ -36,9 +36,10 @@ public final class RuntimeSessionLease: Sendable {
 
 extension CredentialOperations {
   /// Keep the lease alive until the runtime exits and any credential refresh is committed.
+  /// Pass the worker PID when the lease holder supervises a separate local process.
   public func borrowRuntimeSession(
     provider: ProviderID, profile: String, runtime: RuntimeDomain,
-    expectedRegistrationID: UUID? = nil
+    expectedRegistrationID: UUID? = nil, ownerPID: pid_t? = nil
   ) throws -> RuntimeSessionLease {
     try withCredentialLock {
       var state = try readState()
@@ -59,10 +60,12 @@ extension CredentialOperations {
         provider: provider, profile: profile,
         registrationID: entry.profiles[profile]!.registrationID,
         runtime: runtime, accountDirectory: account, lease: lease)
+      let targetPID = ownerPID ?? getpid()
       var identity = platform_process_identity()
-      let code = platform_process_identity_read(getpid(), &identity)
-      guard code == 0 else {
-        throw CredentialError.filesystem(operation: "identify the runtime lease owner", code: code)
+      let code = targetPID > 0 ? platform_process_identity_read(targetPID, &identity) : ESRCH
+      guard code == 0, !identity.zombie else {
+        throw CredentialError.filesystem(
+          operation: "identify the runtime lease owner", code: code == 0 ? ESRCH : code)
       }
       try lease.register(identity: identity)
       if upgradesStore {
