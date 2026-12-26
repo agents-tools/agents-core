@@ -9,6 +9,40 @@ import Testing
 
 @Suite("Portable bundles", .functionalFileSystem)
 struct PortableBundleTests {
+  @Test func disposableCacheEvictionPreservesLinksAndImportedBundles() throws {
+    let linked = try UpdateFixture(source: .realGit)
+    try linked.install(mode: .link, agents: [.codex])
+    let skill = linked.target().appendingPathComponent("SKILL.md")
+    let linkedBytes = try Data(contentsOf: skill)
+    let linkAttributes = try FileManager.default.attributesOfItem(atPath: linked.target().path)
+    #expect(linkAttributes[.type] as? FileAttributeType == .typeSymbolicLink)
+    let deploymentHash = try FileHash.folderHash(linked.store.deploymentDirectory)
+
+    let publisher = try BundleFixture()
+    let bundle = try BundleOperations.inspect(publisher.export())
+    let consumer = try UpdateFixture(source: .empty)
+    let member = try #require(bundle.components.first { $0.kind == .skills })
+    let preview = try BundleOperations.previewImport(
+      bundle, selections: [.init(componentID: member.id, targets: [.codex])],
+      scope: .project, environment: consumer.environment)
+    _ = try BundleOperations.withPreparedImport(preview) { try $0.apply() }
+    let packagesHash = try FileHash.folderHash(consumer.store.packagesDirectory)
+    let importedBytes = try Data(contentsOf: consumer.target().appendingPathComponent("SKILL.md"))
+
+    for fixture in [linked, consumer] {
+      try FileManager.default.createDirectory(
+        at: fixture.store.cacheDirectory, withIntermediateDirectories: true)
+      try FileManager.default.removeItem(at: fixture.store.cacheDirectory)
+    }
+    try FileManager.default.removeItem(at: linked.repo)
+    try FileManager.default.removeItem(at: publisher.base.repo)
+    #expect(try Data(contentsOf: skill) == linkedBytes)
+    #expect(try FileHash.folderHash(linked.store.deploymentDirectory) == deploymentHash)
+    #expect(try FileHash.folderHash(consumer.store.packagesDirectory) == packagesHash)
+    #expect(
+      try Data(contentsOf: consumer.target().appendingPathComponent("SKILL.md")) == importedBytes)
+  }
+
   @Test func bundleOffersOnlyClientsThatCanRenderItsRemoteTransport() throws {
     let publisher = try UpdateFixture()
     try publisher.store.save(

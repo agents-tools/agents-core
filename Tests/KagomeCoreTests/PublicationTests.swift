@@ -446,7 +446,7 @@ struct PublicationTests {
     #expect(try FileSnapshot.read(at: fixture.root) == before)
   }
 
-  @Test(.functionalFileSystem, arguments: [Optional<Int>.none, .some(999)])
+  @Test(.functionalFileSystem, arguments: [Optional<Int>.none, .some(1), .some(999)])
   func oldJournalVersionRequiresItsWritingVersionWithoutMutation(_ version: Int?) throws {
     let fixture = try PublicationFixture(.fileReplace)
     // This is the unversioned Journal/Entry schema and scratch naming written by ed859e6.
