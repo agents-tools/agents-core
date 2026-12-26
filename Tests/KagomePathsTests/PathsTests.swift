@@ -84,21 +84,38 @@ func explicitOverridesFailClosed(_ name: String) {
 
 @Test func runtimeAndConfigLocksHaveIndependentLifetimes() throws {
   let home = URL(fileURLWithPath: "/home/test", isDirectory: true)
+  let base = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)", isDirectory: true)
+  try FileManager.default.createDirectory(
+    at: base, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+  defer { try? FileManager.default.removeItem(at: base) }
   let env = [
-    "XDG_RUNTIME_DIR": "/run/user/501", "KAGOME_DATA_HOME": "/storage/data",
+    "XDG_RUNTIME_DIR": base.path, "KAGOME_DATA_HOME": "/storage/data",
     "KAGOME_CREDENTIALS_DIR": "/protected/accounts",
   ]
   let paths = try KagomePaths(homeDirectory: home, environment: env)
   #expect(paths.report["runtime"]?.source == .xdgEnv)
-  #expect(paths.runtimeDirectory.path == "/run/user/501/kagome/kago")
+  #expect(paths.runtimeDirectory.path == base.appendingPathComponent("kagome/kago").path)
+  #expect(try FileManager.default.contentsOfDirectory(atPath: base.path).isEmpty)
+  try paths.prepareRuntimeDirectory()
   #expect(paths.credentialsDirectory.path == "/protected/accounts")
   #expect(paths.binDirectory.path == "/storage/data/bin")
   #expect(paths.kagoConfigLockURL.deletingLastPathComponent().path == paths.configDirectory.path)
   #expect(paths.shimsLockURL.deletingLastPathComponent().path == paths.stateDirectory.path)
   #expect(paths.report["deployed"]?.source == .explicitOverride)
   #expect(paths.report["app"]?.source == .default)
-  for invalid in ["", "relative"] {
+  let alias = base.appendingPathComponent("alias")
+  try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: base)
+  let missing = base.appendingPathComponent("missing")
+  for invalid in ["", "relative", "/tmp", missing.path, alias.path, alias.path + "/kagome"] {
     let ignored = try KagomePaths(homeDirectory: home, environment: ["XDG_RUNTIME_DIR": invalid])
     #expect(ignored.report["runtime"]?.source == .default)
+  }
+  #expect(!FileManager.default.fileExists(atPath: missing.path))
+  let explicit = try KagomePaths(
+    homeDirectory: home,
+    environment: ["KAGO_RUNTIME_DIR": alias.path, "XDG_RUNTIME_DIR": base.path])
+  #expect(explicit.report["runtime"]?.source == .explicitOverride)
+  #expect(throws: KagomePathError.invalid("KAGO_RUNTIME_DIR")) {
+    try explicit.prepareRuntimeDirectory()
   }
 }

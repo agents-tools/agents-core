@@ -1,3 +1,4 @@
+import CPlatform
 import Foundation
 
 /// Scope-owned state locations. The journal and permanent lock share one durable state root.
@@ -39,9 +40,11 @@ public struct StateStore: Sendable {
   package func physical(_ url: URL) -> URL {
     let base = scope == .project ? environment.projectDirectory : environment.homeDirectory
     guard url.path == base.path || url.path.hasPrefix(base.path + "/") else {
-      return URL(
-        fileURLWithPath: KagomePaths.canonicalProspectivePath(url),
-        isDirectory: url.hasDirectoryPath)
+      // Leave every user-controlled component for DirectoryHandle's no-follow walk.
+      guard let first = url.pathComponents.dropFirst().first, platform_system_alias(first) else {
+        return url
+      }
+      return URL(fileURLWithPath: "/private" + url.path, isDirectory: url.hasDirectoryPath)
     }
     let root = base.resolvingSymlinksInPath()
     return url.path == base.path

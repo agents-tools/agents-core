@@ -7,6 +7,49 @@ import Testing
 
 @Suite(.functionalFileSystem)
 struct SplitRootTests {
+  @Test func rejectsRelocatedStateSymlinksBeforeCreatingTheScopeLock() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let checkout = root.appendingPathComponent("checkout")
+    let alias = root.appendingPathComponent("alias")
+    try FileManager.default.createDirectory(at: checkout, withIntermediateDirectories: false)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: checkout)
+    for location in [alias, alias.appendingPathComponent("nested")] {
+      let environment = RuntimeEnvironment(
+        projectDirectory: root.appendingPathComponent("project"),
+        homeDirectory: root.appendingPathComponent("home"),
+        environment: ["KAGOME_STATE_HOME": location.path])
+      _ = try environment.resolvedPaths()
+      let store = StateStore(scope: .user, environment: environment)
+      #expect(throws: CoreError.self) { try store.withLock {} }
+      #expect(
+        !FileManager.default.fileExists(atPath: checkout.appendingPathComponent("scope.lock").path))
+      #expect(try FileManager.default.contentsOfDirectory(atPath: checkout.path).isEmpty)
+    }
+  }
+
+  @Test func missingProjectRootsRespectVolumeCaseSensitivity() throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent("checkout")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: false)
+    let sensitive = try? project.resourceValues(forKeys: [
+      .volumeSupportsCaseSensitiveNamesKey
+    ]).volumeSupportsCaseSensitiveNames
+    let cache = project.appendingPathComponent(".AGENTS/.FACET/DEPLOYED")
+    let environment = RuntimeEnvironment(
+      projectDirectory: project, homeDirectory: root.appendingPathComponent("home"),
+      environment: ["KAGOME_CACHE_HOME": cache.path])
+    if sensitive == false {
+      #expect(throws: KagomePathError.overlap("cache", "project")) {
+        try environment.resolvedPaths()
+      }
+    } else {
+      #expect(try environment.resolvedPaths().cacheDirectory.path == cache.path)
+    }
+    #expect(try FileManager.default.contentsOfDirectory(atPath: project.path).isEmpty)
+  }
+
   @Test(arguments: [InstallScope.user, .project])
   func rejectsUserRootsOverlappingProjectStorage(_ scope: InstallScope) throws {
     let root = try temporaryDirectory()

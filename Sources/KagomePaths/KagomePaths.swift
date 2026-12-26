@@ -121,7 +121,11 @@ public final class KagomePaths: Sendable {
       "app", (appHomeDirectory ?? home).appendingPathComponent(Self.appControlPath), .default)
     let runtime = explicit("KAGO_RUNTIME_DIR")
     var xdg = runtime == nil ? ambient("XDG_RUNTIME_DIR") : nil
-    if let base = xdg, !Self.validRuntime(base.appendingPathComponent("kagome/kago")) {
+    if let base = xdg,
+      env["XDG_RUNTIME_DIR"]?.split(separator: "/").contains("..") == true
+        || !Self.validRuntime(base.appendingPathComponent("kagome/kago"))
+        || (try? Self.walkRuntimeDirectory(base, xdgBase: base, isDefault: false)) == nil
+    {
       xdg = nil
     }
     xdgRuntime = xdg
@@ -171,15 +175,26 @@ public final class KagomePaths: Sendable {
 
   /// Resolve the longest existing prefix, including aliases above missing leaves.
   public static func canonicalProspectivePath(_ url: URL) -> String {
+    canonicalProspectivePath(url, foldingMissingNames: false)
+  }
+
+  private static func canonicalProspectivePath(_ url: URL, foldingMissingNames: Bool) -> String {
     var ancestor = url.standardizedFileURL
     var suffix = [String]()
     while true {
       if let pointer = realpath(ancestor.path, nil) {
         defer { free(pointer) }
         let base = String(cString: pointer)
-        return (base == "/" ? "" : base)
-          + (suffix.isEmpty
-            ? (base == "/" ? "/" : "") : "/" + suffix.reversed().joined(separator: "/"))
+        guard !suffix.isEmpty else { return base }
+        var relative = suffix.reversed().joined(separator: "/")
+        if foldingMissingNames {
+          let existing = URL(fileURLWithPath: base, isDirectory: true)
+          let sensitive = try? existing.resourceValues(forKeys: [
+            .volumeSupportsCaseSensitiveNamesKey
+          ]).volumeSupportsCaseSensitiveNames
+          if sensitive == false { relative = relative.lowercased() }
+        }
+        return (base == "/" ? "" : base) + "/" + relative
       }
       if ancestor.path == "/" { return url.path }
       suffix.append(ancestor.lastPathComponent)
@@ -201,6 +216,9 @@ public final class KagomePaths: Sendable {
     func overlap(_ a: String, _ b: String) -> Bool {
       a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
     }
+    func comparisonPath(_ url: URL) -> String {
+      Self.canonicalProspectivePath(url, foldingMissingNames: true)
+    }
     let roles = [
       "config", "state", "cache", "data", "authored", "runtime", "credentials", "app", "deployed",
       "packages", "bin",
@@ -208,7 +226,7 @@ public final class KagomePaths: Sendable {
     var paths: [(String, String, String)] = []
     for role in roles {
       let url = report[role]!.url
-      let path = Self.canonicalProspectivePath(url)
+      let path = comparisonPath(url)
       for (other, prior, lexical) in paths {
         if other == "data", ["credentials", "app", "deployed", "packages", "bin"].contains(role),
           path.hasPrefix(prior + "/"), url.path.hasPrefix(lexical + "/")
@@ -231,13 +249,13 @@ public final class KagomePaths: Sendable {
     paths.removeAll { $0.0 == "authored" }
     for role in ["recovery", "git", "http", "bundles"] {
       let url = report[role]!.url
-      paths.append((role, Self.canonicalProspectivePath(url), url.path))
+      paths.append((role, comparisonPath(url), url.path))
     }
     let projectRoots =
       [projectStateDirectory]
       + ["deployed", "packages", "cache"].map { projectStateDirectory.appendingPathComponent($0) }
     for root in projectRoots {
-      let canonical = Self.canonicalProspectivePath(root)
+      let canonical = comparisonPath(root)
       for (role, path, lexical) in paths
       where overlap(path, canonical) || overlap(lexical, root.path) {
         throw KagomePathError.overlap(role, "project")
@@ -247,10 +265,18 @@ public final class KagomePaths: Sendable {
 
   public func prepareRuntimeDirectory() throws {
     try validate()
+    try Self.walkRuntimeDirectory(
+      runtimeDirectory, xdgBase: xdgRuntime, isDefault: report["runtime"]?.source == .default)
+  }
+
+  /// The XDG base must already exist. Only descendants may be created.
+  private static func walkRuntimeDirectory(_ directory: URL, xdgBase: URL?, isDefault: Bool) throws
+  {
+    let parts = directory.pathComponents.dropFirst()
+    guard !parts.isEmpty else { throw KagomePathError.invalid("KAGO_RUNTIME_DIR") }
+    let privateDepth = xdgBase?.pathComponents.count ?? parts.count + 1
     var fd = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     defer { if fd >= 0 { close(fd) } }
-    let parts = runtimeDirectory.pathComponents.dropFirst()
-    let privateDepth = xdgRuntime?.pathComponents.count ?? parts.count + 1
     for (index, name) in parts.enumerated() {
       #if os(macOS)
         if index == 0 && ["tmp", "var", "etc"].contains(name) {
@@ -262,7 +288,7 @@ public final class KagomePaths: Sendable {
       let flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC
       var next = openat(fd, name, flags)
       var created = false
-      if next < 0 && errno == ENOENT && (xdgRuntime == nil || index + 2 > privateDepth) {
+      if next < 0 && errno == ENOENT && (xdgBase == nil || index + 2 > privateDepth) {
         guard mkdirat(fd, name, 0o700) == 0 || errno == EEXIST else {
           throw KagomePathError.invalid("KAGO_RUNTIME_DIR")
         }
@@ -276,7 +302,7 @@ public final class KagomePaths: Sendable {
         throw KagomePathError.invalid("KAGO_RUNTIME_DIR")
       }
       if created || index + 2 >= privateDepth
-        || (report["runtime"]?.source == .default && index + 1 == parts.count - 1)
+        || (isDefault && index + 1 == parts.count - 1)
       {
         guard info.st_uid == geteuid(), info.st_mode & 0o777 == 0o700 else {
           throw KagomePathError.invalid("KAGO_RUNTIME_DIR")
