@@ -270,6 +270,8 @@ def main():
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
     schema = json.loads((ROOT / 'Sources/KagomeManifest/Resources/facet.schema.json').read_text())
+    schema['$id'] = 'https://kagome-sh.github.io/spec/v0.1/facet.schema.json'
+    schema['title'] = 'Facet declaration'
     plugin_shapes(schema)
     text, help_text = compile_schema(schema)
     text = subprocess.run(['xcrun', 'swift-format', 'format', '--configuration', str(ROOT / '.swift-format')],

@@ -325,7 +325,7 @@ let completion = UpdateOperations.perform(request, environment: environment,
 
 The closure runs on one thread and must not await. A UI may await the completed
 operation's result, refresh a changed candidate and reprepare for confirmation.
-Agents CLI restores the full scope once with `UpdateOperations.restore`; domain
+Facet CLI restores the full scope once with `UpdateOperations.restore`; domain
 consumers continue using their restricted lifecycle methods.
 
 `CombinedUpdateReport.readLocations`, discovery and scope inspection expose durable

@@ -76,7 +76,8 @@ Both flags default to false.
 
 ## Diagnostics and editing
 
-Use an owner-controlled home and `.agents` directory. The profile must be
+Keep `remotes.yaml` in an owner-controlled config directory. The default path is
+`~/.config/kagome/remotes.yaml`. The profile must be
 a regular file owned by the current user, with one link and without external
 write or control access. The editor saves new content with mode `0600`.
 Unsafe locations and malformed profiles fail closed. A malformed profile

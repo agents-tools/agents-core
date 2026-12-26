@@ -97,8 +97,8 @@
   ],
   "additionalProperties": false,
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agents.tools/schemas/agents-1.json",
-  "title": "Agents declaration",
+  "$id": "https://kagome-sh.github.io/spec/v0.1/facet.schema.json",
+  "title": "Facet declaration",
   "description": "Version 1 declaration of symbolic sources, components and groups. Parsing validates supplied YAML without resolving sources, reading referenced resources or running programs. Unknown fixed fields and null optional fields are errors; omitted collections are empty unless a field says otherwise. Core diagnostics also enforce YAML scalar kinds, numeric identity and domain relationships that general JSON Schema cannot express.",
   "$defs": {
     "lifecycle": {
