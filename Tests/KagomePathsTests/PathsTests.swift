@@ -20,15 +20,15 @@ import Testing
 }
 
 @Test func defaultsAndOverrides() throws {
-  let home = URL(fileURLWithPath: "/home/test")
+  let home = URL(fileURLWithPath: "/kagome-test-home")
   let paths = try KagomePaths(
     homeDirectory: home,
     environment: [
       "XDG_CONFIG_HOME": "relative", "XDG_DATA_HOME": "", "XDG_STATE_HOME": "/state",
       "KAGOME_CACHE_HOME": "/cache",
     ])
-  #expect(paths.configDirectory.path == "/home/test/.config/kagome")
-  #expect(paths.dataDirectory.path == "/home/test/.local/share/kagome")
+  #expect(paths.configDirectory.path == "/kagome-test-home/.config/kagome")
+  #expect(paths.dataDirectory.path == "/kagome-test-home/.local/share/kagome")
   #expect(paths.stateDirectory.path == "/state/kagome")
   #expect(paths.cacheDirectory.path == "/cache")
   #expect(paths.report["cache"]?.source == .explicitOverride)
@@ -43,7 +43,8 @@ import Testing
 func explicitOverridesFailClosed(_ name: String) {
   for value in ["", "relative", "/tmp/../other", "/tmp/a\0b", "/"] {
     #expect(throws: KagomePathError.invalid(name)) {
-      try KagomePaths(homeDirectory: URL(fileURLWithPath: "/home/test"), environment: [name: value])
+      try KagomePaths(
+        homeDirectory: URL(fileURLWithPath: "/kagome-test-home"), environment: [name: value])
     }
   }
 }
@@ -83,7 +84,7 @@ func explicitOverridesFailClosed(_ name: String) {
 }
 
 @Test func runtimeAndConfigLocksHaveIndependentLifetimes() throws {
-  let home = URL(fileURLWithPath: "/home/test", isDirectory: true)
+  let home = URL(fileURLWithPath: "/kagome-test-home", isDirectory: true)
   let base = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)", isDirectory: true)
   try FileManager.default.createDirectory(
     at: base, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])

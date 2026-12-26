@@ -127,7 +127,7 @@ struct StateModelTests {
   @Test func sourceIDsIncludeProviderAndRejectDuplicateAliases() throws {
     let environment = RuntimeEnvironment(
       projectDirectory: URL(fileURLWithPath: "/project"),
-      homeDirectory: URL(fileURLWithPath: "/home/test"),
+      homeDirectory: URL(fileURLWithPath: "/kagome-test-home"),
       environment: ["XDG_STATE_HOME": "/elsewhere"])
     let first = SourceDeclaration(kind: .git, location: "https://user@GitHub.com/owner/repo.git")
     let second = SourceDeclaration(kind: .git, location: "git@github.com:owner/repo")
@@ -140,13 +140,13 @@ struct StateModelTests {
         environment: environment) == "example.com:2222/a/b")
     #expect(
       try SourceDeclaration(kind: .local, location: "~/rules").identity(environment: environment)
-        == "local:/home/test/rules")
+        == "local:/kagome-test-home/rules")
     #expect(
       try SourceDeclaration(kind: .wellKnown, location: "https://example.com").identity(
         environment: environment) == "https://example.com")
     #expect(
       StateStore(scope: .user, environment: environment).resolvedURL.path
-        == "/home/test/.config/kagome/facet.lock")
+        == "/kagome-test-home/.config/kagome/facet.lock")
   }
 }
 

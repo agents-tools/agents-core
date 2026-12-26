@@ -23,8 +23,9 @@ struct SourceParserTests {
         == "https://example.com")
     #expect(
       try SourceParser.identity(
-        for: SourceParser.parse("~/rules", homeDirectory: URL(fileURLWithPath: "/home/test")))
-        == "local:/home/test/rules")
+        for: SourceParser.parse("~/rules", homeDirectory: URL(fileURLWithPath: "/kagome-test-home"))
+      )
+        == "local:/kagome-test-home/rules")
   }
 
   @Test func parsesHostedSearchRoots() throws {

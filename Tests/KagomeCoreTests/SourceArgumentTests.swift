@@ -7,7 +7,8 @@ import Testing
 struct SourceArgumentTests {
   private let environment = RuntimeEnvironment(
     projectDirectory: URL(fileURLWithPath: "/project"),
-    homeDirectory: URL(fileURLWithPath: "/home/test"), environment: [:], sourceAccess: .init())
+    homeDirectory: URL(fileURLWithPath: "/kagome-test-home"), environment: [:],
+    sourceAccess: .init())
 
   @Test(
     arguments: zip(
