@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Fixed input formats grounded in upstream source revisions or producer documentation.
 package enum SourceImportProfile: String, Sendable {

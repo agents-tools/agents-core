@@ -8,7 +8,7 @@ and identity casing behavior in the [APM policy reference][apm-policy].
 ## Policy inputs
 
 `SourcePolicyOperations.policyURL` identifies the optional user and project
-files (`~/.agents/source-policy.yaml` and `.agent/source-policy.yaml`). A trusted
+files (`~/.config/kagome/policy.yaml` and `.agents/policy.yaml`). A trusted
 CLI or App configuration can set `RuntimeEnvironment.organizationSourcePolicyURL`
 to an explicitly managed local policy file. A project install evaluates all
 configured layers. A user install evaluates the user and explicit organization

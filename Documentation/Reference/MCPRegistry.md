@@ -1,6 +1,6 @@
 # Install an MCP server from a registry
 
-The `AgentsUpdates` registry API reads the public MCP Registry or a configured
+The `KagomeUpdates` registry API reads the public MCP Registry or a configured
 v0.1 subregistry. A consumer can browse pages, inspect a specific version, choose
 one of its remote or package configurations, and preview a managed server in a
 project or user scope.
@@ -8,8 +8,8 @@ project or user scope.
 ## Find a version
 
 ```swift
-import AgentsCore
-import AgentsUpdates
+import KagomeCore
+import KagomeUpdates
 import Foundation
 
 let registry = MCPRegistry.official

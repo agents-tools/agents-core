@@ -59,7 +59,7 @@ class SchemaCompilerTests(unittest.TestCase):
 
     def test_host_plugin_recipients_are_required_and_bounded_by_selector(self):
         schema = json.loads((Path(__file__).parents[1] /
-                             'Sources/AgentsManifest/Resources/agents.schema.json').read_text())
+                             'Sources/KagomeManifest/Resources/facet.schema.json').read_text())
         marketplace = schema['$defs']['component_pluginID']
         bundle = schema['$defs']['component_pluginBundle']
         self.assertIn('agents', marketplace['required'])

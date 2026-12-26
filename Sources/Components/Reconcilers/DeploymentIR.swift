@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 import NativeDocuments
 
 package struct AggregatedChange {

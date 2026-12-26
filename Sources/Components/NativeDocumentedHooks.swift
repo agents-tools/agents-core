@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Native event names retain the client's own stdin/stdout contract, not portable event aliases.
 enum NativeDocumentedHooks {

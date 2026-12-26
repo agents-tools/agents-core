@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// Borrowed producer coordinates for host inventory, valid inside the linker's read session.

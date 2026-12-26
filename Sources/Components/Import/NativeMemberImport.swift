@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 import NativeDocuments
 
 /// Native file bodies share the package-owned bounded YAML/TOML readers.

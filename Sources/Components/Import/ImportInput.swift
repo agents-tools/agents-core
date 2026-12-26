@@ -1,6 +1,6 @@
-import AgentsCore
 import CoreFoundation
 import Foundation
+import KagomeCore
 
 /// Strict JSON admission reuses Core's duplicate-key and grammar checks before Foundation decoding.
 /// An array envelope keeps ledger-specific top-level content decoding out of producer documents.

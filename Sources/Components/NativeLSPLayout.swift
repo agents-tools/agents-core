@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 enum NativeLSPLayout {
   static let openCodeNativeFields: [String: MCPNativeField] = [

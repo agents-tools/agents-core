@@ -1,8 +1,8 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
-/// Markdown delimiters select YAML bytes; YAML syntax and scalar admission remain in AgentsManifest.
+/// Markdown delimiters select YAML bytes; YAML syntax and scalar admission remain in KagomeManifest.
 /// Padding the opening delimiter preserves original UTF-8 offsets and line numbers.
 enum ImportFrontmatter {
   static func inspect(

@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// The App and CLI share a JSON format and customization directories.
 enum AntigravityAdapter {

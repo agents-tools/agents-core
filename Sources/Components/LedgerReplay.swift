@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 /// Borrowed trees are valid only inside the replay closure. Shared-file values are intentions;
 /// physical ownership, secret binding and publication remain with the applying operation.

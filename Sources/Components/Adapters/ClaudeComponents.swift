@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 extension ClaudeAdapter {
   static func components(_ lowering: LockedLowering, _ input: ComponentRenderInput) throws

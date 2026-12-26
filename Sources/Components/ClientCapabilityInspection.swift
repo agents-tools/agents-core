@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Describes registry evidence only; field, resource and integration admission belongs to preview.
 package struct ClientCapabilityEvidence {

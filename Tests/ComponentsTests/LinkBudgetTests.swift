@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 import StateTestSupport
 import Testing
 
@@ -112,7 +112,7 @@ struct LinkBudgetTests {
     let fixture = try LinkFixture()
     let producer = fixture.root.appendingPathComponent("producer")
     try fixture.write(
-      String(repeating: " ", count: 2_097_153), to: ".agent/agents.yaml", base: producer)
+      String(repeating: " ", count: 2_097_153), to: "facet.yaml", base: producer)
     do {
       _ = try fixture.link(
         "version: 1\nsources: {\"p\": {\"path\": \"\(producer.path)\"}}\nuses: [{\"source\": \"p\", \"group\": \"g\"}]\n"
@@ -239,7 +239,7 @@ extension LinkBudgetTests {
         "version: 1\nexports: [\"g\"]\ngroups: {\"g\": {}}\n")
       try fixture.write(
         text + "#" + String(repeating: "x", count: 120 - text.utf8.count - 1),
-        to: ".agent/agents.yaml", base: producer)
+        to: "facet.yaml", base: producer)
       sources.append("\"p\(index)\": {\"path\": \"\(producer.path)\"}")
       uses.append("{group: g, source: p\(index)}")
     }

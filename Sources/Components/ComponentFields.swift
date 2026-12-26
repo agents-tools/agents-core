@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 extension ComponentDeclaration {
   package var name: String? {

@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 import StateTestSupport
 import Testing
 
@@ -164,7 +164,7 @@ struct ArtifactLinkingTests {
   func retainedAllMembersBelongToTheirRecordedIndexes(_ scope: InstallScope) throws {
     let fixture = try LinkFixture()
     let store = StateStore(scope: scope, environment: fixture.environment)
-    let packageRoot = scope == .project ? fixture.project : store.directory
+    let packageRoot = scope == .project ? fixture.project : store.configDirectory
     let webA = fixture.root.appendingPathComponent("web-a")
     let webB = fixture.root.appendingPathComponent("web-b")
     for web in [webA, webB] {
@@ -195,7 +195,7 @@ struct ArtifactLinkingTests {
           graph, session: session,
           locations: .init(sources: [
             "local:" + packageRoot.path: .init(
-              kind: .registered, root: scope == .project ? "project" : "state", path: ".")
+              kind: .registered, root: scope == .project ? "project" : "config", path: ".")
           ]), limits: .standard)
       }
     }

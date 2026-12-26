@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 /// Links symbolic declarations to exact, ordered contributions. The caller owns the read lock
 /// and consumes borrowed resources inside `withLinkedComponents`; no state is published here.
@@ -210,7 +210,9 @@ final class Linking {
     if let authored = source.location {
       location = try authored.resolve(roots: [
         "project": store.environment.projectDirectory, "home": store.environment.homeDirectory,
-        "state": store.directory,
+        "config": store.configDirectory, "state": store.stateDirectory,
+        "deployment": store.deploymentDirectory,
+        "packages": store.packagesDirectory,
       ]).path
     } else if let transport = source.transport {
       location = transport
@@ -259,7 +261,7 @@ final class Linking {
       ?? ManifestProjection.declaration(
         of: document, environment: store.environment)
     let packageRoot =
-      store.scope == .user ? store.directory : store.environment.projectDirectory
+      store.scope == .user ? store.configDirectory : store.environment.projectDirectory
     let root = try SourceSnapshot(
       snapshot: SourceSnapshotID(
         source: "local:" + packageRoot.path,
@@ -271,7 +273,7 @@ final class Linking {
     session.register(root)
     let context = LinkingDocument(
       declaration: declaration, document: document, view: root,
-      manifestPath: store.scope == .user ? "agents.yaml" : ".agent/agents.yaml",
+      manifestPath: "facet.yaml",
       producer: false)
     try budget.manifest(root.snapshot, path: context.manifestPath, bytes: document.bytes.count)
     guard let result = try search(root: context, choices: pins) else {
@@ -519,7 +521,7 @@ final class Linking {
     if let existing = documents[key] { return existing }
     let root = try view.directory(requiringContents: false)
     let file = root.appendingPathComponent(
-      root.lastPathComponent == ".agent" ? "agents.yaml" : ".agent/agents.yaml")
+      "facet.yaml")
     let relative = try view.relativePath(file)
     let handle = try FileHandle(forReadingFrom: view.resource(relative))
     defer { try? handle.close() }

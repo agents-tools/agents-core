@@ -18,7 +18,7 @@ current CLI reference. Any future surface must be designed from the repository's
 own dependency model:
 
 - `add <source>` mutates project skill dependencies.
-- `install` materializes `.agent/skills.resolved`.
+- `install` materializes `facet.lock`.
 - `list <source>` inspects a known source.
 - hosted source-index discovery, if added, must remain separate from resolved
   state mutation until the user chooses a concrete source.
@@ -27,7 +27,7 @@ own dependency model:
 
 A future source-index feature should return candidate skill sources with enough
 metadata for a caller to decide whether to run `skill add <source>`. It should
-not install, update, or alter `.agent/skills.resolved` by itself.
+not install, update, or alter `facet.lock` by itself.
 
 Open design questions:
 

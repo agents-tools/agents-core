@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// The documented MCP shape is shared by IDE/CLI; surface acceptance remains separate.
 enum CursorAdapter {

@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Version 1 stores regional intentions, references and exact resource identities. Its renderer
 /// does not choose a route, expand a binding or turn temporary replay trees into native paths.

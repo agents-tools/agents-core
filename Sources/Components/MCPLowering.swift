@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// Slots are relative to one server value, never to an arbitrary physical document.

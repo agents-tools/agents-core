@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 package enum NativePromptAudit {

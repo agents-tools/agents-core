@@ -1,6 +1,6 @@
-import AgentsCore
 import Components
 import Foundation
+import KagomeCore
 import StateTestSupport
 import Testing
 
@@ -79,7 +79,6 @@ struct LinkingReviewRegressionTests {
           components: [\(skill) \(instruction)]
           groups: {empty: {}}
           \(uses)
-          watch: []
           """
 
       }

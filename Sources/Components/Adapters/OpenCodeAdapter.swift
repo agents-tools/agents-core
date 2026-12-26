@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// OpenCode 2 remote is Streamable HTTP. protocol selects MCP negotiation, not transport.
 enum OpenCodeAdapter {

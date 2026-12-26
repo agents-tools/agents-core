@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 extension GeminiAdapter {
   static func components(_ lowering: LockedLowering, _ input: ComponentRenderInput) throws

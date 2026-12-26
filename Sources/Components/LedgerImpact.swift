@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 extension LedgerComponent {
   fileprivate var isHostPlugin: Bool {

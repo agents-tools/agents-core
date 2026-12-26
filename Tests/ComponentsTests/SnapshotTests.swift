@@ -1,8 +1,8 @@
-import AgentsCore
-import AgentsManifest
-import AgentsSkills
 import Components
 import Foundation
+import KagomeCore
+import KagomeManifest
+import KagomeSkills
 import StateTestSupport
 import Testing
 
@@ -81,13 +81,13 @@ struct SnapshotTests {
       #expect(error.exitCode != 0)
       #expect(error.stderr.contains("fatal:"))
       #expect(
-        error.context.map(\.document.rawValue) == ["consumer/agents.yaml", "consumer/agents.yaml"])
+        error.context.map(\.document.rawValue) == ["consumer/facet.yaml", "consumer/facet.yaml"])
       #expect(error.context.map(\.line) == [7, 6])
       #expect(error.context.allSatisfy { $0.start < $0.end && $0.column > 0 })
       #expect(!error.description.contains(fixture.store.cacheDirectory.path))
       #expect(!error.description.contains(".staging-"))
       #expect(!error.description.contains("agents-linking-"))
-      #expect(error.description.contains("consumer/agents.yaml:6:"))
+      #expect(error.description.contains("consumer/facet.yaml:6:"))
     } catch {
       Issue.record("Git failure lost its type: \(type(of: error))")
     }
@@ -403,7 +403,7 @@ extension SnapshotTests {
       kind: .local, location: repository.path, requirement: .revision(pin))
     let cache = SourceCache(store: fixture.store)
     _ = try cache.resolve(source)
-    let locks = fixture.store.cacheDirectory.appendingPathComponent("locks")
+    let locks = fixture.store.cacheDirectory.appendingPathComponent("git/locks")
     for lock in try FileManager.default.contentsOfDirectory(
       at: locks, includingPropertiesForKeys: nil)
     {

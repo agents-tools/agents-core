@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsUpdates
 import Foundation
+import KagomeCore
+import KagomeUpdates
 
 func sourceArchiveProbe(
   root: URL, input: URL, checkpoint: @escaping (String) throws -> Void

@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 enum AntigravityRule {
   static let byteLimit = 24_000
@@ -142,7 +142,7 @@ enum AntigravityRule {
   }
 
   static func legacyLeaf(path: String) -> String? {
-    guard path.hasPrefix(".agent/instructions/") else { return nil }
+    guard path.hasPrefix(".agents/instructions/") else { return nil }
     let name = "memex-" + (path as NSString).lastPathComponent
     return InstructionLocations.Rule.antigravity.isLeaf(name, legacy: true) ? name : nil
   }

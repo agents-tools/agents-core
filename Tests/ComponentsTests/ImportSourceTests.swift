@@ -1,6 +1,6 @@
-import AgentsCore
 import Components
 import Foundation
+import KagomeCore
 import StateTestSupport
 import Testing
 

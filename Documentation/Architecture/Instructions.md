@@ -1,8 +1,8 @@
 # Instruction Lifecycle
 
-`AgentsInstructions` owns discovery, lifecycle operations and diagnostics.
+`KagomeInstructions` owns discovery, lifecycle operations and diagnostics.
 `Instructions` and `ClaudeForwarding` remain pure text APIs;
-`InstructionOperations` connects them to `AgentsCore` state, source cache and
+`InstructionOperations` connects them to `KagomeCore` state, source cache and
 transactions. Consumers own command parsing, presentation and confirmation.
 
 ## Instructions Files
@@ -29,7 +29,7 @@ and a pattern that starts with a wildcard yields the project root.
 Discovery reads `.md` files below `instructions/` and `.agents/instructions/`
 of the source's search `path`, recursively. A name is the container-relative
 path without `.md`; each segment uses lowercase letters, digits and hyphens.
-`AGENTS.md` and `GEMINI.md` are target names, so discovery and watch skip them;
+`AGENTS.md` and `GEMINI.md` are target names, so discovery skips them;
 a file another scope generated in a container is never read as an instructions
 file. A symbolic link at or below
 the search path, an invalid name and a name in both containers are errors.
@@ -39,11 +39,11 @@ the working tree is dirty. Each section and prompt section has its own
 revision, path and original-byte hash. A container of a local source declared
 in the same scope cannot hold a target.
 
-A project's own files live in `.agent/instructions/` and are referenced by bare
-name; `.section(name:source:)` in `agents.yaml`, or `alias:name` in operation
+A project's own files live in `.agents/instructions/` and are referenced by bare
+name; `.section(name:source:)` in `facet.yaml`, or `alias:name` in operation
 arguments, references a declared source. Own files are read from the
 working tree as it is. Their lock records have source `.`, the project-relative
-path and the hash, and no revision. Resolution reads only the named file, `.agent/instructions/<name>.md`, and so does
+path and the hash, and no revision. Resolution reads only the named file, `.agents/instructions/<name>.md`, and so does
 adding named files, so other files in the container affect only listing. Locked
 restore publishes the frozen output and preserves the current own source file.
 Update reads the current file; doctor reports changes since the recorded hash.
@@ -85,7 +85,7 @@ No component of a nested target's directory may be a symbolic link or `.git`,
 or hold another repository or worktree.
 Combined user targets render all sections selected for that recipient. Project keys are
 relative to the project root, and a nested key names `AGENTS.md` or `GEMINI.md`
-in a directory outside any `.git` and the top-level `.agent`; user keys are `~/`-relative to the
+in a directory outside any `.git` and `.agents/.facet`; user keys are `~/`-relative to the
 supplied home, and configured user locations outside home use absolute keys.
 Locked destinations must remain registered instruction locations in the
 runtime environment; lock contents cannot authorize arbitrary writes.
@@ -204,7 +204,7 @@ missing content, drift and lost ownership markers.
 | `installResolvedReport(scope:environment:)` | Restore locked renderings without changing state bytes |
 | `remove(names:scope:agents:environment:beforeApply:)` | Remove sections from file and prompt selections and lock records |
 | `renderChatGPT(prompt:scope:environment:)` | Return locked sections followed by the prompt's current custom file |
-| `initializeInstructions(named:environment:)` | Create a validated `.agent/instructions/<name>.md` with front matter, refusing an existing entry |
+| `initializeInstructions(named:environment:)` | Create a validated `.agents/instructions/<name>.md` with front matter, refusing an existing entry |
 | `doctor(scope:environment:codexConfiguration:)` | Inspect one scope and compare sections against the other scope |
 | `doctor(projectRoots:environment:codexConfiguration:)` | Audit explicit project roots without writing |
 | `export(projectRoots:environment:)` | Map the user scope's and each root's locked targets to their sections without writing |
@@ -222,7 +222,7 @@ available to their owners.
 
 Export maps each scope's locked deployments and prompt sections from ledger
 metadata alone. `InstructionMapping.readDependencies` contains `ReadDependency.entry`
-values for declaration, resolved and watch-state leaves, the scope root and state
+values for declaration and resolved leaves, the scope root and state
 directory, scope lock, recovery markers and attempted external admission paths.
 Absent paths and failed admission anchors remain available for missing-lock,
 pending-recovery and unavailable statuses. Permitted scope-root aliases retain
@@ -259,7 +259,7 @@ consumer can show differences or cancel. Target bytes are checked again after
 the callback; intervening edits stop the commit. Update also revalidates state
 bytes/presence, target ancestry and all Claude forwarding decision inputs
 before and after retention. Lifecycle methods are public extensions in
-`AgentsUpdates`, which owns the complete linked ledger and one transaction for
+`KagomeUpdates`, which owns the complete linked ledger and one transaction for
 selected deployments, declaration, resources and pruning. Consumers import that
 product for lifecycle and ChatGPT export; pure text APIs remain here.
 See [Updates](Updates.md) for selection, prepared handles and exact restore.
@@ -268,7 +268,7 @@ Mutations hold the scope writer lock and use the durable journal for instruction
 files, forwarding files, declaration, ledger, materializations and cache pruning. The journal has fixed project instruction paths,
 nested project `AGENTS.md` and `GEMINI.md` paths, configured user instruction
 roots, the registered Antigravity and Cursor rule leaves and new top-level named Markdown
-files in `.agent/instructions/`.
+files in `.agents/instructions/`.
 Initialization uses the project's state lock and journal without creating a
 declaration or resolved file.
 

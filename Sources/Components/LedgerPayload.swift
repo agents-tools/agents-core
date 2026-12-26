@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Converts typed symbolic payloads to the ledger's explicit tagged vocabulary.
 package enum LedgerPayload {

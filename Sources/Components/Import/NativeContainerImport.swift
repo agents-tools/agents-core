@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Container discovery uses producer roots, never the parser's working directory.
 enum NativeContainerImport {

@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// A fixed closure of native members. Cold rendering consumes sealed layouts, never import input.
 package enum NativeGeneratedPluginLayout {

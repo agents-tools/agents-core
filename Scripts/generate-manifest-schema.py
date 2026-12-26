@@ -209,7 +209,7 @@ def compile_schema(schema):
     text += ''.join('    ' + q(k) + ': ' + emit(v, definitions) + ',\n' for k, v in definitions.items())
     text += '  ]\n}\n'
     help_text = ('# Manifest Field Shapes\n\n'
-                 'Generated from `Sources/AgentsManifest/Resources/agents.schema.json`.\n')
+                 'Generated from `Sources/KagomeManifest/Resources/facet.schema.json`.\n')
     for name, definition in [('Declaration', schema)] + list(definitions.items()):
         help_text += '\n## ' + name + '\n\n'
         help_text += field_help(definition)
@@ -269,13 +269,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--check', action='store_true')
     args = parser.parse_args()
-    schema = json.loads((ROOT / 'Sources/AgentsManifest/Resources/agents.schema.json').read_text())
+    schema = json.loads((ROOT / 'Sources/KagomeManifest/Resources/facet.schema.json').read_text())
     plugin_shapes(schema)
     text, help_text = compile_schema(schema)
     text = subprocess.run(['xcrun', 'swift-format', 'format', '--configuration', str(ROOT / '.swift-format')],
                           input=text, text=True, capture_output=True, check=True).stdout
-    outputs = {ROOT / 'Sources/AgentsManifest/Resources/agents.schema.json': json.dumps(schema, indent=2, ensure_ascii=False) + '\n',
-               ROOT / 'Sources/AgentsManifest/ManifestSchema.swift': text,
+    outputs = {ROOT / 'Sources/KagomeManifest/Resources/facet.schema.json': json.dumps(schema, indent=2, ensure_ascii=False) + '\n',
+               ROOT / 'Sources/KagomeManifest/ManifestSchema.swift': text,
                ROOT / 'Documentation/Reference/ManifestSchema.md': help_text}
     for path, contents in outputs.items():
         if args.check:

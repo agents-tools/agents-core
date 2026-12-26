@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Explicit authoring coordinates are keyed by B's source identity, before durable IDs are made.
 /// The caller supplies their authored meaning; physical containment never infers relocation.

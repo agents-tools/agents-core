@@ -1,8 +1,8 @@
-import AgentsCore
-import AgentsManifest
-import AgentsSkills
 import Components
 import Foundation
+import KagomeCore
+import KagomeManifest
+import KagomeSkills
 import StateTestSupport
 import Testing
 
@@ -15,7 +15,7 @@ struct LinkingAcceptanceTests {
 
     let repository = try fixture.gitRepository("a")
     try fixture.write(
-      repository, ".agent/agents.yaml",
+      repository, "facet.yaml",
       manifest(
         """
         exports: ["server"]
@@ -23,7 +23,7 @@ struct LinkingAcceptanceTests {
         """))
     let older = try fixture.commit(repository, tag: "1.0.0")
     try fixture.write(
-      repository, ".agent/agents.yaml",
+      repository, "facet.yaml",
       manifest(
         """
         exports: ["server"]
@@ -33,7 +33,7 @@ struct LinkingAcceptanceTests {
 
     let bridge = fixture.root.appendingPathComponent("bridge", isDirectory: true)
     try fixture.write(
-      bridge, ".agent/agents.yaml",
+      bridge, "facet.yaml",
       manifest(
         """
         exports: ["bridge"]
@@ -71,7 +71,7 @@ struct LinkingAcceptanceTests {
 
     let producer = fixture.root.appendingPathComponent("producer", isDirectory: true)
     try fixture.write(
-      producer, ".agent/agents.yaml",
+      producer, "facet.yaml",
       manifest(
         """
         defaultAgents: ["claude-code", "codex"]
@@ -112,7 +112,7 @@ struct LinkingAcceptanceTests {
         return
       }
       #expect(key == leaf.key)
-      #expect(provenance.relativePath.hasSuffix(".agent/agents.yaml"))
+      #expect(provenance.relativePath.hasSuffix("facet.yaml"))
       #expect(!provenance.referenceChain.isEmpty)
     }
   }
@@ -128,7 +128,7 @@ struct LinkingAcceptanceTests {
       exports: ["server", "empty"]
       groups: {"server": {"components": [{"kind": "mcpServer", "name": "shared-server", "transport": {"kind": "stdio", "executable": "shared"}, "agents": ["codex"]}]}, "empty": {}}
       """)
-    try fixture.write(repository, ".agent/agents.yaml", producer)
+    try fixture.write(repository, "facet.yaml", producer)
     let older = try fixture.commit(repository, tag: "1.0.0")
     try fixture.write(repository, "revision-marker", "second snapshot\n")
     let newer = try fixture.commit(repository, tag: "2.0.0")
@@ -229,7 +229,7 @@ private struct LinkingFixture {
 
   func document(_ text: String) throws -> DeclarationDocument {
     try DeclarationDocument(
-      bytes: Array(text.utf8), identity: DocumentIdentity("consumer/.agent/agents.yaml"))
+      bytes: Array(text.utf8), identity: DocumentIdentity("consumer/facet.yaml"))
   }
 
   func link(_ document: DeclarationDocument) throws -> LinkedComponents {

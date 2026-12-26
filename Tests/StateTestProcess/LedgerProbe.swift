@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsManifest
 import Components
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 /// An internal assembly probe, deliberately absent from the production renderer table.
 private let probeFormat = "test/generated-bundle"
@@ -9,7 +9,7 @@ private let probeFormat = "test/generated-bundle"
 func ledgerProbe(_ action: String, store: StateStore) throws {
   let roots = [
     "project": store.environment.projectDirectory, "home": store.environment.homeDirectory,
-    "state": store.directory,
+    "state": store.stateDirectory,
   ]
   let limits = LedgerLimits.standard
   let renderers: [String: LedgerRenderer] = [
@@ -40,7 +40,7 @@ func ledgerProbe(_ action: String, store: StateStore) throws {
   if action == "ledger-freeze" {
     let document = try DeclarationDocument(
       bytes: Array(Data(contentsOf: store.declarationURL)),
-      identity: DocumentIdentity("probe/agents.yaml"))
+      identity: DocumentIdentity("probe/facet.yaml"))
     let ledger = try ComponentLinker.withLinkedComponents(
       document: document, store: store,
       platform: {

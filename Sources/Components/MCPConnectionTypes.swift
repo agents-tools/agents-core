@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Already-bound values borrowed only for this run. No serialization or public API.
 package enum MCPConnectionInput: Sendable {

@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsManifest
 import Components
 import Foundation
+import KagomeCore
+import KagomeManifest
 import StateTestSupport
 import Testing
 
@@ -59,7 +59,7 @@ struct LinkingTests {
         #expect(graph.references[4].snapshot.source == "local:" + homeDependency.path)
         let command = try #require(graph.components.first { $0.key.name == "review" })
         #expect(command.snapshot.revision == producerPin)
-        #expect(command.origins[0].provenance.relativePath == "published/.agent/agents.yaml")
+        #expect(command.origins[0].provenance.relativePath == "published/facet.yaml")
         let resource = try #require(command.resources.first)
         let file = try session.resource(snapshot: resource.snapshot, path: resource.path)
         #expect(try String(contentsOf: file, encoding: .utf8) == "pinned prompt")
@@ -101,7 +101,8 @@ struct LinkingTests {
     #expect(throws: LinkError.self) { try graph.requireEditable(graph.components[2].key) }
     #expect(try fixture.link(expression) == graph)
     #expect(
-      !FileManager.default.fileExists(atPath: fixture.project.appendingPathComponent(".agent").path)
+      !FileManager.default.fileExists(
+        atPath: fixture.project.appendingPathComponent(".agents").path)
     )
   }
 

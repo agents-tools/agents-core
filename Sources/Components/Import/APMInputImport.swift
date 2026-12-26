@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 extension SourceImport {
   /// Manifest intent and a caller-selected lock retain distinct provenance. Matching requires

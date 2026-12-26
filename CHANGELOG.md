@@ -1,12 +1,23 @@
 # Changelog
 
 User-visible changes are recorded here in [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)
-style. Versions follow the organization [versioning standard](https://github.com/agents-tools/.github/blob/master/VERSIONING.md);
+style. Versions follow the organization [versioning standard](https://github.com/kagome-sh/.github/blob/master/VERSIONING.md);
 publication follows the [release checklist](Documentation/Reference/Release.md).
 
 ## Unreleased
 
+### Removed
+
+- Remove source watching, plugin declaration migration and credential shim management.
+
 ### Changed
+
+- Publish the Swift libraries under the Kagome names. Use `KagomePaths` for the
+  shared XDG layout and path diagnostics. Facet reads `facet.yaml` and
+  `facet.lock` at the checkout root or in the user configuration directory.
+- Journal version 2 coordinates state, configuration and retained deployments
+  across directories. Clear the acquisition cache without breaking installed
+  links. Finish pending transactions with the original version before switching.
 
 - Reset derived state to a single version 1 schema and remove internal route
   suffixes. Follow the [cutover guide](Documentation/Migrations/SchemaBaseline.md)

@@ -1,12 +1,12 @@
 # Documentation
 
-This directory indexes repository-native documentation for `agents-core`.
+This directory indexes repository-native documentation for `core`.
 
-[AgentsCredentials](Architecture/Package.md#agentscredentials) and
-[AgentsUsage](Architecture/Package.md#agentsusage) have no external SwiftPM
+[KagomeCredentials](Architecture/Package.md#kagomecredentials) and
+[KagomeUsage](Architecture/Package.md#kagomeusage) have no external SwiftPM
 dependencies. Their architecture covers isolated CLI accounts on macOS and
 Linux, macOS desktop snapshots, and separate usage caches under
-`~/.agents/credentials/cli/` and `~/.agents/credentials/app/`.
+`~/.local/share/kagome/credentials/cli/` and `~/.local/share/kagome/credentials/app/`.
 
 ## Areas
 
@@ -20,11 +20,11 @@ Linux, macOS desktop snapshots, and separate usage caches under
   [presentation reproduction](Reference/Presentation.md) and
   [user source access settings](Reference/UserSourceAccess.md)
 
-The [README logos](../.github/assets/logo/) are generated from the `agents-core` entry
+The [README logos](../.github/assets/logo/) are generated from the `core` entry
 in [the organization DESIGN][design]. The committed
 [social preview](../.github/assets/social-preview/social-preview.png) uses the
-same logo and is rendered and checked locally with the github-readme-design
-toolchain against `agents-tools/.github`'s DESIGN, fonts and catalog; follow
+same logo and is rendered and checked locally with the organization design
+toolchain against `kagome-sh/.github`'s DESIGN, fonts and catalog; follow
 [the repository inputs](Reference/Presentation.md#social-preview).
 
 Target-level API documentation belongs with the SwiftPM target it documents,
@@ -40,6 +40,6 @@ default.
 - Put supporting reference material in `Reference/`.
 - Keep DocC catalogs with their SwiftPM targets.
 - Keep GitHub-facing workflow metadata in `.github/`; community files and
-  templates use the organization defaults in `agents-tools/.github`.
+  templates use the organization defaults in `kagome-sh/.github`.
 
-[design]: https://github.com/agents-tools/.github/blob/master/DESIGN.md
+[design]: https://github.com/kagome-sh/.github/blob/master/DESIGN.md

@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import Synchronization
 
 /// One fixture scope's retained Git objects. Related consumers can share the producer graph.
@@ -218,39 +218,6 @@ package final class FakeGitSourceBackend: GitSourceBackend {
   private func requireProducer(_ key: String) throws {
     if key.hasPrefix("/"), !FileManager.default.fileExists(atPath: key) {
       throw CoreError.notFound("fixture Git producer " + key)
-    }
-  }
-
-  package func watchRevision(of source: SourceDeclaration, expression: String?) throws -> String {
-    try requireProducer(Self.key(source))
-    let ref: String
-    if let expression {
-      ref = expression
-    } else if case .branch(let branch) = source.requirement {
-      ref = "refs/heads/" + branch
-    } else {
-      ref = "HEAD"
-    }
-    return try resolveCommit(ref, of: source, offline: false)
-  }
-
-  package func commitCount(
-    sourceID: String, location: String, from seen: String, to current: String
-  ) throws -> Int {
-    try repository(Self.retentionKey(sourceID: sourceID, location: location)) { repository in
-      func ancestry(_ head: String) throws -> Set<String> {
-        guard repository.revisions[head] != nil else {
-          throw CoreError.notFound("fixture Git revision " + head)
-        }
-        var commits = Set<String>()
-        var node: String? = head
-        while let revision = node {
-          commits.insert(revision)
-          node = repository.revisions[revision]?.parent
-        }
-        return commits
-      }
-      return try ancestry(current).subtracting(ancestry(seen)).count
     }
   }
 

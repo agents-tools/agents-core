@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 enum RulesyncSourceImport {
   static func read(

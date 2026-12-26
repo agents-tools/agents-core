@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Catalog entries are coordinates only. Resolution, selection and fetching stay with B.
 enum NativeCatalogImport {

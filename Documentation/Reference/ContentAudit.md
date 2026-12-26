@@ -1,14 +1,14 @@
 # Content audit
 
-Use `ContentAuditOperations` from `AgentsUpdates` to inspect local prompts.
-A scope scan discovers recognized files even before `agents.resolved` exists.
+Use `ContentAuditOperations` from `KagomeUpdates` to inspect local prompts.
+A scope scan discovers recognized files even before `facet.lock` exists.
 Pass `agents:` to limit discovery to selected readers. An explicit file scan
 accepts a recognized native document or a Markdown or plain text prompt
 (`.md`, `.mdc`, `.txt`, `.prompt`) inside the selected project or home.
 
 ```swift
-import AgentsCore
-import AgentsUpdates
+import KagomeCore
+import KagomeUpdates
 import Foundation
 
 let project = URL(fileURLWithPath: "/path/to/project", isDirectory: true)
@@ -37,7 +37,7 @@ func stripReviewedPrompt(
 | OpenCode | Context files, Markdown commands and agents, `SKILL.md` entries, command `template` and agent `system` fields in native JSON or JSONC |
 | Antigravity | Project rules and skill entry points, and user rules and skills in the native config directory |
 
-Project discovery also covers local `.agent/instructions`. Use `scope: .user` with
+Project discovery also covers local `.agents/instructions`. Use `scope: .user` with
 the intended home in `RuntimeEnvironment` for user profiles. Discovery stays
 inside that scope, skips nested repositories and protected paths, and admits
 linked skills through a matching in-scope ledger entry. Structured documents

@@ -1,27 +1,27 @@
 # Architecture
 
-This directory holds the current truth for `agents-core`, a SwiftPM library package.
-`AgentsManifest` owns YAML admission, scalar resolution, schema validation,
+This directory holds the current truth for `core`, a SwiftPM library package.
+`KagomeManifest` owns YAML admission, scalar resolution, schema validation,
 source maps and lossless edits for the complete typed declaration. It plans
-writes through `StateStore`, whose file I/O stays in `AgentsCore`. `AgentsCore` owns
+writes through `StateStore`, whose file I/O stays in `KagomeCore`. `KagomeCore` owns
 syntax-independent declaration IR, spans, provenance, shared sources,
-declaration bytes and lock storage, cache, watch subscriptions, and agent
-locations, without knowing the declaration format. `AgentsSkills` owns skill
-discovery and lifecycle operations and depends on `AgentsCore`,
-`AgentsManifest` and Yams. `AgentsInstructions` owns instruction lifecycle and
-text transformations. It depends on `AgentsCore` for sources and state,
-`AgentsManifest` for the declaration, and `swift-markdown` for CommonMark
+declaration bytes and lock storage, cache, and agent
+locations, without knowing the declaration format. `KagomeSkills` owns skill
+discovery and lifecycle operations and depends on `KagomeCore`,
+`KagomeManifest` and Yams. `KagomeInstructions` owns instruction lifecycle and
+text transformations. It depends on `KagomeCore` for sources and state,
+`KagomeManifest` for the declaration, and `swift-markdown` for CommonMark
 structure. `Components` links exact source exports through package readers above those
-modules. `AgentsUpdates` composes the existing skill and instruction lifecycle. Tests
+modules. `KagomeUpdates` composes the existing skill and instruction lifecycle. Tests
 follow those module boundaries. `NativeDocuments` supplies package-only native
 JSON/JSONC/TOML inspection and ownership-checked byte edits, backed by the
 internal TOML semantic validator and pinned CST grammar.
 
-[AgentsCredentials](Package.md#agentscredentials) owns native provider
-execution and account registration. [AgentsUsage](Package.md#agentsusage)
+[KagomeCredentials](Package.md#kagomecredentials) owns native provider
+execution and account registration. [KagomeUsage](Package.md#kagomeusage)
 depends on it for identity and locking. The two products have no external
 SwiftPM dependencies. Each registration belongs to one domain under
-`~/.agents/credentials/`, either `cli/` on macOS and Linux or `app/` on macOS.
+`~/.local/share/kagome/credentials/`, either `cli/` on macOS and Linux or `app/` on macOS.
 
 ## Belongs Here
 
@@ -43,5 +43,4 @@ SwiftPM dependencies. Each registration belongs to one domain under
 - `NativeDocuments.md`: native byte inspection, ownership evidence and regional edits
 - `State.md`: declaration, resolved state, source cache and installation invariants
 - `Instructions.md`: instruction discovery, targets, lifecycle, prompts and diagnostics
-- `Watch.md`: subscription operations, upstream comparisons and seen-state retention
 - `Updates.md`: combined preparation, report semantics, handle lifetime and apply outcomes

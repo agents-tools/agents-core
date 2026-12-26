@@ -1,9 +1,8 @@
 # YAML Manifest
 
-A project declares intent in `.agent/agents.yaml`; user intent lives in
-`~/.agents/agents.yaml`. Producers publish the same canonical filename under
-`.agent/`, or `agents.yaml` when the producer root is itself `.agent`.
-`agents.resolved` remains tool-owned JSON.
+A project declares intent in `facet.yaml`; user intent lives in
+`~/.config/kagome/facet.yaml`. Producers publish `facet.yaml` at their source root.
+`facet.lock` remains tool-owned JSON.
 
 ```yaml
 version: 1
@@ -22,7 +21,7 @@ uses: [{group: checks}]
 exports: [checks]
 ```
 
-The source [JSON schema](../../Sources/AgentsManifest/Resources/agents.schema.json)
+The source [JSON schema](../../Sources/KagomeManifest/Resources/facet.schema.json)
 is the field-shape owner. [Generated field help](ManifestSchema.md) lists supported
 shapes, field descriptions, examples and schema-owned collection bounds. The finite compiler
 rejects unsupported validation keywords, values and combinations; its generated
@@ -42,7 +41,7 @@ The source alias on each section selects its discovery root.
 
 The user manifest can declare named profiles that inherit user sources and
 default agents. A local overlay in the primary checkout's untracked
-`.agent/agents.local.yaml` can reference project and user aliases and disable
+`facet.local.yaml` can reference project and user aliases and disable
 profiles by name or with `disableProfiles: ["*"]`. Conflicting definitions
 of a visible alias fail validation. Profile bodies and overlays default
 Claude Code plugins to local scope.
@@ -62,8 +61,7 @@ prompts retain order and occurrences. Ordinary dictionaries and NativeValue
 objects have unordered domain semantics while their untouched document spelling
 is preserved. Omitted recipients/condition dimensions inherit or impose no
 restriction; explicit empty lists select nothing. Omitted `select` means all;
-`select: []` selects none. Watch omission and an empty list are equivalent, and
-watch order is set-like. Ordinary optional fields do not accept null.
+`select: []` selects none. Ordinary optional fields do not accept null.
 
 Scalar resolution follows YAML 1.2 Core. `yes`, `on` and dates are strings;
 quoted and block scalars are strings. Integer fields require representable plain
@@ -190,7 +188,7 @@ Component expansion and import validate executable fields and scan metadata
 for credentials. Unknown scalar values and lists of strings produce advisory
 diagnostics. Unknown objects, other arrays, unsafe inputs and credentials
 block conversion. Generated plugin metadata is limited to `version` and
-`description`. Use `agents manifest migrate` for legacy YAML declarations.
+`description`.
 
 ## Instruction recipients
 
@@ -265,18 +263,17 @@ or a handwritten entry with the same name require resolution before applying.
 `sources.team` maps to `/sources/0`, its key to `/sources/0/name`, and nested
 group components to `/groups/0/components/...`. Handles belong to one digest.
 `ManifestEdit` accepts Core domain values and prepares bytes without writing.
-Agents App uses these document and edit APIs for configuration editing. Save
+Facet.app uses these document and edit APIs for configuration editing. Save
 operations preserve YAML text and scalar identity through the prepared edits.
 
 Editing a named source uses `replaceSource(sourceNode, with: replacement)`, where
 `sourceNode` is captured from `/sources/<index>` in the current document snapshot.
 The replacement retains collection position and rewrites typed references to the
-old alias, including declaration `watch`, root and unused-group references,
+old alias, including root and unused-group references,
 executable sources and independent working-directory sources. Native data and
 other strings remain unchanged. Same-alias replacement updates the definition;
 new sources use `upsertSource`. Handles and the expected document digest must come
-from the same snapshot. Invalid final source kinds, modes or aliases are rejected;
-persisted Watch source-identity keys are outside document editing.
+from the same snapshot. Invalid final source kinds, modes or aliases are rejected.
 
 No-op changes return exact bytes. Changed fields and collection entries preserve
 unrelated bytes. Adjacent leading comments and same-line trailing comments belong

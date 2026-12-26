@@ -1,7 +1,7 @@
 # User source access settings
 
 Swift hosts, including the CLI and App, use the operator's
-`~/.agents/source-access.yaml` for source routing. The file applies to user
+`~/.config/kagome/remotes.yaml` for source routing. The file applies to user
 and project operations. Project declarations and locks select sources and
 revisions. Trust settings come from the operator profile or an explicit
 configuration supplied by a trusted Swift host.
@@ -83,7 +83,7 @@ Unsafe locations and malformed profiles fail closed. A malformed profile
 in a safe location can be opened and repaired in the editor.
 
 ```swift
-import AgentsCore
+import KagomeCore
 import Foundation
 
 var runtime = RuntimeEnvironment()

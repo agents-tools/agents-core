@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsInstructions
 import Components
 import Foundation
+import KagomeCore
+import KagomeInstructions
 import StateTestSupport
 import Testing
 

@@ -1,4 +1,4 @@
-import AgentsManifest
+import KagomeManifest
 
 #if DEBUG
   package let probeConfiguration = "debug"

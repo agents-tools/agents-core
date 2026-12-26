@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Codex env_vars forwards the same variable name; it is not an environment rename operation.
 enum CodexAdapter {

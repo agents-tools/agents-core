@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// Bridges durable local authority to one verified native preimage and its same-edit remap.

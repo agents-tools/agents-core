@@ -1,13 +1,13 @@
 # Author project packaging
 
-Use `AuthorPackageOperations` in `AgentsUpdates` to build an Agents bundle
+Use `AuthorPackageOperations` in `KagomeUpdates` to build an Agents bundle
 from an author project, even when no client has installed its components. A
 project's author specification is separate from its installation declaration.
 
 ## Inputs and review
 
 `scaffold(_:at:environment:)` creates a new directory below an existing
-parent. It writes `author-package.json`, an empty `.agent/agents.yaml`, and
+parent. It writes `author-package.json`, an empty `facet.yaml`, and
 one complete starter skill. It does not choose a license, initialize Git, or
 install anything. It refuses an existing directory unless its tree exactly
 matches the scaffold.
@@ -17,10 +17,10 @@ are explicit selections:
 
 | Field | Selects |
 | --- | --- |
-| `instructions` | Named instruction sections under `.agent/instructions/`, without the `.md` suffix. A referenced local attachment must be a regular file within that instruction container. |
+| `instructions` | Named instruction sections under `.agents/instructions/`, without the `.md` suffix. A referenced local attachment must be a regular file within that instruction container. |
 | `skills` | Project-relative author-owned directories containing `SKILL.md`. Each entire directory is included. |
-| `mcpServers` | Unambiguous, unconditional first-party MCP names in the root `.agent/agents.yaml` components list. |
-| `lockedMembers` | Unique `{ "kind": "...", "name": "..." }` members of the project's verified `agents.resolved`. Kinds are `instructions`, `skills`, and `mcpServer`. |
+| `mcpServers` | Unambiguous, unconditional first-party MCP names in the root `facet.yaml` components list. |
+| `lockedMembers` | Unique `{ "kind": "...", "name": "..." }` members of the project's verified `facet.lock`. Kinds are `instructions`, `skills`, and `mcpServer`. |
 
 Use first-party paths only for content you own. Use locked members for vendored
 content rather than choosing installed client files as author inputs. Embedded

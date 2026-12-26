@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// APM-native authoring content is authoritative when .apm exists. Plugin-native layouts need
 /// their verified container adapter; absence of .apm never selects an arbitrary fallback tree.

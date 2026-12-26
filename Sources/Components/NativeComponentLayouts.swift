@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 package enum NativeComponentLayouts {
   package static func format(_ surface: NativeClientSurface) -> String {

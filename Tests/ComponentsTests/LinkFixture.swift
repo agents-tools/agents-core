@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 import StateTestSupport
 import Testing
 
@@ -40,7 +40,7 @@ final class LinkFixture {
   }
 
   func manifest(_ expression: String, at directory: URL) throws {
-    try write(Self.text(expression), to: ".agent/agents.yaml", base: directory)
+    try write(Self.text(expression), to: "facet.yaml", base: directory)
   }
 
   static func text(_ expression: String) -> String {
@@ -49,7 +49,7 @@ final class LinkFixture {
 
   func document(_ expression: String) throws -> DeclarationDocument {
     try DeclarationDocument(
-      bytes: Array(Self.text(expression).utf8), identity: DocumentIdentity("consumer/agents.yaml"))
+      bytes: Array(Self.text(expression).utf8), identity: DocumentIdentity("consumer/facet.yaml"))
   }
 
   func link(
@@ -105,6 +105,6 @@ final class LinkFixture {
   {
     try write(
       "---\ndescription: Fixture section\n\(restrictions)---\n# \(name)\nBody\n",
-      to: (own ? ".agent/instructions/" : "instructions/") + name + ".md", base: directory)
+      to: (own ? ".agents/instructions/" : "instructions/") + name + ".md", base: directory)
   }
 }

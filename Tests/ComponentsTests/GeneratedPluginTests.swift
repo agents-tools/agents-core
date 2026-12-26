@@ -1,11 +1,11 @@
-import AgentsManifest
 import Foundation
+import KagomeManifest
 import NativeDocuments
 import StateTestSupport
 import Testing
 
-@testable import AgentsCore
 @testable import Components
+@testable import KagomeCore
 
 @Suite("Frozen generated native plugins", .functionalFileSystem)
 struct GeneratedPluginTests {
@@ -198,14 +198,15 @@ struct GeneratedPluginTests {
     let fixture = try LinkFixture()
     let store = StateStore(scope: .user, environment: fixture.environment)
     try fixture.write(
-      #"{"name":"upstream"}"#, to: "bundle/.cursor-plugin/plugin.json", base: store.directory)
-    try fixture.write("Exact plain body\n", to: "bundle/commands/review.md", base: store.directory)
+      #"{"name":"upstream"}"#, to: "bundle/.cursor-plugin/plugin.json", base: store.configDirectory)
+    try fixture.write(
+      "Exact plain body\n", to: "bundle/commands/review.md", base: store.configDirectory)
     try fixture.write(
       #"{"mcpServers":{"native":{"command":"fixture-server"}}}"#,
-      to: "bundle/mcp.json", base: store.directory)
+      to: "bundle/mcp.json", base: store.configDirectory)
     try fixture.write(
       #"{"version":1,"hooks":{"preToolUse":[{"type":"command","command":"fixture-hook"}]}}"#,
-      to: "bundle/hooks/hooks.json", base: store.directory)
+      to: "bundle/hooks/hooks.json", base: store.configDirectory)
     let (components, frozen) = try freeze(
       fixture,
       """
@@ -302,11 +303,11 @@ struct GeneratedPluginTests {
       """
       {"name":"upstream","version":"\(producerVersion)","mcpServers":{"native":{"command":"fixture-server"}}}
       """,
-      to: "extension/gemini-extension.json", base: store.directory)
+      to: "extension/gemini-extension.json", base: store.configDirectory)
     try fixture.write(
       "description = \"Native review\"\nprompt = \"Literal review body\"\n".replacingOccurrences(
         of: "\\", with: ""),
-      to: "extension/commands/review.toml", base: store.directory)
+      to: "extension/commands/review.toml", base: store.configDirectory)
     let (components, frozen) = try freeze(
       fixture,
       """
@@ -334,7 +335,8 @@ struct GeneratedPluginTests {
     ledger.lowerings = [try lower(components, frozen, surface: .geminiCLI, scope: .user)]
     ledger = try LedgerReplay.prepareLowerings(ledger, store: store, roots: [:], limits: .standard)
     let encoded = try ResolvedLedgerCodec.encode(ledger, limits: .standard)
-    try FileManager.default.removeItem(at: store.directory.appendingPathComponent("extension"))
+    try FileManager.default.removeItem(
+      at: store.configDirectory.appendingPathComponent("extension"))
     ledger = try ResolvedLedgerCodec.decode(encoded, limits: .standard)
     try LedgerReplay.withReplay(ledger, store: store, roots: [:], limits: .standard) { artifacts in
       let result = try NativeGeneratedPluginContribution.decode(

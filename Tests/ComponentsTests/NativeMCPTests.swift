@@ -1,11 +1,11 @@
-import AgentsManifest
 import Foundation
+import KagomeManifest
 import NativeDocuments
 import StateTestSupport
 import Testing
 
-@testable import AgentsCore
 @testable import Components
+@testable import KagomeCore
 
 @Suite("Native MCP mapping and replay", .functionalFileSystem)
 struct NativeMCPTests {
@@ -359,7 +359,7 @@ struct NativeMCPTests {
     ]
     try fixture.write(
       String(decoding: JSONSerialization.data(withJSONObject: producerDeclaration), as: UTF8.self),
-      to: ".agent/agents.yaml", base: producer)
+      to: "facet.yaml", base: producer)
     try fixture.commit(producer, tag: "1.0.0")
     try fixture.write("unrelated revision", to: "README.md", base: producer)
     try fixture.commit(producer, tag: "2.0.0")
@@ -834,7 +834,7 @@ struct NativeMCPTests {
   ) {
     let bytes = try JSONSerialization.data(withJSONObject: declaration, options: [.sortedKeys])
     let document = try DeclarationDocument(
-      bytes: Array(bytes), identity: DocumentIdentity("consumer/agents.yaml"))
+      bytes: Array(bytes), identity: DocumentIdentity("consumer/facet.yaml"))
     return try ComponentLinker.withLinkedComponents(
       document: document, store: fixture.store, platform: platform
     ) { linked, session in

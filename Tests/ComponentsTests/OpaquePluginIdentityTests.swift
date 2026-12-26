@@ -1,10 +1,10 @@
-import AgentsManifest
 import Foundation
+import KagomeManifest
 import StateTestSupport
 import Testing
 
-@testable import AgentsCore
 @testable import Components
+@testable import KagomeCore
 
 @Suite("Opaque native plugin producer identity", .functionalFileSystem)
 struct OpaquePluginIdentityTests {
@@ -41,7 +41,7 @@ struct OpaquePluginIdentityTests {
     ]
     let document = try DeclarationDocument(
       bytes: Array(JSONSerialization.data(withJSONObject: input, options: [.sortedKeys])),
-      identity: .init("consumer/agents.yaml"))
+      identity: .init("consumer/facet.yaml"))
     let (linked, frozen) = try ComponentLinker.withLinkedComponents(
       document: document, store: fixture.store, platform: platform
     ) { graph, session in

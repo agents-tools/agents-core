@@ -1,0 +1,2197 @@
+{
+  "type": "object",
+  "properties": {
+    "version": {
+      "const": 1,
+      "type": "integer",
+      "x-agents-scalar-kind": "integer",
+      "description": "Required manifest version, written as the plain integer 1. Core rejects decimal spelling such as 1.0 even when a JSON Schema validator treats it as an integer."
+    },
+    "defaultAgents": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/agent"
+      },
+      "maxItems": 10000,
+      "description": "Default recipients for components that omit agents. Omission defaults to codex and claude-code; an empty list selects no recipients. Component overrides and conditions further determine effective targets.",
+      "examples": [
+        [
+          "codex",
+          "claude-code"
+        ],
+        []
+      ]
+    },
+    "sources": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/source"
+      },
+      "maxProperties": 10000,
+      "description": "Source aliases local to this declaration, retained in declaration order. References use these keys; aliases must be nonempty, must not be . or contain a colon, and must identify distinct normalized sources. Omission or an empty mapping declares none."
+    },
+    "packages": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/marketplacePackage"
+      },
+      "maxProperties": 10000,
+      "description": "Marketplace roots keyed by consumer alias. Each root specifies a catalog, package and version requirement. Member selections record the recipients requested by that root."
+    },
+    "components": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/component"
+      },
+      "maxItems": 10000,
+      "description": "Direct component declarations, retained in order and checked even when their conditions select no targets. Omission or an empty sequence declares none."
+    },
+    "groups": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/group"
+      },
+      "maxProperties": 10000,
+      "description": "Named reusable groups, retained in declaration order. Defining a group does not activate it; uses selects it and exports makes it available to importers. Unused groups are still validated."
+    },
+    "uses": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/use"
+      },
+      "maxItems": 10000,
+      "description": "Group references expanded in declaration order. Omission or an empty sequence activates no groups. Local reference cycles are errors, including in inactive groups."
+    },
+    "exports": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "maxItems": 10000,
+      "description": "Names of local groups available to importing declarations, retained in order. Every name must name a declared group and occur once. Omission or an empty sequence exports none."
+    },
+    "lifecycle": {
+      "$ref": "#/$defs/lifecycle",
+      "description": "Ordered package-manager lifecycle actions. Project execution requires explicit local trust."
+    },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/profile"
+      },
+      "maxProperties": 10000,
+      "description": "Named personal profiles in the user declaration. Each inherits user sources and default recipients."
+    },
+    "disableProfiles": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "minItems": 1,
+      "maxItems": 10000,
+      "description": "Profile names or * to disable in the local project overlay."
+    }
+  },
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agents.tools/schemas/agents-1.json",
+  "title": "Agents declaration",
+  "description": "Version 1 declaration of symbolic sources, components and groups. Parsing validates supplied YAML without resolving sources, reading referenced resources or running programs. Unknown fixed fields and null optional fields are errors; omitted collections are empty unless a field says otherwise. Core diagnostics also enforce YAML scalar kinds, numeric identity and domain relationships that general JSON Schema cannot express.",
+  "$defs": {
+    "lifecycle": {
+      "type": "object",
+      "properties": {
+        "pre-install": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        },
+        "post-install": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        },
+        "pre-update": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        },
+        "post-update": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        },
+        "pre-uninstall": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        },
+        "post-uninstall": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        },
+        "pre-compile": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/lifecycleAction"
+          },
+          "maxItems": 128
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "lifecycleAction": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "command"
+            },
+            "bash": {
+              "type": "string"
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "maxProperties": 128
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "type",
+            "bash"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "command"
+            },
+            "command": {
+              "type": "string"
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "maxProperties": 128
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "type",
+            "command"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "command"
+            },
+            "run": {
+              "type": "string"
+            },
+            "env": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "maxProperties": 128
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "type",
+            "run"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "type": {
+              "const": "http"
+            },
+            "url": {
+              "type": "string"
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "string"
+              },
+              "maxProperties": 128
+            },
+            "allowedEnvVars": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 128
+            },
+            "timeout": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300
+            }
+          },
+          "required": [
+            "type",
+            "url"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "marketplacePackage": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "catalog": {
+              "$ref": "#/$defs/marketplaceCatalog"
+            }
+          },
+          "required": [
+            "package",
+            "version",
+            "catalog"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "package": {
+              "type": "string"
+            },
+            "requirement": {
+              "$ref": "#/$defs/marketplaceRequirement"
+            },
+            "catalog": {
+              "$ref": "#/$defs/marketplaceCatalog"
+            },
+            "selections": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/marketplaceSelection"
+              },
+              "maxItems": 1024
+            }
+          },
+          "required": [
+            "package",
+            "requirement",
+            "catalog"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "marketplaceRequirement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "exact": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "exact"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "upToNextMinor": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "upToNextMinor"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string"
+            },
+            "to": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "marketplaceSelection": {
+      "type": "object",
+      "properties": {
+        "package": {
+          "type": "string"
+        },
+        "catalog": {
+          "$ref": "#/$defs/marketplaceCatalog"
+        },
+        "member": {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "enum": [
+                "skills",
+                "instructions",
+                "mcpServer"
+              ]
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "name"
+          ],
+          "additionalProperties": false
+        },
+        "targets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 6
+        }
+      },
+      "required": [
+        "package",
+        "member",
+        "targets"
+      ],
+      "additionalProperties": false
+    },
+    "marketplaceCatalog": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "directory",
+            "git",
+            "hosted"
+          ],
+          "description": "A local catalog directory, Git catalog or hosted HTTPS index."
+        },
+        "location": {
+          "type": "string",
+          "description": "A project-relative or absolute path for a directory, a Git repository locator, or a hosted HTTPS index URL."
+        },
+        "ref": {
+          "type": "string",
+          "description": "Git commit, branch or tag for release discovery. Omission uses the default branch."
+        },
+        "subpath": {
+          "type": "string",
+          "description": "Relative directory inside the Git catalog tree."
+        }
+      },
+      "required": [
+        "kind",
+        "location"
+      ],
+      "additionalProperties": false
+    },
+    "agent": {
+      "type": "string",
+      "enum": [
+        "codex",
+        "claude-code",
+        "cursor",
+        "gemini-cli",
+        "opencode",
+        "antigravity"
+      ],
+      "description": "Recipient identifier. Support for deploying an individual component is checked by its consuming operation; accepting the identifier does not imply every component is supported by that client."
+    },
+    "condition": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Only these recipients remain eligible. Omission leaves recipients unrestricted; an empty list matches none. Duplicate recipients are errors."
+        },
+        "scopes": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "project",
+              "user"
+            ]
+          },
+          "maxItems": 10000,
+          "description": "Only these installation scopes match. Omission allows either scope; an empty list matches neither. Duplicate scopes are errors."
+        },
+        "platforms": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "macos",
+              "linux"
+            ]
+          },
+          "maxItems": 10000,
+          "description": "Only these operating systems match. Omission allows either platform; an empty list matches neither. Duplicate platforms are errors."
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "Intersecting restrictions on recipients, scope and platform. Omitted dimensions impose no restriction; an explicit empty dimension matches nothing. Nested group, use, component and section conditions combine by intersection, without removing inactive intent from the declaration."
+    },
+    "resource": {
+      "type": "object",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Required relative resource path within the selected source. Absolute paths, home expansion and parent traversal are not allowed."
+        },
+        "source": {
+          "type": "string",
+          "description": "Alias declared in this document. Omission or . uses the current declaring source; imported declarations retain their own source context."
+        }
+      },
+      "required": [
+        "path"
+      ],
+      "additionalProperties": false,
+      "description": "A resource path with an optional source alias. It remains symbolic during declaration reads; linking resolves and confines it to the selected source root.",
+      "examples": [
+        {
+          "path": "prompts/review.md",
+          "source": "team"
+        }
+      ]
+    },
+    "section": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Instruction name relative to its instruction container, without .md. Nested names use / separators."
+        },
+        "source": {
+          "type": "string",
+          "description": "Source alias for this section. Omission or . selects the declaring source's own instructions; root user instructions require a named source when linking."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions for this section, intersected with enclosing conditions. Omission imposes no additional restriction."
+        },
+        "recipients": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "codex",
+              "claude-code",
+              "cursor",
+              "gemini-cli",
+              "opencode",
+              "antigravity",
+              "chatgpt-app",
+              "gemini-app"
+            ]
+          },
+          "maxItems": 8,
+          "description": "Exhaustive section recipients. Omission inherits the component's local recipients. An empty list selects none. ChatGPT App and Gemini App produce copyable text. Available on the component's sections. Named prompt sections inherit their prompt destination."
+        }
+      },
+      "required": [
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "One instruction section reference. Section sequences retain their declared order and occurrences; the referenced content is read only by the consuming operation."
+    },
+    "binding": {
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "Literal text, used exactly as supplied. Strings resembling binding syntax are not interpolated."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "env": {
+              "type": "string",
+              "description": "Name of an environment variable resolved locally by the consuming operation."
+            }
+          },
+          "required": [
+            "env"
+          ],
+          "additionalProperties": false,
+          "description": "Symbolic local environment binding; no value is captured in the declaration."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "secret": {
+              "type": "string",
+              "description": "Name of a secret resolved locally by the consuming operation's binding provider."
+            }
+          },
+          "required": [
+            "secret"
+          ],
+          "additionalProperties": false,
+          "description": "Symbolic local secret binding; no value is captured in the declaration."
+        }
+      ],
+      "description": "A literal string or a symbolic local environment/secret binding. Declaration reads preserve the binding without looking up values. Only the consuming operation resolves bindings; they are not source-provided literals.",
+      "examples": [
+        "literal text",
+        {
+          "env": "SERVICE_TOKEN"
+        },
+        {
+          "secret": "service-token"
+        }
+      ]
+    },
+    "prompt": {
+      "oneOf": [
+        {
+          "type": "string",
+          "description": "Inline prompt body, including any literal newlines."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "file": {
+              "$ref": "#/$defs/resource",
+              "description": "Resource containing the prompt body, resolved in its declaring source context."
+            }
+          },
+          "required": [
+            "file"
+          ],
+          "additionalProperties": false,
+          "description": "Prompt body read from a resource by the consuming operation."
+        }
+      ],
+      "description": "Inline prompt text or a reference to a prompt file. Declaration reads do not read the file. Command input tokens use ${input:name}; $${input:name} escapes a literal token."
+    },
+    "run": {
+      "type": "object",
+      "properties": {
+        "executable": {
+          "type": "string",
+          "description": "Required program name or relative executable path. A bare name is resolved by the consuming operation; paths containing / are source resources. Reading the declaration never starts the program."
+        },
+        "arguments": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "description": "Arguments in invocation order, passed as individual strings. Omission or an empty sequence supplies no arguments."
+        },
+        "environment": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/binding"
+          },
+          "maxProperties": 10000,
+          "description": "Environment variable names mapped to literals or local bindings. Omission or an empty mapping supplies no declared entries; reading the declaration does not resolve bindings."
+        },
+        "workingDirectory": {
+          "$ref": "#/$defs/resource",
+          "description": "Working directory resource, resolved by the consuming operation. Omission leaves the directory unspecified in the declaration."
+        },
+        "executableSource": {
+          "type": "string",
+          "description": "Source alias for a resource executable path. Omission uses the declaring source; a bare PATH command cannot specify a source."
+        }
+      },
+      "required": [
+        "executable"
+      ],
+      "additionalProperties": false,
+      "description": "A declared invocation, preserved as data until a consuming operation explicitly uses it. It does not contain a shell command line."
+    },
+    "transport": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "const": "stdio",
+              "description": "Selects the local stdio transport."
+            },
+            "executable": {
+              "type": "string",
+              "description": "Required program name or relative executable path. A bare name is resolved by the consuming operation; paths containing / are source resources. Reading the declaration never starts the program."
+            },
+            "arguments": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10000,
+              "description": "Arguments in invocation order, passed as individual strings. Omission or an empty sequence supplies no arguments."
+            },
+            "environment": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/binding"
+              },
+              "maxProperties": 10000,
+              "description": "Environment variable names mapped to literals or local bindings. Omission or an empty mapping supplies no declared entries; reading the declaration does not resolve bindings."
+            },
+            "workingDirectory": {
+              "$ref": "#/$defs/resource",
+              "description": "Working directory resource, resolved by the consuming operation. Omission leaves the directory unspecified in the declaration."
+            },
+            "executableSource": {
+              "type": "string",
+              "description": "Source alias for a resource executable path. Omission uses the declaring source; a bare PATH command cannot specify a source."
+            }
+          },
+          "required": [
+            "kind",
+            "executable"
+          ],
+          "additionalProperties": false,
+          "description": "Local MCP server invocation over standard input/output."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "kind": {
+              "type": "string",
+              "enum": [
+                "streamableHTTP",
+                "sse"
+              ],
+              "description": "Selects Streamable HTTP or SSE transport."
+            },
+            "url": {
+              "type": "string",
+              "description": "Required HTTP or HTTPS endpoint with a host and no embedded credentials or fragment."
+            },
+            "headers": {
+              "type": "object",
+              "additionalProperties": {
+                "$ref": "#/$defs/binding"
+              },
+              "maxProperties": 10000,
+              "description": "HTTP header names mapped to literals or local bindings. Omission or an empty mapping supplies no declared headers. Values remain unresolved during declaration reads."
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "additionalProperties": false,
+          "description": "Remote MCP endpoint with optional literal or locally bound headers."
+        }
+      ],
+      "description": "MCP connection declaration: a local stdio invocation, Streamable HTTP or SSE. Parsing neither starts a server nor opens a connection."
+    },
+    "event": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "beforeTool",
+            "afterTool",
+            "sessionStart",
+            "sessionEnd"
+          ],
+          "description": "Portable event mapped by the target client adapter."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "native": {
+              "type": "string",
+              "description": "Event name in the selected client's vocabulary; the component must explicitly target exactly one agent."
+            }
+          },
+          "required": [
+            "native"
+          ],
+          "additionalProperties": false,
+          "description": "Client-specific hook event; support is checked by the consuming adapter."
+        }
+      ],
+      "description": "Portable hook event or a client-native event name. A native event requires exactly one explicit component recipient."
+    },
+    "operation": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "read",
+            "write",
+            "execute"
+          ],
+          "description": "Portable file-read, file-write or program-execution operation."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string",
+              "description": "Tool identifier to which the rule applies."
+            }
+          },
+          "required": [
+            "tool"
+          ],
+          "additionalProperties": false,
+          "description": "Named tool operation interpreted by the target client."
+        }
+      ],
+      "description": "Portable permission operation or a named client tool operation. Interpretation belongs to the target client adapter."
+    },
+    "rule": {
+      "type": "object",
+      "properties": {
+        "effect": {
+          "type": "string",
+          "enum": [
+            "allow",
+            "ask",
+            "deny"
+          ],
+          "description": "Allow, ask for confirmation, or deny the matching operation in the target client."
+        },
+        "operation": {
+          "$ref": "#/$defs/operation",
+          "description": "Portable operation or named client tool to match."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Match pattern interpreted for the operation by the target adapter. Read and write patterns must be safe relative resource paths."
+        }
+      },
+      "required": [
+        "effect",
+        "operation",
+        "pattern"
+      ],
+      "additionalProperties": false,
+      "description": "One permission rule. Rules retain declaration order; the target client determines enforcement semantics."
+    },
+    "parameter": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Input token name used in ${input:name}. It must be nonempty and contain no }, colon or NUL."
+        },
+        "description": {
+          "type": "string",
+          "description": "User-facing explanation of the input requested by the command."
+        },
+        "defaultValue": {
+          "type": "string",
+          "description": "Optional literal default input text. Omission leaves the default unspecified; an empty string is an explicit empty default."
+        }
+      },
+      "required": [
+        "name",
+        "description"
+      ],
+      "additionalProperties": false,
+      "description": "A named command input. Parameter names must be unique within the command; inline prompt tokens must refer to declared parameters."
+    },
+    "promptDeclaration": {
+      "type": "object",
+      "properties": {
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/section"
+          },
+          "maxItems": 10000,
+          "description": "Instruction sections in rendering order, including repeated references. Omission or an empty sequence supplies none."
+        },
+        "append": {
+          "type": "string",
+          "description": "Relative file appended to the prompt by the consuming operation. In project scope it uses the declaring source; in user scope it is relative to the user home directory. Omission appends no file."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional scope/platform restrictions for this named prompt. Omission imposes no additional restriction."
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "A named ChatGPT prompt composed from ordered instruction sections and an optional append file. Names are the keys in chatgpt; omission of sections means an empty sequence."
+    },
+    "override": {
+      "type": "object",
+      "properties": {
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Recipients for this skill instead of component/default recipients. Omission inherits; an empty list selects no recipients. Enclosing conditions still restrict the result."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "link",
+            "copy",
+            "edit"
+          ],
+          "description": "Installation mode for this skill instead of the component mode. Omission inherits. edit requires a live local source without a requirement."
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "Per-skill recipient and installation-mode overrides. The mapping key is the skill name and must belong to an explicit selection when one is supplied."
+    },
+    "requirement": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "branch": {
+              "type": "string",
+              "description": "Track the named Git branch."
+            }
+          },
+          "required": [
+            "branch"
+          ],
+          "additionalProperties": false,
+          "description": "Track the named Git branch."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "revision": {
+              "type": "string",
+              "description": "Select the specified Git revision."
+            }
+          },
+          "required": [
+            "revision"
+          ],
+          "additionalProperties": false,
+          "description": "Select the specified Git revision."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "exact": {
+              "type": "string",
+              "description": "Select exactly this semantic version tag."
+            }
+          },
+          "required": [
+            "exact"
+          ],
+          "additionalProperties": false,
+          "description": "Select exactly this semantic version tag."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "description": "Inclusive semantic-version lower bound, below the next major version."
+            }
+          },
+          "required": [
+            "from"
+          ],
+          "additionalProperties": false,
+          "description": "Inclusive semantic-version lower bound, below the next major version."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "upToNextMinor": {
+              "type": "string",
+              "description": "Inclusive semantic-version lower bound, below the next minor version."
+            }
+          },
+          "required": [
+            "upToNextMinor"
+          ],
+          "additionalProperties": false,
+          "description": "Inclusive semantic-version lower bound, below the next minor version."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "from": {
+              "type": "string",
+              "description": "Inclusive semantic-version lower bound."
+            },
+            "to": {
+              "type": "string",
+              "description": "Exclusive semantic-version upper bound, greater than from."
+            }
+          },
+          "required": [
+            "from",
+            "to"
+          ],
+          "additionalProperties": false,
+          "description": "Semantic-version interval with an inclusive lower bound and exclusive upper bound. The lower bound must be less than the upper bound."
+        }
+      ],
+      "description": "One Git selection policy, also applicable to local Git repositories. Version requirements select semantic-version tags; a resolved lock records the exact revision. Reading the declaration never performs resolution.",
+      "examples": [
+        {
+          "from": "1.2.0"
+        },
+        {
+          "from": "1.2.0",
+          "to": "2.0.0"
+        },
+        {
+          "branch": "main"
+        }
+      ]
+    },
+    "source": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "description": "Git transport URL. Complete URLs avoid canonicalization warnings; normalized repository identities must be distinct across aliases."
+            },
+            "subpath": {
+              "type": "string",
+              "description": "Safe relative discovery path inside the source. Omission uses the source root; it cannot escape that root."
+            },
+            "requirement": {
+              "$ref": "#/$defs/requirement",
+              "description": "Git selection policy. Omission leaves the source without an explicit requirement; resolution and exact locking belong to the consuming operation."
+            }
+          },
+          "required": [
+            "url"
+          ],
+          "additionalProperties": false,
+          "description": "Git repository selected by a transport URL and optional requirement."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "path": {
+              "type": "string",
+              "description": "Local path, relative to the declaring project directory unless absolute or home-relative. A requirement selects committed content from a local Git repository; edit mode requires no requirement."
+            },
+            "subpath": {
+              "type": "string",
+              "description": "Safe relative discovery path inside the source. Omission uses the source root; it cannot escape that root."
+            },
+            "requirement": {
+              "$ref": "#/$defs/requirement",
+              "description": "Git selection policy. Omission leaves the source without an explicit requirement; resolution and exact locking belong to the consuming operation."
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "additionalProperties": false,
+          "description": "Local source interpreted using the directories of its declaring environment."
+        },
+        {
+          "type": "object",
+          "properties": {
+            "index": {
+              "type": "string",
+              "description": "HTTP or HTTPS well-known skill index URL, without embedded credentials or fragment. Git requirements do not apply to this source kind."
+            },
+            "subpath": {
+              "type": "string",
+              "description": "Safe relative discovery path inside the source. Omission uses the source root; it cannot escape that root."
+            }
+          },
+          "required": [
+            "index"
+          ],
+          "additionalProperties": false,
+          "description": "Well-known skill index accessed only during source-consuming operations."
+        }
+      ],
+      "description": "Exactly one Git URL, local path or well-known skill index per alias. subpath narrows the discovery root. No source is accessed while reading the declaration."
+    },
+    "componentReference": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "enum": [
+            "skill",
+            "instruction",
+            "mcpServer",
+            "hook",
+            "subagent",
+            "command",
+            "lspServer",
+            "permissions",
+            "ignore",
+            "plugin"
+          ],
+          "description": "Kind of the individual plugin member to exclude."
+        },
+        "name": {
+          "type": "string",
+          "description": "Relative member name within the plugin, paired with kind to identify the exclusion. Duplicate kind/name exclusions are errors."
+        }
+      },
+      "required": [
+        "kind",
+        "name"
+      ],
+      "additionalProperties": false,
+      "description": "A typed member reference used to exclude one component from a plugin expansion. The singular skill and instruction kinds identify individual members."
+    },
+    "component_skills": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "skills",
+          "description": "Selects the skills component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "source": {
+          "type": "string",
+          "description": "Required source alias, or . for the current declaring source. Source resolution occurs only in the consuming operation."
+        },
+        "select": {
+          "oneOf": [
+            {
+              "const": "all",
+              "description": "Select all discovered skills, subject to exclusions."
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "maxItems": 10000,
+              "description": "Select only these skill names; an empty sequence selects none."
+            }
+          ],
+          "description": "all or omission selects all discovered skills; a name sequence selects those skills. An empty sequence selects none. Selection is combined with exclude and per-skill overrides."
+        },
+        "exclude": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "description": "Skill names removed from the selection. Omission or an empty sequence excludes none."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "link",
+            "copy",
+            "edit"
+          ],
+          "description": "link shares cached content, copy creates an installed directory, and edit links live local content. Omission defaults to link. edit requires a local source without a requirement or pin."
+        },
+        "overrides": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/override"
+          },
+          "maxProperties": 10000,
+          "description": "Skill names mapped to recipient/mode overrides. Omission or an empty mapping supplies none; omitted override fields inherit the component settings."
+        },
+        "path": {
+          "type": "string",
+          "description": "Optional discovery path relative to the selected filesystem source view. Narrows discovery without changing containment. Not supported for index sources."
+        }
+      },
+      "required": [
+        "kind",
+        "source"
+      ],
+      "additionalProperties": false,
+      "description": "Select skills from a source and declare their recipients and installation modes.",
+      "examples": [
+        {
+          "kind": "skills",
+          "source": "team",
+          "select": [
+            "review"
+          ],
+          "agents": [
+            "codex"
+          ]
+        }
+      ]
+    },
+    "component_instructions": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "instructions",
+          "description": "Selects the instructions component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "sections": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/section"
+          },
+          "maxItems": 10000,
+          "description": "Instruction sections in rendering order. Omission or an empty sequence supplies none; repeated references retain their occurrences."
+        },
+        "chatgpt": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/promptDeclaration"
+          },
+          "maxProperties": 10000,
+          "description": "Named ChatGPT prompts retained in declaration order, separate from agent-targeted sections. Omission or an empty mapping declares none."
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false,
+      "description": "Compose instruction targets and named ChatGPT prompts from ordered section references."
+    },
+    "mcpRegistry": {
+      "type": "object",
+      "description": "The captured registry server version and selected executable package or endpoint.",
+      "properties": {
+        "registry": {
+          "type": "string",
+          "description": "Registry base URL as observed at selection."
+        },
+        "server": {
+          "type": "string",
+          "description": "Full server name in the registry."
+        },
+        "version": {
+          "type": "string",
+          "description": "Exact version of the server definition."
+        },
+        "origin": {
+          "type": "string",
+          "description": "Canonical HTTP origin of the selected endpoint or artifact registry."
+        },
+        "package": {
+          "type": "string",
+          "description": "Exact package or image coordinate for a stdio selection."
+        },
+        "invocationDigest": {
+          "type": "string",
+          "description": "Digest binding the captured registry selection to its typed invocation."
+        },
+        "portableBindings": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "maxProperties": 10000,
+          "description": "Digests of non-secret registry literals eligible for portable export."
+        }
+      },
+      "required": [
+        "registry",
+        "server",
+        "version",
+        "origin"
+      ],
+      "additionalProperties": false
+    },
+    "component_mcpServer": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "mcpServer",
+          "description": "Selects the mcpServer component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "registry": {
+          "$ref": "#/$defs/mcpRegistry",
+          "description": "Origin and version of a registry-selected MCP definition."
+        },
+        "transport": {
+          "$ref": "#/$defs/transport",
+          "description": "Required MCP transport and its unresolved connection settings."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "transport"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named MCP server connection without starting or contacting it."
+    },
+    "component_hook": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "hook",
+          "description": "Selects the hook component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "event": {
+          "$ref": "#/$defs/event",
+          "description": "Required portable or native hook event. Native events require exactly one explicit component recipient."
+        },
+        "run": {
+          "$ref": "#/$defs/run",
+          "description": "Required invocation performed when the target client triggers this hook. Declaration reads never execute it."
+        },
+        "matcher": {
+          "type": "string",
+          "description": "Optional target-client matcher text. Omission leaves matching unspecified; support and interpretation belong to the adapter."
+        },
+        "timeoutSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "x-agents-scalar-kind": "integer",
+          "description": "Positive plain integer timeout in seconds. Omission leaves the timeout unspecified. Core rejects decimal spellings such as 1.0 and out-of-range integers."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "event",
+        "run"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named event-triggered invocation without executing it."
+    },
+    "component_subagent": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "subagent",
+          "description": "Selects the subagent component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "description": {
+          "type": "string",
+          "description": "User-facing explanation of when to use this subagent."
+        },
+        "prompt": {
+          "$ref": "#/$defs/prompt",
+          "description": "Required inline prompt or prompt-file reference. File contents are not read during declaration parsing."
+        },
+        "model": {
+          "type": "string",
+          "description": "Optional target-client model identifier. Omission leaves model selection unspecified."
+        },
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "description": "Optional target-client tool names. Omission leaves the tool list unspecified; an empty sequence is an explicit empty list."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "description",
+        "prompt"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named subagent with a description and prompt body."
+    },
+    "component_command": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "command",
+          "description": "Selects the command component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "description": {
+          "type": "string",
+          "description": "User-facing explanation of this prompt command."
+        },
+        "prompt": {
+          "$ref": "#/$defs/prompt",
+          "description": "Required inline prompt or prompt-file reference. ${input:name} refers to a declared parameter; $${input:name} is literal text."
+        },
+        "parameters": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/parameter"
+          },
+          "maxItems": 10000,
+          "description": "Inputs in declaration order. Omission or an empty sequence declares none. Names must be unique and inline prompt tokens must refer to these names."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "description",
+        "prompt"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named prompt command and its input parameters."
+    },
+    "component_lspServer": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "lspServer",
+          "description": "Selects the lspServer component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "run": {
+          "$ref": "#/$defs/run",
+          "description": "Required language server invocation, retained as data until used by the consuming operation."
+        },
+        "languages": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "maxProperties": 10000,
+          "description": "File extensions, including a leading dot, mapped to nonempty language identifiers. An empty mapping declares no extension associations.",
+          "examples": [
+            {
+              ".swift": "swift"
+            }
+          ]
+        },
+        "initializationOptions": {
+          "type": "object",
+          "additionalProperties": {
+            "x-agents-native-value": true,
+            "description": "Arbitrary native data, including null, nested arrays/objects and decimals with exact lexical identity. Bindings are not evaluated here."
+          },
+          "maxProperties": 10000,
+          "description": "Native values passed as language server initialization options. Omission or an empty mapping supplies none. Values retain Core integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly marks a decimal. Null and nested arrays/objects are data, not runtime bindings."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "run",
+        "languages"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named language server invocation and extension-to-language mapping."
+    },
+    "component_permissions": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "permissions",
+          "description": "Selects the permissions component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "rules": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/rule"
+          },
+          "maxItems": 10000,
+          "description": "Permission rules in declaration order. An empty sequence declares no rules. Enforcement belongs to the target client."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "rules"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named ordered collection of client permission rules."
+    },
+    "component_ignore": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "ignore",
+          "description": "Selects the ignore component shape."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "patterns": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "maxItems": 10000,
+          "description": "Ignore patterns in declaration order, interpreted by the target client for the selected purpose. An empty sequence declares none."
+        },
+        "purpose": {
+          "type": "string",
+          "enum": [
+            "context",
+            "indexing"
+          ],
+          "description": "context excludes content from model context; indexing excludes it from indexing. Omission defaults to context; support is checked by the consuming adapter."
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "patterns"
+      ],
+      "additionalProperties": false,
+      "description": "Declare a named collection of context or indexing ignore patterns."
+    },
+    "component": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/component_skills"
+        },
+        {
+          "$ref": "#/$defs/component_instructions"
+        },
+        {
+          "$ref": "#/$defs/component_mcpServer"
+        },
+        {
+          "$ref": "#/$defs/component_hook"
+        },
+        {
+          "$ref": "#/$defs/component_subagent"
+        },
+        {
+          "$ref": "#/$defs/component_command"
+        },
+        {
+          "$ref": "#/$defs/component_lspServer"
+        },
+        {
+          "$ref": "#/$defs/component_permissions"
+        },
+        {
+          "$ref": "#/$defs/component_ignore"
+        },
+        {
+          "$ref": "#/$defs/component_plugin"
+        },
+        {
+          "$ref": "#/$defs/component_pluginID"
+        },
+        {
+          "$ref": "#/$defs/component_pluginBundle"
+        }
+      ],
+      "description": "One component declaration, selected by its required kind. All fields are checked even when the component is inactive; target-client support is evaluated by the consuming operation."
+    },
+    "use": {
+      "type": "object",
+      "properties": {
+        "group": {
+          "type": "string",
+          "description": "Required group name. Without source it must name a local group; a named source must export the group before linking can use it."
+        },
+        "source": {
+          "type": "string",
+          "description": "Alias of the producer exporting this group. Omission selects a local group; . addresses the current source. Remote source aliases are not rebound in the importing document."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions for this expansion, intersected with group and enclosing conditions. Omission imposes no additional restriction."
+        }
+      },
+      "required": [
+        "group"
+      ],
+      "additionalProperties": false,
+      "description": "Activate a local group or an exported group from a source. Uses retain order and occurrences; nested conditions intersect and source aliases remain local to their declaring document.",
+      "examples": [
+        {
+          "group": "checks"
+        },
+        {
+          "group": "checks",
+          "source": "team"
+        }
+      ]
+    },
+    "group": {
+      "type": "object",
+      "properties": {
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
+          },
+          "maxItems": 10000,
+          "description": "Direct components retained in declaration order. Omission or an empty sequence contributes none."
+        },
+        "uses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/use"
+          },
+          "maxItems": 10000,
+          "description": "Nested group uses expanded in declaration order. Omission or an empty sequence references none."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Restrictions intersected with each importing use and nested component/section condition. Omission imposes no additional restriction."
+        }
+      },
+      "required": [],
+      "additionalProperties": false,
+      "description": "A reusable group of direct components and nested uses. Definition alone does not activate it. Local use cycles are rejected, and unused or inactive contents are still validated."
+    },
+    "whenLeafClause": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "remote": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "has": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "hasAll": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        }
+      },
+      "additionalProperties": false
+    },
+    "whenClause": {
+      "type": "object",
+      "minProperties": 1,
+      "properties": {
+        "path": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "remote": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "has": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "hasAll": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "maxItems": 10000
+        },
+        "not": {
+          "$ref": "#/$defs/whenLeafClause"
+        }
+      },
+      "additionalProperties": false
+    },
+    "profile": {
+      "type": "object",
+      "properties": {
+        "when": {
+          "oneOf": [
+            {
+              "$ref": "#/$defs/whenClause"
+            },
+            {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/whenClause"
+              },
+              "minItems": 1,
+              "maxItems": 10000
+            }
+          ],
+          "description": "Match any clause. Within each clause all predicates must match."
+        },
+        "sources": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/source"
+          },
+          "maxProperties": 10000
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/component"
+          },
+          "maxItems": 10000
+        }
+      },
+      "required": [
+        "when",
+        "components"
+      ],
+      "additionalProperties": false
+    },
+    "component_plugin": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "plugin"
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "source": {
+          "type": "string",
+          "description": "Source alias or . for the declaring source."
+        },
+        "path": {
+          "type": "string",
+          "description": "Relative plugin directory under the selected source."
+        },
+        "mode": {
+          "const": "components",
+          "description": "Expand selected bundle members into managed components."
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/agent"
+          },
+          "maxItems": 10000,
+          "description": "Explicit component recipients. Omission inherits the declaring document's defaultAgents; an empty list selects none. Conditions further restrict effective recipients."
+        },
+        "native": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "x-agents-native-value": true,
+              "description": "Arbitrary native data. Core preserves numeric kind and decimal lexical identity, including explicit !!float scalar payloads; general JSON Schema does not express these YAML-specific checks."
+            },
+            "maxProperties": 10000,
+            "description": "Native fields for one client schema identifier. Keys and values remain client data; portable field ownership and deployment support are checked by the consuming operation."
+          },
+          "maxProperties": 10000,
+          "description": "Client-schema identifiers mapped to native field mappings. Omission or an empty mapping supplies no native fields. Values are data, never environment/secret bindings: strings, representable integers, finite decimals, booleans, null, arrays and objects. Core preserves integer/decimal kind and exact decimal text; !!float \"1.00\" explicitly retains decimal identity, which general JSON Schema cannot validate. Objects have unordered domain semantics and << is an ordinary key."
+        },
+        "select": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "enum": [
+              "skills",
+              "instructions",
+              "mcpServer",
+              "hook",
+              "subagent",
+              "command",
+              "lspServer",
+              "permissions",
+              "ignore",
+              "plugin"
+            ]
+          },
+          "description": "Omission includes all kinds. An empty list selects none."
+        },
+        "exclude": {
+          "type": "array",
+          "maxItems": 10000,
+          "items": {
+            "$ref": "#/$defs/componentReference"
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "mode",
+        "source",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "component_pluginID": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "plugin"
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "mode": {
+          "const": "host",
+          "description": "Register the bundle or catalog entry with the host. A pluginId implies host mode."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Desired host enablement. Defaults to true."
+        },
+        "claudeScope": {
+          "enum": [
+            "user",
+            "project",
+            "local"
+          ]
+        },
+        "agents": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 1,
+          "items": {
+            "enum": [
+              "codex",
+              "claude-code",
+              "cursor",
+              "antigravity",
+              "gemini-cli"
+            ]
+          }
+        },
+        "pluginId": {
+          "type": "string"
+        },
+        "marketplace": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "pluginId",
+        "agents"
+      ],
+      "additionalProperties": false
+    },
+    "component_pluginBundle": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "const": "plugin"
+        },
+        "name": {
+          "type": "string",
+          "description": "Required relative component name, retained as its symbolic identity. Nested names use / separators; empty, . and .. segments are not allowed."
+        },
+        "condition": {
+          "$ref": "#/$defs/condition",
+          "description": "Additional restrictions intersected with enclosing group/use conditions. Omission imposes no additional restriction; inactive components remain validated and preserved."
+        },
+        "mode": {
+          "const": "host",
+          "description": "Register the bundle or catalog entry with the host. A pluginId implies host mode."
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "Desired host enablement. Defaults to true."
+        },
+        "claudeScope": {
+          "enum": [
+            "user",
+            "project",
+            "local"
+          ]
+        },
+        "source": {
+          "type": "string",
+          "description": "Source alias or . for the declaring source."
+        },
+        "path": {
+          "type": "string",
+          "description": "Relative plugin directory under the selected source."
+        },
+        "agents": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 10000,
+          "items": {
+            "enum": [
+              "codex",
+              "claude-code",
+              "cursor",
+              "antigravity",
+              "gemini-cli"
+            ]
+          }
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "mode",
+        "source",
+        "path",
+        "agents"
+      ],
+      "additionalProperties": false
+    }
+  }
+}

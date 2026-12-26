@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsSkills
 import Foundation
+import KagomeCore
+import KagomeSkills
 
 struct ImportSkillContent {
   let path: String

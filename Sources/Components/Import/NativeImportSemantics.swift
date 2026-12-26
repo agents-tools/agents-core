@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 import NativeDocuments
 
 /// Reuses F's finite conversion/validation rather than maintaining another native field table.

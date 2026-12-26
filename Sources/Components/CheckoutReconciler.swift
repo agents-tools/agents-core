@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// A lowering is the smallest independently renderable contribution. Selection is by
 /// logical owner and reader, never by the generation-local lowering or occurrence number.

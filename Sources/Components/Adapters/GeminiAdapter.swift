@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Explicit type with url fixes transport; httpUrl is a deprecated Streamable HTTP field.
 enum GeminiAdapter {

@@ -2,27 +2,49 @@
 
 ## Scope Locations
 
-| Scope | Declaration | Lock | Watch state | Cache |
-| --- | --- | --- | --- | --- |
-| Project | `.agent/agents.yaml` | `.agent/agents.resolved` | `.agent/agents.watch` | `.agent/cache/` |
-| User | `~/.agents/agents.yaml` | `~/.agents/agents.resolved` | `~/.agents/agents.watch` | `~/.agents/cache/` |
+| Role | User default | Project |
+| --- | --- | --- |
+| Declaration and lock | `~/.config/kagome/{facet.yaml,facet.lock}` | `facet.yaml`, `facet.lock` |
+| Optional policy and catalogs | `~/.config/kagome/` | `.agents/` |
+| Authored skills and instructions | `~/.agents/` | `.agents/` |
+| Local state | `~/.local/state/kagome/` | `.agents/.facet/` |
+| Retained deployments and producer trees | `~/.local/share/kagome/{deployed,packages}/` | `.agents/.facet/{deployed,packages}/` |
+| Disposable acquisitions | `~/.cache/kagome/` | `.agents/.facet/cache/` |
 
-User paths are relative to `RuntimeEnvironment.homeDirectory`. State files
-belong to their scope. A project may commit its declaration and lock; the cache,
-the writer lock and the journal stay local. `agents.watch` stores subscription
-baselines independently of installed pins; [Watch](Watch.md) describes the
-operations.
+Commit the project declaration and lock together. Keep the primary checkout's
+personal `facet.local.yaml` and the private `.agents/.facet/` directory untracked.
+The state root owns `installed.json`, `materializations.json`, `scope.lock`,
+`transaction.json`, `transaction.new` and `git-refs.pending`. The user state
+root also owns `cursor-host-plugins.json`, lifecycle trust and handoff files,
+`shims.json` and private archive reservations in `recovery/`. Version 2
+reservations bind the full physical state path and its liveness path.
+Shared native receipts stay with the resource in `.agents-native/`.
+
+`KagomePaths` resolves each of config, data, state and cache independently.
+An absolute `KAGOME_<ROLE>_HOME` names the final application
+directory. Otherwise, an absolute `XDG_<ROLE>_HOME` supplies the base for `kagome/`,
+and an empty or relative XDG value selects the default. Malformed explicit
+paths and overlapping roots throw. Clients sharing configuration must use the
+same state and data roots. Compare `RuntimeEnvironment.resolvedPaths().report`
+in each process before changing a shared installation.
+
+The config root also holds `policy.yaml`, `marketplaces.yaml`, `kago.json`
+and machine remotes in `remotes.yaml` with `.remotes.lock`. The data root holds
+`credentials/cli/` and `bin/`. `KAGOME_CREDENTIALS_DIR` names the CLI root itself.
+Desktop snapshots use the real login home's `.local/share/kagome/credentials/app/`.
+Runtime sockets use `KAGO_RUNTIME_DIR`, then `$XDG_RUNTIME_DIR/kagome/kago`,
+then the Darwin per-user temporary directory's `k4e` child on macOS.
 
 ## Declaration
 
-`agents.yaml` records user intent in the [manifest
+`facet.yaml` records user intent in the [manifest
 language](../Reference/Manifest.md). The document is the declaration's only
-truth. `AgentsManifest` parses and validates its bytes and projects them onto
-`AgentsCore.Declaration`, the complete typed symbolic intent with no serialized
+truth. `KagomeManifest` parses and validates its bytes and projects them onto
+`KagomeCore.Declaration`, the complete typed symbolic intent with no serialized
 form. Ordered sources, components, groups, uses, exports, prompt sections and
 parameters retain their occurrences. Conditions, native values, runtime bindings
-and source declaration directories remain data for later linking. `AgentsCore` holds the declaration's bytes and evidence, the
-absent-declaration rule and publication, and knows no syntax; `AgentsManifest`
+and source declaration directories remain data for later linking. `KagomeCore` holds the declaration's bytes and evidence, the
+absent-declaration rule and publication, and knows no syntax; `KagomeManifest`
 extends `StateStore` with declaration reading, planning and loading. Parse, edit
 and deployment-boundary failures are `ManifestFailure` diagnostics located in the declaration
 file.
@@ -53,7 +75,7 @@ are the ordered owners; alias dictionaries and the flat skill/instruction access
 are derived views. Source aliases retain their declaring project and home
 directories so importing code cannot reinterpret their relative paths.
 
-`AgentsUpdates` links the complete declaration, including group uses, conditions,
+`KagomeUpdates` links the complete declaration, including group uses, conditions,
 producer restrictions and native payloads, before choosing concrete deployments.
 Concrete adapters own supported schemas and registered routes. A missing mapping
 or route is an explicit preparation error, not a declaration-reader restriction.
@@ -95,42 +117,39 @@ its scheme. Declaring two aliases for one normalized ID is an error.
 The `.instructions` component holds recipients, ordered section references (a
 bare string for the project's own instructions, `.section(name:source:)` for a
 declared source), and named `chatGPT` prompts with ordered sections and optional
-relative `append` paths. `watch` is a unique alias array. Skill operations
-preserve both and existing watch-state bytes.
+relative `append` paths.
 
 ### Absent declaration
 
-| Declaration | Lock or watch state | Behavior |
+| Declaration | Lock state | Behavior |
 | --- | --- | --- |
-| Absent | Absent | An empty declaration. Reads return empty results; the first write that declares something creates `agents.yaml` with no-replace publication. A write whose declaration and resulting lock are both empty creates neither file. |
+| Absent | Absent | An empty declaration. Reads return empty results; the first write that declares something creates `facet.yaml` with no-replace publication. A write whose declaration and resulting lock are both empty creates neither file. |
 | Present | Any | Normal. An absent lock is an empty resolved state. Declared marketplace packages require committed pins before restore. |
-| Absent | Present | The state cannot be used. Throwing APIs report `CoreError.missingDeclaration` with the declaration path; export returns `.unavailable`, and batch doctor reports a `.stateUnavailable` diagnostic for the affected scope. Nothing is written, and no `.agents.lock` is created. |
+| Absent | Present | The state cannot be used. Throwing APIs report `CoreError.missingDeclaration` with the declaration path; export returns `.unavailable`, and batch doctor reports a `.stateUnavailable` diagnostic for the affected scope. Nothing is written, and no `scope.lock` is created. |
 
 Read paths apply the rule after their pending-recovery check, and writers after
 transaction recovery. Before taking the writer lock, a writer in a scope without
-`.agents.lock`, journal or pending watch-reference marker validates the lock and
-watch state and checks only the declaration's presence. An interrupted first
+`scope.lock`, journal or pending Git-reference marker validates the lock and
+checks only the declaration's presence. An interrupted first
 write of the declaration and lock therefore recovers on the next write instead
-of reporting a missing declaration. Watch state counts because its baselines
-derive from the declaration; treating a missing declaration as empty would let
-the next update remove what was deployed.
+of reporting a missing declaration.
 
 ### Declaration writes
 
 Every declaration write passes through two entries.
-`planDeclaration(_:replacing:prepared:)` in `AgentsManifest` compares the next
+`planDeclaration(_:replacing:prepared:)` in `KagomeManifest` compares the next
 declaration with the previous one the operation read from the same prepared
 baseline. It returns no change when they are semantically equal, and otherwise
 bytes that passed the complete front end and the projection check.
-`stageDeclaration(_:in:prepared:)` in `AgentsCore` publishes those bytes in the
+`stageDeclaration(_:in:prepared:)` in `KagomeCore` publishes those bytes in the
 operation's transaction, expecting the baseline's evidence for the declaration.
-Skill, instruction, watch and update writes use only these entries; adding or
+Skill, instruction and update writes use only these entries; adding or
 changing a source is a difference in the declaration's sources. Combined and
 skill updates leave the declaration unchanged; the transaction still checks its
 prepared evidence through `FileTransaction.requireUnchanged(since:)` before
 publication.
 
-Planning completes before `beforeApply`, cache retention, a watch's Git fetch
+Planning completes before `beforeApply`, cache retention
 and any staging, so an edit that cannot be addressed exactly fails without side
 effects. When the previous declaration differs from the projection of the
 baseline bytes, planning reports a stale preparation,
@@ -145,7 +164,7 @@ Semantic equality decides whether anything changes:
   equal, so URL spelling, relative or absolute local paths and range spelling
   never cause a rewrite;
 - recipient arrays compare as sets, with omitted and empty distinct;
-- omitted and empty exclusions, overrides, prompts, watch lists and skills
+- omitted and empty exclusions, overrides, prompts and skills
   components are equal;
 - components, source aliases, groups, uses, exports, sections and prompts compare
   in order; conditions, symbolic references, runtime bindings and native values
@@ -171,18 +190,14 @@ Without declaration bytes, planning prints the complete typed declaration with t
 [YAML writer](../Reference/Manifest.md#edits-and-source-maps), retaining its
 ordered collections and symbolic group uses. Dictionary-based convenience
 initializers and domain mutations choose deterministic order for new entries.
-First state-declaration creation sorts only the set-like watch aliases; pure
-construction retains input order, and equivalent watch reorders in existing
-documents preserve their bytes.
 The printed bytes pass the same front end and projection check and are published
 with no-replace. A semantically empty declaration creates no file.
 
-One transaction covers the declaration, lock, affected watch state, installation
+One transaction covers the declaration, lock, installation
 targets, cache retention and pruning; a declaration-only change uses the same
 journal and evidence. The declaration is published only as planned source bytes,
-while the lock and watch state keep their own encoders. Preparation records
-presence, physical identity and byte digest for the declaration, lock, watch
-state and related targets. A changed comment, or another inode with equal bytes,
+while the lock keeps its own encoder. Preparation records
+presence, physical identity and byte digest for the declaration, lock and related targets. A changed comment, or another inode with equal bytes,
 therefore invalidates a prepared preview, and a declaration created externally
 after preparation is an existence conflict that keeps the external file.
 
@@ -201,16 +216,15 @@ and newly serialized requirement fields.
 | `LedgerSourceUse.requirement` in the ledger | Newly written records use canonical requirements. Existing records keep their bytes and are compared through a semantic view. A requirement-spelling difference alone never changes pins, reports an update or stages a write. |
 | Linked component pins and change detection | Source identity, discovery root and semantic requirement values are compared; equal ranges have equal meaning. A semantically unchanged lock keeps its original bytes even when another state file changes; a necessary rewrite emits canonical requirements. |
 | Resolution-session reuse and cache descriptors | Requirements are keyed by semantic value. Cache identity and materialization keys use source identity and exact revision or artifact digest; restoration uses the stored pins without re-resolving requirements. |
-| `agents.watch` | Stores source identities and seen baselines, with no requirement. Re-evaluating an equivalent declaration preserves the subscription and baseline; watch-created lock descriptors follow the lock rule. |
 
 State transactions compare semantic state before choosing any serialization and
 never rewrite records on read.
 
 ## Checkout state
 
-Each scope keeps `CheckoutState` in `cache/installed.json`. Its self-contained
+Each scope keeps `CheckoutState` in `installed.json`. Its self-contained
 `appliedLedger` records the graph deployed in this checkout, including
-`nativeAuthorities` for owned regions. The portable `agents.resolved` records
+`nativeAuthorities` for owned regions. The portable `facet.lock` records
 the wanted graph and pins. Switching branches can change that graph while
 the applied ledger and physical targets stay in place.
 
@@ -223,7 +237,7 @@ stages checkout state in the same transaction as the corresponding edits.
 
 ## Resolved ledger
 
-`agents.resolved` is a version 1 JSON ledger. It records exact sources and source
+`facet.lock` is a version 1 JSON ledger. It records exact sources and source
 uses, symbolic components, ordered occurrences and group dependencies, complete
 resources, ownership, deployments and lowerings. Marketplace pins record
 exact declared catalog/package/version selections, acquired archive digests and
@@ -240,12 +254,12 @@ invalid references, unsupported versions and corrupt content objects. Admission
 bounds bytes, depth, nodes, entries and decoded content before object decoding.
 Equivalent state preserves the original bytes. Newly encoded state is deterministic
 JSON with sorted map keys, meaningful array order, a trailing newline and no time
-or machine-temporary fields. Journals and watch state keep their own encoders.
+or machine-temporary fields. Journals keep their own encoders.
 
 `StateStore.loadResolved()` supplies the existing skill/instruction inventory view
 by projecting the ledger. This view is not a second stored graph and is never
 saved as a lock. Native components and dependency relationships remain in the
-ledger. Listings, diagnostics and watch validate the same committed generation.
+ledger. Listings and diagnostics validate the same committed generation.
 An unconfigured empty scope needs no resolved file; a declaration-backed empty
 ledger remains valid.
 
@@ -257,9 +271,9 @@ remain explicit live locations. Regional ownership is distinct from whole-file
 freshness, and existing unmanaged equal values do not grant ownership.
 
 `RetentionReferences` derives the complete source/resource closure, including
-empty groups, container parents, other component domains, watch pins and live
+empty groups, container parents, other component domains and live
 locations. The last skill's removal cannot prune resources still referenced by
-instructions, native components or watch. New materializations and pruning share
+instructions, native components. New materializations and pruning share
 the configuration transaction. Source ref cleanup follows the committed closure
 only after physical commit or recovery.
 
@@ -270,16 +284,15 @@ outputs must agree before publication.
 ## State Transaction and Recovery
 
 The scope's `transaction.json` is the sole persistent transaction owner for
-installation targets, declaration, lock, watch state, cache publication and
+installation targets, declaration, lock, deployment publication and
 pruning. Its protocol accepts regular files, directories and symbolic links
 independently of the declaration format. The declaration is published as the
-source bytes its plan produced; the lock keeps its state encoder and watch state
-its fixed encoder.
+source bytes its plan produced; the lock keeps its state encoder.
 
 ### Preparation and preconditions
 
 Prepare captures presence, physical identity and content digest for declaration,
-lock, watch state and affected targets. `TargetPrecondition`, `PathIdentity` and
+lock and affected targets. `TargetPrecondition`, `PathIdentity` and
 `StatePrecondition` in `UpdatePreconditions.swift` bind those snapshots and
 existing ancestry. Directory target snapshots include descendant identities.
 Linked non-edit content is checked separately from its link; live edit content
@@ -288,11 +301,8 @@ remains live. Domain plans also validate source content and executable flags.
 The scope writer lock covers recovery, preparation, retention and publication.
 Recovery runs first. Apply checks the prepared evidence before retention, after
 retention at commit entry, and after staging before publication. The journal's
-expected preimages are the evidence the plan captured. Watch subscription,
-acknowledgment and removal capture declaration, lock and watch state before
-contacting Git; that evidence is also the baseline for the lock that pruning
-follows. Transactions without a state plan, such as cache publication, do not
-implicitly add declaration, lock or watch preconditions. Domain hooks check
+expected preimages are the evidence the plan captured. Transactions without a state plan, such as deployment publication, do not
+implicitly add declaration or lock preconditions. Domain hooks check
 related inputs that the journal does not replace. State parsing consumes the
 captured raw bytes, so decoded inputs and journal evidence describe the same
 generation.
@@ -302,7 +312,7 @@ invalidate preparation. Another inode with equal bytes also invalidates a
 captured target entry or directory descendant. Apply requires a newly prepared
 plan and never rebases an old edit onto changed inputs.
 
-Readers and writers serialize through `.agents.lock`. Missing scope and target
+Readers and writers serialize through `scope.lock`. Missing scope and target
 ancestry is created with descriptor-relative operations. Parent directories are
 synced before target mutation, including when an interrupted creator left a
 visible entry. Empty ancestor directories can remain after a failed operation.
@@ -321,8 +331,10 @@ the denial. Existing user content and metadata are preserved.
 
 ### Journal records
 
-Journal format version 1 is independent of the manifest language, lock and watch
-versions.
+Journal version 2 uses logical roots `config`, `project-agents`, `state`,
+`deployment`, `packages` and `cache` alongside native and skill roots.
+Undo evidence and private staging stay on each destination parent's volume.
+Disposable acquisitions never hold rollback evidence.
 The root records its version, transaction UUID, scope identity, registered root
 identities, transaction phase, operations, private containers, disposal
 intent, shared physical footprint, reservation readiness and terminal finalization. A journal without this version, or with another version, is retained
@@ -414,7 +426,7 @@ cached by `st_dev` only for the rest of that commit; every commit probes its
 devices again, because a device number can be reused after an unmount.
 Unsupported primitives remove the journal and containers; empty missing ancestry
 may remain. There is no replacing-rename fallback, including for declaration,
-lock and watch creation.
+lock creation.
 
 Only `EINVAL`, `ENOSYS`, `ENOTSUP` and `EOPNOTSUPP` mean unsupported. `EEXIST`
 and `ENOTEMPTY` mean an existence conflict. Other failures retain their errno
@@ -449,12 +461,12 @@ ownership denials are reported rather than bypassed.
 ### Recovery outcomes
 
 Every mutating state operation first checks for an abandoned journal under the
-scope lock, after taking any journal/request shared physical locks, validates watch state and finishes pending reference cleanup before
-proceeding. Recovery never reads the declaration: journal and watch-reference
-recovery complete even when `agents.yaml` does not parse, and orphaned mirror
-locations come from watch state and the lock, then from the mirror's origin.
-Journal recovery selects and syncs a consistent generation before watch
-reconciliation can release any ref. Pending watch-reference recovery also
+scope lock, after taking any journal/request shared physical locks, finishes pending reference cleanup before
+proceeding. Recovery never reads the declaration: journal and Git-reference
+recovery complete even when `facet.yaml` does not parse, and orphaned mirror
+locations come from the applied and committed ledgers, then from the mirror's origin.
+Journal recovery selects and syncs a consistent generation before Git ref
+reconciliation can release any ref. Pending Git-reference recovery also
 reports `CoreError.transactionRecovered` when no journal remains. Retained refs
 remain available while a journal conflict is unresolved.
 
@@ -518,9 +530,9 @@ their journal UUID: recovering a cache publication cannot mark a later combined
 update committed. Failure after a commit marker can still be unresolved if
 recovery material changed. A committed failure is never described as rollback.
 
-The public `StateStore.loadResolved()` and `loadWatch()` in `AgentsCore` and
-`loadDeclaration()` and `loadManifest()` in `AgentsManifest` are read-only, as
-described below; the latter two require `import AgentsManifest`.
+The public `StateStore.loadResolved()` in `KagomeCore` and
+`loadDeclaration()` and `loadManifest()` in `KagomeManifest` are read-only, as
+described below; the latter two require `import KagomeManifest`.
 `loadDeclaration()` returns the complete typed symbolic declaration; `loadManifest()`
 returns the complete `DeclarationDocument`, or `nil` for a
 scope without state. Both can also throw the declaration's `ManifestFailure`.
@@ -642,7 +654,7 @@ locks the scope. It rereads scope and footprint before any preparation callback.
 An expanded footprint releases all locks and re-admits before callback delivery.
 The thread-confined context spans preparation, apply, synchronous failure recovery
 and disposal. Nested scope acquisition or upgrades are refused. Skill,
-instruction, combined update and watch mutations use this same boundary even
+instruction and combined update mutations use this same boundary even
 when only a pending journal requires shared coordination. Unrelated read-only
 scope data does not acquire an absent shared footprint.
 
@@ -691,19 +703,18 @@ creates persistent cache or shared coordination locks, retains content or invoke
 a runtime binding provider. Exact cached objects are reused only through existing
 read locks; missing objects and extraction are cleaned on every exit.
 
-Non-applying skill and instruction operations, listings, previews, watch status
-and watch diff take an existing shared lock, report pending recovery and never
+Non-applying skill and instruction operations, listings and previews take an existing shared lock, report pending recovery and never
 replay it or create state files. With no lock, inspection rechecks for a new
 lock or recovery marker before returning either its result or its error. A
 writer causes that attempt to be discarded and retried under the shared lock.
 Writers create the scope lock before mutation and never remove it. The scope
 lock exists before the declaration is parsed, so a first writer that meets an
-invalid `agents.yaml` reports its `ManifestFailure` after creating
-`.agents.lock`; invalid lock or watch state stops the writer before the lock
+invalid `facet.yaml` reports its `ManifestFailure` after creating
+`scope.lock`; invalid lock state stops the writer before the lock
 exists.
 
-The `load*` accessors follow the same rules and never create `.agents.lock`.
-Pending journals and watch-reference markers stop inspection with
+The `load*` accessors follow the same rules and never create `scope.lock`.
+Pending journals and Git-reference markers stop inspection with
 `CoreError.recoveryPending`, whose description is the recovery diagnostic text
 itself; a mutating operation on the scope performs the recovery. The
 absent-declaration rule applies after this check. Doctor distinguishes pending
@@ -713,37 +724,37 @@ checks needing a consistent generation. Skill doctor uses `pending-recovery` or
 `unresolvedTransaction`. Explicit multi-root instruction audits never write.
 Corrupt or foreign-version journals remain available rather than being replayed.
 
-### Watch references and mirror locks
+### Git references and mirror locks
 
 Mirror Git invocations pass `-c core.fsync=objects,reference,pack-metadata` and
 `-c core.fsyncMethod=fsync`; durability settings never rewrite configuration.
 Mirror configuration must be a regular file, checked before invoking Git. Before
-a Git acknowledgment publishes watch state, existing object bytes and object
+a transaction publishes new pins, existing object bytes and object
 directory entries are flushed as well. The retained ref, its parent, Git config
 and HEAD, and mirror/cache directory entries are synced before the scope journal
 can commit the baseline. This orders durable Git content before the durable
-watch reference; power loss cannot publish a baseline ahead of its retained
+Git reference; power loss cannot publish a baseline ahead of its retained
 content.
 
-Before preparing a watch ref or changing watch/lock pins, the scope writes and
-syncs `watch-refs.pending`. Under the scope lock, reconciliation runs only after
+Before preparing a Git ref or changing ledger pins, the scope writes and
+syncs `git-refs.pending`. Under the scope lock, reconciliation runs only after
 the transaction has committed or journal recovery has selected and synced a
-consistent generation. It removes only `refs/agents-watch/<revision>` refs no
-longer named by watch state, skills, instruction sections or prompt sections.
+consistent generation. It removes only `refs/kagome-pins/<revision>` refs no
+longer named by skills, instruction sections or prompt sections.
 Loose-ref parents and packed refs are synced before the pending marker is
 removed and its parent synced. The marker survives interrupted preparation or
 cleanup, so the next mutating access repeats reconciliation against the
 recovered state; refs needed for rollback remain until that state is durable.
 
-Mirrors are exclusively owned by agents. Each mirror has a per-source lock at
-`cache/locks/<source-key>.lock`, created before cloning or first access. All
+Mirrors are exclusively owned by Facet. Each mirror has a per-source lock at
+`cache/git/locks/<source-key>.lock`, created before cloning or first access. All
 mirror reads and writes take this lock, including instruction listings and
 cached revision inspection. Doctor uses only existing mirror locks; when one is
 absent, cached revision inspection falls back to remote refs without creating
 it. Scope mutations take the scope lock first, then the mirror lock; mirror
 access never acquires the scope lock in reverse order. An instruction listing
-can therefore populate a mirror before `.agents.lock` exists while still
-excluding concurrent recovery and watch mutations.
+can therefore populate a mirror before `scope.lock` exists while still
+excluding concurrent recovery and mirror mutations.
 
 Pending Git ref cleanup can leave mirror Git lock files that prevent safe fetch.
 Recovery takes the mirror lock and validates and syncs their cleanup before Git
@@ -841,7 +852,7 @@ single-item addition carries the normalized source ID and exact discovered name
 into the writer path separately from user-entered names. Rediscovery must match
 that identity or fail with an error asking the caller to retry; its content and
 pin can refresh. Explicit names and `all` enter the writer path directly.
-Applying captures the complete declaration, ledger and watch baseline under the
+Applying captures the complete declaration and ledger baseline under the
 admitted locks. One source session links the graph with independent retained pins;
 freeze keeps its ledger and source mapping paired through real lowering. Physical
 aggregation rejects incompatible contributions and prepares shared native documents
@@ -871,14 +882,14 @@ Commit outcome tracking is bound to the combined journal's UUID. Recovering a
 separate cache publication cannot claim that the combined generation committed.
 An uncertain commit-marker write is classified by validated recovery.
 `UpdateApplyError` distinguishes confirmed unchanged and committed generations
-from unresolved recovery, including failures during enclosing watch-reference
+from unresolved recovery, including failures during enclosing Git-reference
 cleanup. A committed error must not be described as rollback. After process
 death the next writer recovers and raises `CoreError.transactionRecovered`;
 consumers retry the whole preparation. Previews reject pending recovery without
 replay. See [Updates](Updates.md) for the public handle and error contracts.
 
 Git object retention and materialized paths follow separate ledger edges.
-Watch baselines and empty groups retain objects without creating pin
+Empty groups retain objects without creating pin
 directories. Legacy self-contained Antigravity inputs retain their recorded
 Git provenance and protect existing refs while replaying from the embedded
 bytes. New Antigravity freezes use the same coordinate-only Git records as

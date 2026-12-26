@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 enum NativeHookLayout {
   static func render(_ lowering: LockedLowering, _ input: ComponentRenderInput) throws

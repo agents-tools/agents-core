@@ -1,15 +1,14 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 extension StateStore {
-  package func save(declaration: Declaration, resolved: ResolvedState, watch: WatchState? = nil)
+  package func save(declaration: Declaration, resolved: ResolvedState)
     throws
   {
     try withLock {
       try declaration.validate(environment: environment)
       try resolved.validate()
-      try watch?.validate()
       let baseline = try StatePrecondition(store: self)
       let previous = try readDeclaration(prepared: baseline)
       var change = try planDeclaration(declaration, replacing: previous, prepared: baseline)
@@ -27,11 +26,6 @@ extension StateStore {
       }
       let ledger = resolved == ResolvedState() ? ResolvedLedger() : existing
       try stageLedger(ledger, limits: .standard, transaction: transaction, prepared: baseline)
-      if let watch {
-        try transaction.replace(
-          watchURL, with: .data(StateStore.encode(watch)),
-          expecting: baseline.evidence(for: watchURL))
-      }
       try transaction.commit()
     }
   }
@@ -40,12 +34,10 @@ extension StateStore {
 
 extension StateStore {
   package func save(
-    declaration: Declaration, ledger: ResolvedLedger, watch: WatchState? = nil
+    declaration: Declaration, ledger: ResolvedLedger
   ) throws {
     try withLock {
       try declaration.validate(environment: environment)
-      try watch?.validate()
-      _ = try readWatch()
       let baseline = try StatePrecondition(store: self)
       let previous = try readDeclaration(prepared: baseline)
       let change =
@@ -56,11 +48,6 @@ extension StateStore {
       transaction.requireUnchanged(since: baseline)
       try stageDeclaration(change, in: transaction, prepared: baseline)
       try stageLedger(ledger, limits: .standard, transaction: transaction, prepared: baseline)
-      if let watch {
-        try transaction.replace(
-          watchURL, with: .data(StateStore.encode(watch)),
-          expecting: baseline.evidence(for: watchURL))
-      }
       try transaction.commit()
     }
   }

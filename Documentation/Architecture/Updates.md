@@ -1,6 +1,6 @@
 # Configuration Lifecycle
 
-`AgentsUpdates` owns configuration update, declaration edit, removal and locked
+`KagomeUpdates` owns configuration update, declaration edit, removal and locked
 restore for one project or user scope. It composes the complete YAML declaration,
 linked source graph, resolved ledger, domain rendering and native regional edits.
 Consumers own command parsing, presentation and completion output.
@@ -55,7 +55,7 @@ the same fingerprint. This is a presentation comparison, not an authorization to
 
 ## Preparation and Application
 
-The stages in `AgentsUpdates/Stages/` consume an `ExecutionIntent`.
+The stages in `KagomeUpdates/Stages/` consume an `ExecutionIntent`.
 `ScopeAdmission` captures the scope and coordinates physical targets.
 `GraphLinkStage` links and freezes declarations or replays pinned resources.
 `ReconcilePlanStage` uses the [checkout state](State.md#checkout-state) and
@@ -68,7 +68,7 @@ footprint; preparation releases the locks and readmits the union before deliveri
 the consumer closure. Finite skill installation targets for current and previous
 slots join this admission union and retain their legacy directory/link intention.
 This never repeats a delivered callback or binding provider.
-It captures declaration, ledger and watch together, links and freezes one paired
+It captures declaration and ledger together, links and freezes one paired
 source result, lowers it and aggregates contributions by physical destination.
 Shared native files receive one aggregated regional edit with all logical owners.
 
@@ -86,7 +86,7 @@ private freshness, ownership, permission, binding and publication checks.
 
 Application validates the captured state, targets, linked inputs and forwarding
 decisions. Live skill contents stay live while their source identity and valid
-metadata remain required. It retains the complete ledger/watch closure, stages
+metadata remain required. It retains the complete ledger closure, stages
 resources, selected deployments, declaration, ledger, receipts and pruning, and
 commits through one `FileTransaction`. Required literal bindings are resolved only
 inside Core's private staged render. Ordinary application never starts an MCP
@@ -163,13 +163,13 @@ explicit authoring location. Native restore preserves unmanaged regions.
 
 `SkillOperations` and `InstructionOperations` retain their type identities.
 Their add, update, remove and restore methods are public extensions in
-`AgentsUpdates`; consumers calling them must depend on and import `AgentsUpdates`
+`KagomeUpdates`; consumers calling them must depend on and import `KagomeUpdates`
 as well as the domain product. Discovery, frontmatter and text rendering stay in
 the domain modules. Skill-only restore and update apply only the skill domain.
 `InstructionOperations.renderChatGPT` verifies locked sections and reads the current
 consumer-owned append file at export. Update and install do not require that file;
 producer-owned append resources remain frozen at their selected source.
-Watch remains a separate subscription API. Add inspection returns
+Add inspection returns
 source-relative `Skill.path` and `Skill.skillFile` coordinates. Discovery and
 application may share verified exact Git exports or archive bytes for one
 operation. Each admission observes mutable Git selections and validates its
@@ -196,7 +196,7 @@ linkers, renderers or binding providers. See [State](State.md) for durability an
 concurrent-writer guarantees.
 
 ```swift
-import AgentsUpdates
+import KagomeUpdates
 
 let receipt = try UpdateOperations.withPreparedUpdate { update in
   render(update.report)
@@ -228,7 +228,7 @@ diagnostics and empty host inventory. The inventory-only call throws
 
 `UpdateOperations.inspect` captures the Manifest document (including typed values,
 source maps and NodeIDs), complete declaration, source/component/occurrence/group
-and resource descriptions, deployments, watch state and recovery diagnostics under
+and resource descriptions, deployments and recovery diagnostics under
 one admitted read footprint. Public record IDs join these immutable descriptions;
 logical selections remain independent of revisions and temporary directories.
 The report excludes retained content objects and complete native file bytes.
@@ -348,20 +348,6 @@ committed; durable rollback stays rolled back even with pending cleanup. Earlier
 recovery failure has unchanged current disposition and pending recovery evidence.
 No executing resource or borrowed descriptor outlives the synchronous return.
 
-`WatchOperations.previewAdd` and `previewRemove` produce immutable confirmation
-requests with a stable fingerprint, selected source/content and read locations.
-Add resolves Git in disposable storage or uses the existing verified index reader;
-preview never retains content, changes scope files or recovers. `apply(preview)`
-revalidates scope state and exact content in the existing subscription writer.
-`UpdateOperations.performWatch(preview)` returns that writer's outer
-`UpdateCompletion<WatchChange>` without nesting a transaction. Subscriptions do
-not deploy native targets or skills.
-
-Watch consumers can pass a displayed `WatchStatus` to `WatchOperations.seen`.
-The existing writer revalidates both normalized source identity and the exact Git
-commit or artifact digest map before retention and watch-state publication. A
-redirected alias or changed content requires refresh. Status and diff never deploy
-configuration.
 
 Concrete native contributions are decoded from their sealed F artifacts inside
 replay's resource lifetime. Composition resolves D's closed routes and descriptor
@@ -412,7 +398,7 @@ returns the in-progress or recorded result. A fresh review supports an
 intentional repeat. Recovery does not replay effects.
 
 Project enablement binds the complete canonical subtree digest to the physical
-root and canonical path. Receipts live in `~/.agents/lifecycle/receipts.json`
+root and canonical path. Receipts live in `~/.local/state/kagome/lifecycle/receipts.json`
 with owner-private access. Receipt replacement serializes updates across roots.
 Each grant or revoke advances the selected root's revision. The project handoff
 lock orders revocation against a command spawn or webhook resume. Each action

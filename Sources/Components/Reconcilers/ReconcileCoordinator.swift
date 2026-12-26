@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsSkills
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeSkills
 import NativeDocuments
 
 protocol ResourceReconciler {
@@ -200,7 +200,7 @@ package final class ReconcileCoordinator: PreparedEvidence {
       {
         let path = try installationURL(deployment)
         if try TargetPrecondition(path).exists {
-          throw CoreError.invalidState("restore agents.resolved before reconciling installed files")
+          throw CoreError.invalidState("restore facet.lock before reconciling installed files")
         }
       }
     }
@@ -574,7 +574,8 @@ package final class ReconcileCoordinator: PreparedEvidence {
       let container =
         retainedArtifact
         ? destination
-        : store.cacheDirectory.appendingPathComponent("artifact-content/" + String(id.dropFirst(7)))
+        : store.deploymentDirectory.appendingPathComponent(
+          "artifact-content/" + String(id.dropFirst(7)))
       guard staged.insert(container.path).inserted else { continue }
       let artifactFlags =
         retainedArtifact

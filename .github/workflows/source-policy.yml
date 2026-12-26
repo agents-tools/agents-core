@@ -17,7 +17,7 @@ concurrency:
 jobs:
   policy:
     if: github.event_name != 'push' || !github.event.deleted
-    uses: agents-tools/github-workflows/.github/workflows/policy.yml@c43c31fcb6dbe8fbde9bfc72621951ac741d784d
+    uses: kagome-sh/github-workflows/.github/workflows/policy.yml@fd3aac32c4a242b579e1edc032e2328c757b98f0
     with:
       allow-terms: |
         ChatGPT

@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 extension NativeSourceImport {
   static func hooks(

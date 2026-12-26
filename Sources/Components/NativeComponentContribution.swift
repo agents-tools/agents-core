@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// One frozen logical owner. Physical reader union and native ownership observations belong to E.

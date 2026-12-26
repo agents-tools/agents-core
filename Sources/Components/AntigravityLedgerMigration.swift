@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 /// Legacy representations are paired before selection checks and accepted only after rendering.
 package struct AntigravityLedgerMigration {

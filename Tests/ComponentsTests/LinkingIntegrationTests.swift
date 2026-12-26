@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeManifest
 import StateTestSupport
 import Testing
 
@@ -102,7 +102,7 @@ struct LinkingIntegrationTests {
     let fixture = try LinkFixture()
     try fixture.instruction("guide", at: fixture.project, restrictions: "agents: [\"codex\"]\n")
     try fixture.write(
-      "---\ndescription: [unterminated\n---\nDraft", to: ".agent/instructions/draft.md",
+      "---\ndescription: [unterminated\n---\nDraft", to: ".agents/instructions/draft.md",
       base: fixture.project)
     let graph = try fixture.link(
       "version: 1\ncomponents: [{kind: instructions, sections: [{name: guide}]}]")
@@ -118,7 +118,7 @@ struct LinkingIntegrationTests {
       try fixture.link(
         "version: 1\ncomponents: [{kind: instructions, sections: [{name: missing}]}]")
     }
-    let guide = fixture.project.appendingPathComponent(".agent/instructions/guide.md")
+    let guide = fixture.project.appendingPathComponent(".agents/instructions/guide.md")
     try FileManager.default.removeItem(at: guide)
     try fixture.write(
       "---\ndescription: Selected\n---\nBody", to: "other.md", base: fixture.project)
@@ -134,22 +134,22 @@ struct LinkingIntegrationTests {
     let published = fixture.project.appendingPathComponent("published")
     try fixture.instruction("guide", at: published, restrictions: "scopes: [\"project\"]\n")
     try fixture.write(
-      "---\ndescription: [broken\n---\nDraft", to: ".agent/instructions/draft.md", base: published)
+      "---\ndescription: [broken\n---\nDraft", to: ".agents/instructions/draft.md", base: published)
     let view = try SourceSnapshot(
       snapshot: .init(source: "reader", revision: "live"), pin: nil, root: fixture.project,
       discoveryPath: "published")
     let selected = try InstructionSnapshotReader.read(view, own: "guide")
     let section = try #require(selected)
-    #expect(section.path == "published/.agent/instructions/guide.md")
+    #expect(section.path == "published/.agents/instructions/guide.md")
     #expect(section.section.condition.scopes == [.project])
     #expect(try InstructionSnapshotReader.read(view, own: "missing") == nil)
     #expect(throws: (any Error).self) { try InstructionSnapshotReader.read(view, own: "../guide") }
     #expect(throws: (any Error).self) { try InstructionSnapshotReader.read(view, own: "draft") }
     #expect(throws: (any Error).self) { try InstructionSnapshotReader.read(view, own: true) }
     let agentRoot = try SourceSnapshot(
-      snapshot: view.snapshot, pin: nil, root: fixture.project, discoveryPath: "published/.agent")
+      snapshot: view.snapshot, pin: nil, root: fixture.project, discoveryPath: "published/.agents")
     #expect(try InstructionSnapshotReader.read(agentRoot, own: "guide") == section)
-    let container = published.appendingPathComponent(".agent/instructions")
+    let container = published.appendingPathComponent(".agents/instructions")
     let moved = published.appendingPathComponent("actual")
     try FileManager.default.moveItem(at: container, to: moved)
     try FileManager.default.createSymbolicLink(at: container, withDestinationURL: moved)
@@ -282,8 +282,8 @@ struct LinkingIntegrationTests {
         graph, session: session,
         locations: .init(sources: [
           "local:" + source.path: .init(kind: .registered, root: "project", path: "rules"),
-          "local:" + (scope == .project ? fixture.project : store.directory).path: .init(
-            kind: .registered, root: scope == .project ? "project" : "state", path: "."),
+          "local:" + (scope == .project ? fixture.project : store.configDirectory).path: .init(
+            kind: .registered, root: scope == .project ? "project" : "config", path: "."),
         ]), limits: .standard)
     }
     let restored = try ResolvedLedgerCodec.decode(
@@ -295,10 +295,10 @@ struct LinkingIntegrationTests {
     #expect(component.resources.count == 1)
     let value = try #require(component.payload.object?["localAppend"])
     let location = try LedgerLocation(ledgerValue: value)
-    let roots = ["project": fixture.project, "home": fixture.home, "state": store.directory]
+    let roots = ["project": fixture.project, "home": fixture.home, "config": store.configDirectory]
     #expect(throws: (any Error).self) { try location.readContainedFile(roots: roots) }
     let target = scope == .project ? fixture.project : fixture.home
-    for root in [fixture.project, fixture.home, store.directory] {
+    for root in [fixture.project, fixture.home, store.configDirectory] {
       try fixture.write(root == target ? "first" : "shadow", to: "custom.md", base: root)
     }
     #expect(try location.readContainedFile(roots: roots) == Data("first".utf8))

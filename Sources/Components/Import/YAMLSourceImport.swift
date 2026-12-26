@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 /// A view of the existing immutable YAML graph; no decoded dictionary or parallel value graph.
 struct ImportYAML {

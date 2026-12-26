@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 package enum FixtureGit {
   package static func initialize(_ directory: URL, branch: String = "main") throws {

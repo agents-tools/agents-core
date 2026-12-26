@@ -1,6 +1,6 @@
-import AgentsCore
 import Components
 import Foundation
+import KagomeCore
 import StateTestSupport
 import Testing
 
@@ -11,7 +11,7 @@ struct UserScopeTests {
     let store = StateStore(scope: .user, environment: fixture.environment)
     for (directory, value) in [
       (fixture.project, "project shadow"), (fixture.home, "home shadow"),
-      (store.directory, "package content"),
+      (store.configDirectory, "package content"),
     ] {
       try fixture.write(value, to: "prompt.md", base: directory)
       try fixture.write(value, to: "tools/run", base: directory)
@@ -30,21 +30,22 @@ struct UserScopeTests {
         for component in graph.components {
           #expect(component.recipients == [.codex])
           let provenance = try #require(component.origins.first?.provenance)
-          #expect(provenance.sourceIdentity == "local:" + store.directory.path)
-          #expect(provenance.relativePath == "agents.yaml")
+          #expect(provenance.sourceIdentity == "local:" + store.configDirectory.path)
+          #expect(provenance.relativePath == "facet.yaml")
         }
         for component in graph.components.prefix(2) {
           let resource = try #require(component.resources.first)
           let file = try session.resource(snapshot: resource.snapshot, path: resource.path)
           #expect(try String(contentsOf: file, encoding: .utf8) == "package content")
-          #expect(resource.snapshot.source == "local:" + store.directory.path)
+          #expect(resource.snapshot.source == "local:" + store.configDirectory.path)
         }
         guard case .skill(let skill, .edit, _) = graph.components[2].payload else {
           Issue.record("expected live self-package skill")
           return graph
         }
         #expect(
-          skill.livePath == store.directory.appendingPathComponent("skills/package-content").path)
+          skill.livePath
+            == store.configDirectory.appendingPathComponent("skills/package-content").path)
         return graph
       }
     }
@@ -58,11 +59,11 @@ struct UserScopeTests {
     try fixture.initialize(source)
     try fixture.instruction("rules", at: source, own: false, restrictions: "scopes: [\"user\"]\n")
     try fixture.commit(source)
-    for directory in [fixture.home, store.directory] {
+    for directory in [fixture.home, store.configDirectory] {
       try fixture.instruction("shadow", at: directory.appendingPathComponent("rules"), own: false)
     }
     for (directory, value) in [
-      (fixture.project, "project append shadow"), (store.directory, "package append shadow"),
+      (fixture.project, "project append shadow"), (store.configDirectory, "package append shadow"),
       (fixture.home, "home append"),
     ] {
       try fixture.write(value, to: "append.md", base: directory)
@@ -87,14 +88,14 @@ struct UserScopeTests {
         !graph.components[1].origins[0].dependencies.contains {
           $0.source == "local:" + fixture.home.path
         })
-      #expect(graph.components[1].origins[0].provenance.relativePath == "agents.yaml")
+      #expect(graph.components[1].origins[0].provenance.relativePath == "facet.yaml")
     }
   }
 
   @Test func rootOwnSectionsRequireNamedSourcesAndProducerOwnSectionsRemainValid() throws {
     let fixture = try LinkFixture()
     let store = StateStore(scope: .user, environment: fixture.environment)
-    for directory in [fixture.project, fixture.home, store.directory] {
+    for directory in [fixture.project, fixture.home, store.configDirectory] {
       try fixture.instruction("rules", at: directory)
     }
     for section in ["{name: rules}", "{\"name\": \"rules\", \"source\": \".\"}"] {
@@ -117,7 +118,7 @@ struct UserScopeTests {
     try fixture.initialize(producer)
     try fixture.instruction("producer", at: producer)
     try fixture.write("producer append", to: "append.md", base: producer)
-    try fixture.write("package append shadow", to: "append.md", base: store.directory)
+    try fixture.write("package append shadow", to: "append.md", base: store.configDirectory)
     try fixture.write("home append", to: "append.md", base: fixture.home)
     try fixture.manifest(
       """
@@ -137,7 +138,7 @@ struct UserScopeTests {
       #expect(component.snapshot.revision == pin)
       #expect(component.recipients == [.claudeCode])
       #expect(component.origins[0].provenance.sourceIdentity == "local:" + producer.path)
-      #expect(component.origins[0].provenance.relativePath == ".agent/agents.yaml")
+      #expect(component.origins[0].provenance.relativePath == "facet.yaml")
       #expect(!component.origins[0].consumerEditable)
       let prompt = try #require(graph.components.last)
       #expect(prompt.chatGPT)

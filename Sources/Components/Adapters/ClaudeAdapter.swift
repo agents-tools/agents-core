@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Claude's local audience is a project even though Core routes it to the shared global file.
 enum ClaudeAdapter {

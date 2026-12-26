@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 package enum DeploymentConstruction {
   package static func validateCopiedSkill(_ tree: URL) throws {

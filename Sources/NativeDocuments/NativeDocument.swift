@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import TOMLSemantics
 
 package typealias NativeDocumentBudget = SemanticBudget

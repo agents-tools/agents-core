@@ -1,8 +1,8 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsManifest
-import AgentsSkills
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeManifest
+import KagomeSkills
 
 /// An explicitly chosen adapter document, relative to the source's discovery root.
 package struct SourceCatalogImport: Sendable {
@@ -181,7 +181,7 @@ package struct SourceCatalog: Sendable {
         let declaration = Declaration(
           sources: [alias: source], components: component.map { [$0] } ?? [],
           uses: use.map { [$0] } ?? [])
-        let identity = DocumentIdentity("catalog/agents.yaml")
+        let identity = DocumentIdentity("catalog/facet.yaml")
         let document = try ComponentLinker.linkingDocument(
           for: declaration, identity: identity, store: store, role: store.manifestRole)
         let linker = Linking(
@@ -268,12 +268,12 @@ package struct SourceCatalog: Sendable {
       let discovery = try view.directory(requiringContents: false)
       let manifest = try view.relativePath(
         discovery.appendingPathComponent(
-          discovery.lastPathComponent == ".agent" ? "agents.yaml" : ".agent/agents.yaml"))
+          "facet.yaml"))
       if FileManager.default.fileExists(
         atPath: try view.resource(manifest, recursive: false, optional: true).path)
       {
         let document = try DeclarationDocument(
-          bytes: Array("version: 1\n".utf8), identity: .init("catalog/agents.yaml"))
+          bytes: Array("version: 1\n".utf8), identity: .init("catalog/facet.yaml"))
         let linker = Linking(
           document: document, store: store, platform: platform, session: session,
           directPins: [:], retainedLedger: nil, budget: budget)
@@ -408,10 +408,10 @@ extension SourceCatalog {
       components: [
         .skills(source: alias, .init(select: .names([skill.name])))
       ])
-    let identity = DocumentIdentity("catalog/agents.yaml")
+    let identity = DocumentIdentity("catalog/facet.yaml")
     let document = try ComponentLinker.linkingDocument(
       for: declaration, identity: identity, store: store, role: store.manifestRole)
-    let root = store.scope == .user ? store.directory : store.environment.projectDirectory
+    let root = store.scope == .user ? store.configDirectory : store.environment.projectDirectory
     let consumer = try SourceSnapshot(
       snapshot: .init(source: "local:" + root.path, revision: "live"),
       pin: nil, root: root,
@@ -421,7 +421,7 @@ extension SourceCatalog {
     session.register(consumer)
     let context = LinkingDocument(
       declaration: declaration, document: document, view: consumer,
-      manifestPath: store.scope == .user ? "agents.yaml" : ".agent/agents.yaml", producer: false,
+      manifestPath: "facet.yaml", producer: false,
       importedSources: [alias: view])
     try budget.manifest(consumer.snapshot, path: context.manifestPath, bytes: document.bytes.count)
     let linking = Linking(

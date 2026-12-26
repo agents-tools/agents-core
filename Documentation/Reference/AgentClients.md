@@ -1,11 +1,11 @@
 # Passive agent client inspection
 
-`AgentsUpdates` exposes a synchronous, read-only client observation API. Supply
+`KagomeUpdates` exposes a synchronous, read-only client observation API. Supply
 one captured `RuntimeEnvironment`; the default scope is `.user`.
 
 ```swift
-import AgentsCore
-import AgentsUpdates
+import KagomeCore
+import KagomeUpdates
 
 let environment = RuntimeEnvironment()
 let report = try AgentClientOperations.inspect(environment: environment)

@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 struct InstructionReconciler: ResourceReconciler {
   let plan: ReconcileCoordinator

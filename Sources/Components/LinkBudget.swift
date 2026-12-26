@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 /// Spent work belongs to the whole search, including rejected candidates and repeated paths.
 final class LinkBudget {

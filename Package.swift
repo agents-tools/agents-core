@@ -4,18 +4,19 @@
 import PackageDescription
 
 let package = Package(
-  name: "agents-core",
+  name: "core",
   platforms: [
     .macOS(.v15)
   ],
   products: [
-    .library(name: "AgentsManifest", targets: ["AgentsManifest"]),
-    .library(name: "AgentsCore", targets: ["AgentsCore"]),
-    .library(name: "AgentsSkills", targets: ["AgentsSkills"]),
-    .library(name: "AgentsInstructions", targets: ["AgentsInstructions"]),
-    .library(name: "AgentsUpdates", targets: ["AgentsUpdates"]),
-    .library(name: "AgentsCredentials", targets: ["AgentsCredentials"]),
-    .library(name: "AgentsUsage", targets: ["AgentsUsage"]),
+    .library(name: "KagomePaths", targets: ["KagomePaths"]),
+    .library(name: "KagomeManifest", targets: ["KagomeManifest"]),
+    .library(name: "KagomeCore", targets: ["KagomeCore"]),
+    .library(name: "KagomeSkills", targets: ["KagomeSkills"]),
+    .library(name: "KagomeInstructions", targets: ["KagomeInstructions"]),
+    .library(name: "KagomeUpdates", targets: ["KagomeUpdates"]),
+    .library(name: "KagomeCredentials", targets: ["KagomeCredentials"]),
+    .library(name: "KagomeUsage", targets: ["KagomeUsage"]),
   ],
   dependencies: [
     .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
@@ -25,6 +26,8 @@ let package = Package(
     .package(url: "https://github.com/tree-sitter/tree-sitter", exact: "0.25.10"),
   ],
   targets: [
+    .target(name: "KagomePaths"),
+    .testTarget(name: "KagomePathsTests", dependencies: ["KagomePaths"]),
     .target(
       name: "TOMLSemantics",
       exclude: ["LICENSE", "provenance.json", "PATCHES.md", "upstream.patch"]),
@@ -35,12 +38,12 @@ let package = Package(
     .target(
       name: "NativeDocuments",
       dependencies: [
-        "AgentsCore", "TOMLSemantics", "TreeSitterTOML",
+        "KagomeCore", "TOMLSemantics", "TreeSitterTOML",
         .product(name: "TreeSitter", package: "tree-sitter"),
       ]),
     .testTarget(
       name: "NativeDocumentsTests",
-      dependencies: ["NativeDocuments", "TOMLSemantics", "AgentsCore"]),
+      dependencies: ["NativeDocuments", "TOMLSemantics", "KagomeCore"]),
     .target(
       name: "CPlatform",
       linkerSettings: [
@@ -49,101 +52,102 @@ let package = Package(
         .linkedFramework("CoreFoundation", .when(platforms: [.macOS])),
       ]),
     .target(
-      name: "AgentsCredentials", dependencies: ["CPlatform"],
+      name: "KagomeCredentials", dependencies: ["CPlatform", "KagomePaths"],
       linkerSettings: [
         .linkedFramework("Security", .when(platforms: [.macOS])),
         .linkedFramework("AppKit", .when(platforms: [.macOS])),
       ]),
-    .target(name: "AgentsUsage", dependencies: ["AgentsCredentials"]),
-    .testTarget(name: "AgentsCredentialsTests", dependencies: ["AgentsCredentials", "CPlatform"]),
-    .testTarget(name: "AgentsUsageTests", dependencies: ["AgentsUsage", "AgentsCredentials"]),
+    .target(name: "KagomeUsage", dependencies: ["KagomeCredentials", "KagomePaths"]),
+    .testTarget(name: "KagomeCredentialsTests", dependencies: ["KagomeCredentials", "CPlatform"]),
+    .testTarget(name: "KagomeUsageTests", dependencies: ["KagomeUsage", "KagomeCredentials"]),
     .target(name: "CSQLite", linkerSettings: [.linkedLibrary("sqlite3")]),
     .target(
       name: "TreeSitterYAML", exclude: ["LICENSE", "provenance.json"],
       sources: ["parser.c", "scanner.c"], publicHeadersPath: "include",
       cSettings: [.headerSearchPath(".")]),
     .target(
-      name: "AgentsManifest",
+      name: "KagomeManifest",
       dependencies: [
-        "AgentsCore", "TreeSitterYAML", "Yams",
+        "KagomeCore", "TreeSitterYAML", "Yams",
         .product(name: "TreeSitter", package: "tree-sitter"),
-      ], exclude: ["Resources/agents.schema.json"]),
+      ], exclude: ["Resources/facet.schema.json"]),
     .target(
-      name: "AgentsCore",
+      name: "KagomeCore",
       dependencies: [
-        "CPlatform", "CSQLite", "TOMLSemantics", .product(name: "Crypto", package: "swift-crypto"),
+        "KagomePaths", "CPlatform", "CSQLite", "TOMLSemantics",
+        .product(name: "Crypto", package: "swift-crypto"),
         .product(name: "Markdown", package: "swift-markdown"), "Yams",
       ]
     ),
     .target(
-      name: "AgentsInstructions",
+      name: "KagomeInstructions",
       dependencies: [
-        "AgentsCore", "AgentsManifest", .product(name: "Markdown", package: "swift-markdown"),
+        "KagomeCore", "KagomeManifest", .product(name: "Markdown", package: "swift-markdown"),
       ]
     ),
-    .target(name: "AgentsSkills", dependencies: ["AgentsCore", "AgentsManifest", "Yams"]),
+    .target(name: "KagomeSkills", dependencies: ["KagomeCore", "KagomeManifest", "Yams"]),
     .target(
-      name: "AgentsUpdates",
+      name: "KagomeUpdates",
       dependencies: [
-        "AgentsCore", "AgentsManifest", "AgentsSkills", "AgentsInstructions", "CPlatform",
+        "KagomeCore", "KagomeManifest", "KagomeSkills", "KagomeInstructions", "CPlatform",
         "Components", "NativeDocuments",
       ]),
     .target(
       name: "Components",
       dependencies: [
-        "AgentsCore", "AgentsManifest", "AgentsSkills", "AgentsInstructions", "NativeDocuments",
+        "KagomeCore", "KagomeManifest", "KagomeSkills", "KagomeInstructions", "NativeDocuments",
         .product(name: "MCP", package: "swift-sdk"),
       ]),
     .testTarget(
       name: "ComponentsTests",
       dependencies: [
-        "Components", "AgentsCore", "AgentsManifest", "AgentsSkills", "AgentsInstructions",
+        "Components", "KagomeCore", "KagomeManifest", "KagomeSkills", "KagomeInstructions",
         "StateTestSupport",
       ], resources: [.copy("Fixtures")]),
     // SwiftPM builds the process fixtures as executables. Tests launch them by path.
     .executableTarget(
       name: "MCPTestProcess", dependencies: ["CPlatform"], path: "Tests/MCPTestProcess"),
     .target(
-      name: "StateTestSupport", dependencies: ["AgentsCore", "AgentsManifest"],
+      name: "StateTestSupport", dependencies: ["KagomeCore", "KagomeManifest"],
       path: "Tests/StateTestSupport"),
     .executableTarget(
       name: "StateTestProcess",
       dependencies: [
-        "AgentsCore", "AgentsManifest", "AgentsInstructions", "AgentsSkills", "AgentsUpdates",
+        "KagomeCore", "KagomeManifest", "KagomeInstructions", "KagomeSkills", "KagomeUpdates",
         "CPlatform", "StateTestSupport", "Components",
       ],
       path: "Tests/StateTestProcess"),
     .testTarget(
-      name: "AgentsCoreTests",
+      name: "KagomeCoreTests",
       dependencies: [
-        "AgentsCore", "AgentsManifest", "StateTestSupport", "CPlatform",
+        "KagomeCore", "KagomeManifest", "StateTestSupport", "CPlatform",
       ]),
     .testTarget(
-      name: "AgentsInstructionsTests",
+      name: "KagomeInstructionsTests",
       dependencies: [
-        "AgentsInstructions", "AgentsSkills", "AgentsManifest", "AgentsUpdates", "StateTestSupport",
+        "KagomeInstructions", "KagomeSkills", "KagomeManifest", "KagomeUpdates", "StateTestSupport",
       ]),
     .target(
-      name: "ManifestTestSupport", dependencies: ["AgentsManifest"],
+      name: "ManifestTestSupport", dependencies: ["KagomeManifest"],
       path: "Tests/ManifestTestSupport"),
     .executableTarget(
       name: "ManifestTestProcess",
-      dependencies: ["AgentsManifest", "AgentsCore", "ManifestTestSupport"],
+      dependencies: ["KagomeManifest", "KagomeCore", "ManifestTestSupport"],
       path: "Tests/ManifestTestProcess"),
     .testTarget(
-      name: "AgentsManifestTests",
+      name: "KagomeManifestTests",
       dependencies: [
-        "AgentsManifest", "AgentsCore", "ManifestTestSupport",
+        "KagomeManifest", "KagomeCore", "ManifestTestSupport",
       ]),
     .testTarget(
-      name: "AgentsUpdatesTests",
+      name: "KagomeUpdatesTests",
       dependencies: [
-        "AgentsUpdates", "AgentsManifest", "StateTestSupport", "CPlatform",
+        "KagomeUpdates", "KagomeManifest", "StateTestSupport", "CPlatform",
       ]),
     .testTarget(
-      name: "AgentsSkillsTests",
+      name: "KagomeSkillsTests",
       dependencies: [
-        "AgentsSkills", "AgentsCore", "AgentsManifest", "AgentsInstructions", "AgentsUpdates",
+        "KagomeSkills", "KagomeCore", "KagomeManifest", "KagomeInstructions", "KagomeUpdates",
         "Yams",
         "StateTestSupport", "CPlatform",
       ]),

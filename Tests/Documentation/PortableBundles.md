@@ -1,4 +1,4 @@
-# Portable bundle fixtures for AgentsUpdates
+# Portable bundle fixtures for KagomeUpdates
 
 The behavioral reference is the public APM pack and preview documentation
 as published on 2026-11-25. The fixtures exercise a target-independent
@@ -8,7 +8,7 @@ defined here. [APM pack][pack] · [APM preview][preview]
 
 ## Public Swift API
 
-Import `AgentsCore` and `AgentsUpdates`. Build the export selection from
+Import `KagomeCore` and `KagomeUpdates`. Build the export selection from
 `UpdateOperations.inspect(scope:environment:).components`. Use an
 occurrence selection for an ambiguous component identity. Export retains
 instruction order from the lock. A named ChatGPT prompt is outside the

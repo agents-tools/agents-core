@@ -1,6 +1,6 @@
 # Manifest Field Shapes
 
-Generated from `Sources/AgentsManifest/Resources/agents.schema.json`.
+Generated from `Sources/KagomeManifest/Resources/facet.schema.json`.
 
 ## Declaration
 
@@ -17,7 +17,6 @@ Version 1 declaration of symbolic sources, components and groups. Parsing valida
 | `uses` |  | sequence of use (at most 10000 items) | Group references expanded in declaration order. Omission or an empty sequence activates no groups. Local reference cycles are errors, including in inactive groups. |
 | `exports` |  | sequence of string (at most 10000 items) | Names of local groups available to importing declarations, retained in order. Every name must name a declared group and occur once. Omission or an empty sequence exports none. |
 | `lifecycle` |  | lifecycle | Ordered package-manager lifecycle actions. Project execution requires explicit local trust. |
-| `watch` |  | sequence of string (at most 10000 items) | Source aliases subscribed independently of installations. Names must be unique and refer to declared source aliases. Omission and an empty sequence are equivalent; watch order has set-like semantics. |
 | `profiles` |  | name → profile (at most 10000 properties) | Named personal profiles in the user declaration. Each inherits user sources and default recipients. |
 | `disableProfiles` |  | sequence of string (1 to 10000 items) | Profile names or * to disable in the local project overlay. |
 

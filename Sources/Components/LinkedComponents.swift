@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsSkills
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeSkills
 
 /// One host declaration recipient. Scope is fixed by the enclosing operation.
 package struct HostPluginIdentity: Hashable, Sendable {

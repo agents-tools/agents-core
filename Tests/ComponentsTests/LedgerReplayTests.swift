@@ -1,7 +1,7 @@
-import AgentsCore
-import AgentsManifest
 import Components
 import Foundation
+import KagomeCore
+import KagomeManifest
 import StateTestSupport
 import Testing
 
@@ -31,19 +31,20 @@ struct LedgerReplayTests {
     let expected = try #require(ledger.lowerings.first).artifacts
     let cold = fixture.root.appendingPathComponent("cold")
     try FileManager.default.createDirectory(
-      at: cold.appendingPathComponent(".agent"), withIntermediateDirectories: true)
+      at: cold.appendingPathComponent(".agents"), withIntermediateDirectories: true)
     try FileManager.default.copyItem(
-      at: fixture.store.declarationURL, to: cold.appendingPathComponent(".agent/agents.yaml"))
-    try locked.write(to: cold.appendingPathComponent(".agent/agents.resolved"))
+      at: fixture.store.declarationURL, to: cold.appendingPathComponent("facet.yaml"))
+    try locked.write(to: cold.appendingPathComponent("facet.lock"))
     try FileManager.default.removeItem(at: project)
     try run("ledger-replay", root: cold)
     let actual = try JSONDecoder().decode(
       [LedgerArtifactDigest].self,
       from: Data(contentsOf: cold.appendingPathComponent("replay-summary.json")))
     #expect(actual == expected)
-    #expect(try Data(contentsOf: cold.appendingPathComponent(".agent/agents.resolved")) == locked)
+    #expect(try Data(contentsOf: cold.appendingPathComponent("facet.lock")) == locked)
     #expect(
-      !FileManager.default.fileExists(atPath: cold.appendingPathComponent(".agent/cache").path))
+      !FileManager.default.fileExists(
+        atPath: cold.appendingPathComponent(".agents/.facet/cache").path))
     let tree = cold.appendingPathComponent("probe-bundle")
     #expect(
       FileManager.default.fileExists(atPath: tree.appendingPathComponent("resource-2/empty").path))
@@ -304,7 +305,7 @@ struct LedgerExactGitTests {
     #expect(ledger.groups.first?.manifestHash.hasPrefix("sha256:") == true)
     #expect(ledger.sources.values.contains { $0.revision == original })
     try fixture.write("changed", to: "prompt.md", base: producer)
-    try fixture.write("invalid producer manifest", to: ".agent/agents.yaml", base: producer)
+    try fixture.write("invalid producer manifest", to: "facet.yaml", base: producer)
     _ = try fixture.commit(producer)
     let resource = try #require(ledger.resources.keys.first)
     #if os(macOS)

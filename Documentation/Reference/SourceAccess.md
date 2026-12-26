@@ -68,7 +68,7 @@ refs can opt in to a `refs/tags/` or `refs/heads/` query value.
 The client supports typed tags, branches, and full commits. A selection
 that needs discovery fails on archive-only routes. A locked version
 selection can replay its recorded ref when the version still meets the
-current requirements. History operations, including Git watch, require
+current requirements. History operations require
 Git objects. Artifactory VCS profiles are unsupported.
 
 The request shapes describe the Swift client's contract. Local fixture

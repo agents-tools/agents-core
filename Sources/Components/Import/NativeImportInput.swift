@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// An operation-local reader. Native bytes and parser observations never enter the proposal.

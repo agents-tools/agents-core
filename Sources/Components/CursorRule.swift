@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsInstructions
 import Foundation
+import KagomeCore
+import KagomeInstructions
 
 enum CursorRule {
   static func render(_ unit: Data, path: String, leaf: String, scope: InstallScope) throws -> Data {

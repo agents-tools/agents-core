@@ -4,8 +4,8 @@ Teams distribute versioned bundles from local directories, Git snapshots or
 static HTTPS indexes. CLI and App share named marketplaces through
 `MarketplaceDirectory`.
 
-Project registrations live in `.agent/marketplaces.yaml`. User registrations
-live in `~/.agents/marketplaces.yaml`. Each name maps to a directory, a Git
+Project registrations live in `.agents/marketplaces.yaml`. User registrations
+live in `~/.config/kagome/marketplaces.yaml`. Each name maps to a directory, a Git
 repository with an optional ref and subpath, or an HTTPS index URL. A project entry takes precedence
 over a user entry of the same name. Relative filesystem addresses are anchored
 to the project root or the user's home, according to the scope that owns them.
@@ -22,12 +22,12 @@ hosted-team:
 ```
 
 Registering a name saves its address. Browsing reads the catalog. Installation
-records the selected origin in `agents.yaml`, so subsequent changes to the
+records the selected origin in `facet.yaml`, so subsequent changes to the
 registration leave existing package pins intact.
 
 ## Publish and browse
 
-Import `AgentsCore` and `AgentsUpdates`. Call
+Import `KagomeCore` and `KagomeUpdates`. Call
 `MarketplaceOperations.publishBundle` with the Agents archive bytes, an
 existing catalog directory, and the selected `scope` and
 `RuntimeEnvironment`. The publisher checks current source and organization
@@ -155,7 +155,7 @@ packages:
       ref: main
 ```
 
-Commit both `.agent/agents.yaml` and `.agent/agents.resolved`. The ledger
+Commit both `facet.yaml` and `facet.lock`. The ledger
 pins the catalog origin, selected archive digest, Git commit when applicable,
 and imported component and resource closure. Portable bundles retain original
 producer and resource origins. A re-export also carries the catalog origin of a

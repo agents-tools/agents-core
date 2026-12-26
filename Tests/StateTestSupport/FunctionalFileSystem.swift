@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 package enum FunctionalFileSystem {
   package static func run<Result>(_ body: () throws -> Result) rethrows -> Result {

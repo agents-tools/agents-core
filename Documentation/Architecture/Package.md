@@ -2,26 +2,27 @@
 
 ## Purpose and Consumers
 
-`agents-core` supplies symbolic agent declarations, source linking, skill and
+`core` supplies symbolic agent declarations, source linking, skill and
 instruction management, resolved state and recoverable application.
-`agents-tools/cli`, `agents-tools/app` and `skill-cli/cli` consume its public
+Facet, Facet.app, kago and skill consume its public
 products. Consumers own command parsing, terminal/UI presentation and
 executable distribution.
 
 ## Target Boundaries
 
 ```text
-AgentsManifest → AgentsCore, TreeSitterYAML, TreeSitter, Yams
-AgentsSkills → AgentsCore, AgentsManifest, Yams
-AgentsInstructions → AgentsCore, AgentsManifest, Markdown
-Components → AgentsCore, AgentsManifest, AgentsSkills, AgentsInstructions, NativeDocuments, MCP
-AgentsUpdates → AgentsCore, AgentsManifest, AgentsSkills, AgentsInstructions, CPlatform, Components, NativeDocuments
-NativeDocuments → AgentsCore, TOMLSemantics, TreeSitterTOML, TreeSitter
+KagomeManifest → KagomeCore, TreeSitterYAML, TreeSitter, Yams
+KagomeSkills → KagomeCore, KagomeManifest, Yams
+KagomeInstructions → KagomeCore, KagomeManifest, Markdown
+Components → KagomeCore, KagomeManifest, KagomeSkills, KagomeInstructions, NativeDocuments, MCP
+KagomeUpdates → KagomeCore, KagomeManifest, KagomeSkills, KagomeInstructions, CPlatform, Components, NativeDocuments
+NativeDocuments → KagomeCore, TOMLSemantics, TreeSitterTOML, TreeSitter
 TOMLSemantics → Foundation
 TreeSitterTOML → (vendored C grammar)
-AgentsCore → CPlatform, CSQLite, Crypto, Markdown, TOMLSemantics, Yams
-AgentsUsage → AgentsCredentials
-AgentsCredentials → CPlatform, Security and AppKit (frameworks on macOS only)
+KagomePaths → Foundation and platform system interfaces
+KagomeCore → KagomePaths, CPlatform, CSQLite, Crypto, Markdown, TOMLSemantics, Yams
+KagomeUsage → KagomePaths, KagomeCredentials
+KagomeCredentials → KagomePaths, CPlatform, Security and AppKit (frameworks on macOS only)
 CPlatform → system libraries and frameworks
 ```
 
@@ -40,19 +41,19 @@ SwiftPM builds `ManifestTestProcess`, `StateTestProcess` and `MCPTestProcess`
 as standalone fixture executables. Tests locate and launch them from the build
 products directory. Test bundles link the support libraries they import.
 
-## AgentsCredentials
+## KagomeCredentials
 
-`AgentsCredentials` and `AgentsUsage` have no external SwiftPM dependencies.
+`KagomeCredentials` and `KagomeUsage` have no external SwiftPM dependencies.
 Their private directories use mode `0700` and metadata and locks use `0600`.
 Both domains have a `state.json` registration index and a separate
 `usage-snapshots.json` under their own lock.
 
 - On macOS and Linux, `CredentialPaths` prefers the injected root, then an
-  absolute `AGENTS_CREDENTIALS_DIR`, then `$HOME/.agents/credentials/cli/`,
-  falling back to the real user's home. XDG settings do not affect these paths.
+  absolute `KAGOME_CREDENTIALS_DIR`, then `$HOME/.local/share/kagome/credentials/cli/`,
+  falling back to the real user's home. The data root follows the [scope layout](State.md#scope-locations).
   The CLI root must be physically disjoint from the App root. It contains
-  `.cli.lock`, `profiles/<provider>/<profile>/`, `leases/` and `bin/`.
-- On macOS, the App root is always `~/.agents/credentials/app/` relative to the
+  `.cli.lock`, `profiles/<provider>/<profile>/`, and `leases/`.
+- On macOS, the App root is always `~/.local/share/kagome/credentials/app/` relative to the
   home returned by `getpwuid_r(getuid())`. Its `.app.lock` serializes changes.
   The index references UUID slots in Keychain services named
   `agents.app-auth.<provider>`. Access is noninteractive. Linux rejects live
@@ -148,9 +149,7 @@ status and doctor are read-only.
 Removal pins the provider and account directories and walks the account with
 descriptor-relative operations that refuse mount boundaries. It unlinks
 symlinks as entries, so global targets survive account removal. The registration
-is removed after the account tree is deleted. Explicit alias sync installs
-`<provider>-<profile>` links to the supplied CLI and removes retired
-`<provider>-auto` links that resolve to that executable.
+is removed after the account tree is deleted.
 
 ### App snapshots
 
@@ -161,7 +160,7 @@ a desktop quit and relaunch. A failed relaunch can follow a committed change.
 The native login is shared with default CLI clients. Removing a registration
 only changes its own domain.
 
-## AgentsUsage
+## KagomeUsage
 
 `UsageOperations` reads registrations through package-scoped APIs. The
 snapshot key includes domain, provider, profile and registration UUID. CLI
@@ -190,9 +189,9 @@ These targets are package-only, with no library product or filesystem provider.
 See [native documents](NativeDocuments.md) for typed regions, observations,
 creation evidence, read-only syntax and cumulative operation budgets.
 
-## AgentsManifest
+## KagomeManifest
 
-The frontend reads `.agent/agents.yaml` or the user scope’s `agents.yaml` and
+The frontend reads `facet.yaml` or the user scope’s `facet.yaml` and
 produces complete syntax-independent IR and typed declarations. Admission checks
 UTF-8 and unsupported raw line separators before parsing. Tree-sitter supplies
 concrete byte ranges under an enforced parser work policy; bounded CST admission
@@ -212,7 +211,7 @@ IR records and semantic indexed source locations. Parsing, projection, dump and
 edit preparation do not resolve sources, read resources or execute programs.
 
 `StateStore` extensions supply declaration reads, loading and edit planning;
-`DeclarationAccess.manifest` connects watch operations. All state I/O, evidence,
+All state I/O, evidence,
 locks and publication remain in Core. See [state](State.md) and the
 [manifest reference](../Reference/Manifest.md).
 
@@ -220,7 +219,7 @@ locks and publication remain in Core. See [state](State.md) and the
 and their resource reports. Package tests cover the complete YAML/domain contract
 and the existing state, linking, lifecycle and recovery guarantees.
 
-## AgentsCore
+## KagomeCore
 
 `SourceAccessSettingsEditor` validates and publishes the operator's
 [user source access settings](../Reference/UserSourceAccess.md). The settings
@@ -243,7 +242,7 @@ manifest and its project scope.
   location to a declared alias or a parsed source. Selectors and explicit
   options must agree with each other and replace the branch and path that a
   hosted tree URL implies. Skill add and source listing add `@skill:` to the named
-  skills; instruction add and watch add reject it.
+  skills; instruction add rejects it.
 - `SourceRequirement` expresses branch, revision, exact version, next-major,
   next-minor and half-open version ranges. Semantic-version comparison governs
   Git tag selection, including prerelease bounds.
@@ -254,7 +253,7 @@ manifest and its project scope.
   and group occurrences, conditions, native values, symbolic group references and
   source declaration directories. It has no serialized form. `ResolvedLedger` owns version 1 resolved state. `ResolvedState` is the derived
   skill/instruction inventory view, including sections, prompts and physical targets.
-- `StateStore` owns scope paths, validation, deterministic lock and watch
+- `StateStore` owns scope paths, validation, deterministic lock
   encoding and state persistence. It holds declaration bytes, their evidence,
   the absent-declaration rule and publication without knowing the declaration
   format. `FileLock` serializes state access; `FileTransaction` durably
@@ -267,7 +266,7 @@ manifest and its project scope.
   results. Mutating state access recovers interrupted transactions before
   proceeding, as described in [State and cache](State.md).
 - `SourceCache` owns bare Git mirrors, requirement resolution, exact snapshots,
-  digest-addressed downloads and pruning across skill, instruction and watch
+  digest-addressed downloads and pruning across skill and instruction
   pins. `SourceResolutionSession` owns the snapshots borrowed by domain planners
   within one admitted planning pass. Operation-owned acquisition captures can
   supply verified exact content across passes. Package fixtures can inject a Git
@@ -279,11 +278,6 @@ manifest and its project scope.
   `ProcessRunner` executes synchronous subprocesses. `OwnedDuplexProcess` is a
   separate package-only, nonblocking pipe/process-group owner for bidirectional
   connection tests.
-- `WatchOperations` owns source subscriptions, seen baselines, branch tracking
-  and file comparisons. `WatchState` defines version 1 of `agents.watch`.
-  Skill discovery and artifact loading are injected by `AgentsSkills` through
-  `SkillOperations.watchOperations()`, and declaration access by
-  `AgentsManifest`. See [Watch](Watch.md) for the public API.
 - `AgentRegistry` owns agent skill locations. `RuntimeEnvironment` supplies the
   project root, home directory and environment. Project deployments use
   `.agents/skills`, with `.claude/skills` for Claude Code. Recipients that
@@ -297,8 +291,8 @@ manifest and its project scope.
 
 Core has no dependency on manifest syntax, skill discovery, frontmatter, Yams or
 Markdown.
-`AgentsInstructions` owns instruction text transformations, inventory and diagnostics.
-`AgentsUpdates` owns its deployment lifecycle.
+`KagomeInstructions` owns instruction text transformations, inventory and diagnostics.
+`KagomeUpdates` owns its deployment lifecycle.
 `InstructionLocations` supplies fixed target locations to lifecycle and journal
 validation.
 
@@ -322,8 +316,7 @@ call site; orphaned mirror cleanup reads the clone's origin URL.
 Consumers should display `description` and supply any remedy appropriate to their
 workflow by matching `operation`. For example, `case .resolveRevision(let revision)`
 identifies a failed commit lookup and carries the requested reference or object ID
-before Git's commit peeling suffix. A `watch seen` request for `missing-revision`
-therefore carries `.resolveRevision(revision: "missing-revision")`. `command`
+before Git's commit peeling suffix. `command`
 retains the executable and argument array unchanged, and `exitCode` records Git's
 status; both are for debugging only. Consumers must not classify failures by
 inspecting arguments, exit codes, or diagnostic text. Non-Git process failures
@@ -341,7 +334,7 @@ signalling. It does not operate on unrelated processes or promise ownership of
 children that detach into another session/group. `ProcessRunner` owns synchronous
 Git/one-shot execution; transaction publication owns filesystem state.
 
-## AgentsSkills
+## KagomeSkills
 
 `SkillOperations` is the public lifecycle surface:
 
@@ -357,7 +350,7 @@ Git/one-shot execution; transaction publication owns filesystem state.
 | Diagnose a scope | `doctor(scope:agents:environment:)` |
 
 `SkillLifecycle` coordinates discovery, temporary preparation, verified cache
-content and transactions. Before a mutation, declaration, lock and watch state are validated.
+content and transactions. Before a mutation, declaration, lock are validated.
 Preparation completes before installed paths are replaced; every item in a
 restoration must be available and verified. Installation has no agent or mode
 argument because those choices belong to the lock. Only paths the scope's lock
@@ -414,7 +407,7 @@ Update previews use the same physical target mapping as application. Each change
 contains typed entry snapshots, so deletions, empty directories, symbolic link
 destinations and file contents can all be presented before applying.
 
-## AgentsInstructions
+## KagomeInstructions
 
 `InstructionOperations` discovers committed instruction units and supplies add,
 list, update, install, remove, ChatGPT render, initialization and read-only doctor
@@ -428,7 +421,7 @@ files by their notice, finds local links, detects drift of Claude import blocks,
 and compares source-qualified identities across scopes. The `Markdown` product
 from [swift-markdown](https://github.com/swiftlang/swift-markdown) provides
 CommonMark structure, semantic inline text, and block line ranges through
-cmark-gfm. Only `AgentsInstructions` depends on that product. The adapter
+cmark-gfm. Only `KagomeInstructions` depends on that product. The adapter
 retains original line bytes; it does not format the parsed tree.
 
 `InstructionFrontMatter` reads the fixed front matter, a strict YAML subset with
@@ -555,7 +548,7 @@ fails export without a frozen-byte fallback. Producer-owned append content remai
 anchored to the selected immutable source and is a frozen replay resource. Installation
 replay reads only its recorded resources and does not open consumer append references.
 
-`ReadDependency` in AgentsCore distinguishes entry/access interests from recursive
+`ReadDependency` in KagomeCore distinguishes entry/access interests from recursive
 subtree interests. `MCPConnectionSnapshot.readDependencies` and the Codable
 `MCPConnectionDescription.readDependencies` expose logical and resolved entry
 paths for live resources. Live directories retain live content semantics and
@@ -611,10 +604,10 @@ between the declared names. Portable skills inherit the plugin declaration’s
 recipients and use standalone skill routes on hosts without a generated
 container for the selected scope. Captured content and paths remain source-
 relative; borrowed extraction URLs never escape. Empty selection yields no addition.
-Destination-bound composition, pin protection and publication remain in AgentsUpdates;
+Destination-bound composition, pin protection and publication remain in KagomeUpdates;
 the package catalog does not create update requests.
 
-## AgentsUpdates
+## KagomeUpdates
 
 `ScopeAuditOperations` composes scope inspection, skill and instruction
 diagnostics and optional host inventory. `UpdateOperations.inspect` and
@@ -644,7 +637,7 @@ and install or refresh from a verified directory marketplace. A cache miss
 identifies the affected target and leaves independent targets eligible for sync.
 
 `HostPluginExecutor.add` validates the complete declaration, publishes its
-`agents.yaml` edit, then optionally synchronizes the selected top-level
+`facet.yaml` edit, then optionally synchronizes the selected top-level
 component. A host failure leaves a valid declaration available for retry.
 `HostPluginExecutor.remove` unmanages a top-level component or selected recipients.
 Optional disable and uninstall reconcile each selected host before publishing the
@@ -699,7 +692,7 @@ list. A refresh that reaches the declared state reports `updated` even if it
 also changed enablement; first installations report `installed`.
 Cursor user sync publishes real bundle directories under
 `~/.cursor/plugins/local/<id>/`. The user scope journal publishes the copy
-and its separate `~/.agents/cursor-host-plugins.json` ownership receipt
+and its separate `~/.local/state/kagome/cursor-host-plugins.json` ownership receipt
 together. Install and explicit sync share the checkout transaction. Host sync does not adopt an existing copy by content equality;
 it refreshes an owned directory and removes it only if its logical tree and
 executable bits match the last publication. Cursor’s marketplace cache is
@@ -767,11 +760,11 @@ lock through preparation and the synchronous consumer closure. Its
 retained or reused handles fail before I/O after closure exit. Reports cannot
 be reconstructed into applicable plans.
 
-`ExecutionIntent` selects the operation. The pipeline in `AgentsUpdates/Stages/`
+`ExecutionIntent` selects the operation. The pipeline in `KagomeUpdates/Stages/`
 admits scope state and targets, links or replays the graph, plans reconciliation
 and publishes the resulting transaction. Domain
 lifecycle methods are public extensions in Updates, so their consumers add an
-`AgentsUpdates` dependency and import. The domain modules keep discovery,
+`KagomeUpdates` dependency and import. The domain modules keep discovery,
 frontmatter, rendering, inventory and diagnostic helpers. Restricted requests
 protect the recorded other-domain semantics and independent direct pins.
 Preview uses temporary acquisition; prepared callbacks remain inside both source

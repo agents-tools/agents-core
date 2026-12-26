@@ -1,11 +1,11 @@
-import AgentsManifest
 import Foundation
+import KagomeManifest
 import NativeDocuments
 import StateTestSupport
 import Testing
 
-@testable import AgentsCore
 @testable import Components
+@testable import KagomeCore
 
 @Suite("Concrete native component profiles", .functionalFileSystem)
 struct NativeComponentTests {
@@ -542,10 +542,10 @@ struct NativeComponentTests {
     }
     try fixture.write(
       #"{"name":"extension-fixture","version":"1.0.0"}"#, to: "extension/gemini-extension.json",
-      base: StateStore(scope: .user, environment: fixture.environment).directory)
+      base: StateStore(scope: .user, environment: fixture.environment).configDirectory)
     try fixture.write(
       #"prompt = "Review source.""# + "\n", to: "extension/commands/review.toml",
-      base: StateStore(scope: .user, environment: fixture.environment).directory)
+      base: StateStore(scope: .user, environment: fixture.environment).configDirectory)
     let plugin: [String: Any] = [
       "kind": "plugin", "name": "extension-fixture", "path": "extension", "source": ".",
       "mode": "host", "agents": ["gemini-cli"],
@@ -1180,7 +1180,7 @@ struct NativeComponentTests {
 
   @Test func cursorHostPreservesSelectedPathsAndOpaquePluginHooks() throws {
     let fixture = try LinkFixture()
-    let base = StateStore(scope: .user, environment: fixture.environment).directory
+    let base = StateStore(scope: .user, environment: fixture.environment).configDirectory
     let manifest: [String: Any] = [
       "name": "cursor-fields", "version": "1.2.3",
       "author": ["name": "Fixture", "email": "fixture@example.test"],
@@ -1441,9 +1441,9 @@ struct NativeComponentTests {
     let bytes = try JSONSerialization.data(
       withJSONObject: ["version": 1, "components": items], options: [.sortedKeys])
     let document = try DeclarationDocument(
-      bytes: Array(bytes), identity: .init("consumer/agents.yaml"))
+      bytes: Array(bytes), identity: .init("consumer/facet.yaml"))
     let store = StateStore(scope: scope, environment: fixture.environment)
-    let packageRoot = scope == .project ? fixture.project : store.directory
+    let packageRoot = scope == .project ? fixture.project : store.configDirectory
     return try ComponentLinker.withLinkedComponents(
       document: document, store: store,
       platform: platform

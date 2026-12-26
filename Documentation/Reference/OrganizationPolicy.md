@@ -7,16 +7,16 @@ The consumer manifest and imported packages have no policy selector. The
 existing user, project and explicitly configured organization source
 allowlists remain hard gates.
 
-The host can set `AGENTS_USER_ORGANIZATION_POLICY` and
-`AGENTS_PROJECT_ORGANIZATION_POLICY` to an absolute file path, an HTTPS
+The host can set `KAGOME_USER_ORGANIZATION_POLICY` and
+`KAGOME_PROJECT_ORGANIZATION_POLICY` to an absolute file path, an HTTPS
 document URL, or `github:OWNER/REPO` for organization discovery. Each
 configured selection is required. An invalid location appears as a blocking
 finding for that scope. An explicit Swift selection takes precedence for
 its scope.
 
 ```swift
-import AgentsCore
-import AgentsUpdates
+import KagomeCore
+import KagomeUpdates
 import Foundation
 
 var environment = RuntimeEnvironment()

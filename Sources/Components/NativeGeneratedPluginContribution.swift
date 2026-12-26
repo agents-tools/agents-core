@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// Registration is the existing closed named-directory recipe. E owns reader union, all physical

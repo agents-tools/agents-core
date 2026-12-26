@@ -1,9 +1,9 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsSkills
-import AgentsUpdates
 import CPlatform
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeSkills
+import KagomeUpdates
 
 func privateMaterializationProbe(
   _ command: String, store: StateStore, checkpoint: @escaping (String) throws -> Void
@@ -104,12 +104,6 @@ func sharedMaterializationProbe(
   if command == "shared-skill-recover" {
     do {
       _ = try SkillOperations.remove(skillNames: ["absent"], environment: store.environment)
-    } catch CoreError.transactionRecovered {}
-    return
-  }
-  if command == "shared-watch-recover" {
-    do {
-      _ = try SkillOperations.watchOperations().remove("absent", environment: store.environment)
     } catch CoreError.transactionRecovered {}
     return
   }

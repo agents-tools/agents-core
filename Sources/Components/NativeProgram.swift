@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import NativeDocuments
 
 /// Native command strings use the pinned clients' POSIX shell runner on supported platforms.

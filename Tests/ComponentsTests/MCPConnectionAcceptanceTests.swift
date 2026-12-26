@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 import StateTestSupport
 import Synchronization
 import Testing

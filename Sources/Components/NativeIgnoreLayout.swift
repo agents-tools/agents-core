@@ -1,4 +1,4 @@
-import AgentsCore
+import KagomeCore
 
 /// Patterns form an ordered managed-block contribution for E's ignore preparation.
 /// This renderer does not own a second ignore editor or infer ownership from matching lines.

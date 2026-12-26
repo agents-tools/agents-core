@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 package enum SourceImport {
   package static func admitsSourceCoordinates(_ source: SourceDeclaration) -> Bool {

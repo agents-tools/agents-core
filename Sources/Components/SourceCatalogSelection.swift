@@ -1,6 +1,6 @@
-import AgentsCore
-import AgentsManifest
 import Foundation
+import KagomeCore
+import KagomeManifest
 
 extension SourceCatalog {
   /// Combines member recipes by container, preserving typed exclusions and byte-exact selectors.

@@ -1,5 +1,5 @@
-import AgentsCore
 import Foundation
+import KagomeCore
 
 /// Uses C's exact ephemeral pairing, never equal bytes or graph-local occurrence numbers alone.
 enum FrozenNativeIdentity {

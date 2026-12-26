@@ -1,8 +1,8 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsManifest
-import AgentsSkills
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeManifest
+import KagomeSkills
 
 final class Expansion {
   let linking: Linking
@@ -131,7 +131,7 @@ final class Expansion {
           $0 != "local:"
             + (linking.store.scope == .project
               ? linking.store.environment.projectDirectory.path
-              : linking.store.directory.path)
+              : linking.store.configDirectory.path)
         }
         var path: [String] = []
         for identity in external + [address.id] where path.last != identity {

@@ -1,10 +1,10 @@
-import AgentsCore
-import AgentsInstructions
-import AgentsManifest
-import AgentsSkills
-import AgentsUpdates
 import CPlatform
 import Foundation
+import KagomeCore
+import KagomeInstructions
+import KagomeManifest
+import KagomeSkills
+import KagomeUpdates
 import StateTestSupport
 import Synchronization
 
@@ -128,7 +128,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
     if repeated { fatalError("repeated checkpoint: \(point)") }
     // The last visible journal survives its own removal for the parent's assertions.
     if shouldStop || isScopeJournalPublicationCheckpoint(point) {
-      let journal = store.directory.appendingPathComponent("transaction.json")
+      let journal = store.stateDirectory.appendingPathComponent("transaction.json")
       do {
         let bytes = try Data(contentsOf: journal)
         try bytes.write(to: root.appendingPathComponent("last-journal"))
@@ -146,7 +146,8 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
   }
   func recordScopeContention(marker: String) throws {
     let descriptor = open(
-      store.directory.appendingPathComponent(".agents.lock").path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC
+      store.stateDirectory.appendingPathComponent("scope.lock").path,
+      O_RDONLY | O_NOFOLLOW | O_CLOEXEC
     )
     guard descriptor >= 0 else { throw CoreError.invalidState("cannot open scope lock to probe") }
     let result = platform_flock(descriptor, LOCK_SH | LOCK_NB)
@@ -262,7 +263,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
         arguments: [
           "git", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
           "-C", root.appendingPathComponent("repository").path,
-          "update-ref", "--no-deref", "-d", "refs/agents-watch/" + arguments[5], arguments[5],
+          "update-ref", "--no-deref", "-d", "refs/kagome-pins/" + arguments[5], arguments[5],
         ], inheritingLock: descriptor)
     }
   } else if arguments[2] == "lock-contender" {
@@ -309,39 +310,6 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
       environment: store.environment)
     try Data(units.map(\.record.name).joined(separator: "\n").utf8).write(
       to: root.appendingPathComponent("listing-finished"))
-  } else if ["watch-subscribe", "watch-acknowledge"].contains(arguments[2]) {
-    let watch = WatchOperations(
-      discoverSkills: { _ in [] },
-      fetchArtifacts: { _ in throw CoreError.unsupported("Git fixture") }, declarations: .manifest,
-      checkpoint: { step in
-        if step.hasPrefix("mirror."), FileLock.isContentionCheckpoint(step) {
-          try signalContention()
-        }
-      })
-    func acknowledge() throws {
-      if arguments[2] == "watch-subscribe" {
-        try watch.add(
-          root.appendingPathComponent("source").path, alias: "source",
-          environment: store.environment)
-      } else {
-        try watch.seen("source", revision: arguments[3], environment: store.environment)
-      }
-    }
-    do { try acknowledge() } catch CoreError.transactionRecovered { try acknowledge() }
-    try Data().write(to: root.appendingPathComponent("writer-finished"))
-  } else if ["watch-add", "watch-seen", "watch-remove"].contains(arguments[2]) {
-    let watch = WatchOperations(
-      discoverSkills: { _ in [] },
-      fetchArtifacts: { _ in throw CoreError.unsupported("Git fixture") }, declarations: .manifest,
-      checkpoint: { try stop($0) })
-    if arguments[2] == "watch-add" {
-      try watch.add(
-        root.appendingPathComponent("source").path, alias: "source", environment: store.environment)
-    } else if arguments[2] == "watch-seen" {
-      try watch.seen("source", environment: store.environment)
-    } else {
-      try watch.remove("source", environment: store.environment)
-    }
   } else if ["skill-add", "contending-skill-add"].contains(arguments[2]) {
     if arguments[2] == "contending-skill-add" {
       try recordScopeContention(marker: "writer-contended")
@@ -351,22 +319,6 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
         source: root.appendingPathComponent("source").path, agents: [.codex],
         skillNames: ["demo"], mode: .edit, environment: store.environment),
       checkpoint: { try stop($0) })
-  } else if arguments[2] == "watch-add-artifact" {
-    let bytes = Data("---\nname: demo\ndescription: Fixture skill.\n---\nBody\n".utf8)
-    let digest = "sha256:" + FileHash.sha256Hex(data: bytes)
-    let artifact = WatchArtifact(
-      name: "demo",
-      artifact: LockedArtifact(
-        type: .skillMD, url: "https://watch.example.test/demo/SKILL.md", digest: digest),
-      files: ["SKILL.md": bytes], payloads: [digest: bytes])
-    let watch = WatchOperations(
-      discoverSkills: { _ in [] }, fetchArtifacts: { _ in [artifact] }, declarations: .manifest,
-      checkpoint: { try stop($0) })
-    try watch.add("https://watch.example.test", alias: "site", environment: store.environment)
-  } else if arguments[2] == "watch-recover" {
-    do { try store.withLock(checkpoint: { try stop($0) }, {}) } catch CoreError.transactionRecovered
-    {
-    }
   } else if arguments[2] == "host-toggle-publication" {
     try HostPluginConfigurationRoute.codex.edit(
       store: store, maximumFileBytes: 4096, checkpoint: { try stop($0) },
@@ -421,7 +373,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
         try store.withLock(checkpoint: { try stop($0, marker: "recovery-ready") }, {})
       } catch CoreError.transactionRecovered {}
     } else {
-      try FileLock.withLock(at: store.directory.appendingPathComponent(".agents.lock")) {
+      try FileLock.withLock(at: store.stateDirectory.appendingPathComponent("scope.lock")) {
         _ = try FileTransaction.recover(store: store) { try stop($0, marker: "recovery-ready") }
       }
     }
@@ -462,7 +414,8 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
         if arguments[3] == "between-kinds", step.hasPrefix("entry.") && step.hasSuffix(".applied") {
           let journal =
             try JSONSerialization.jsonObject(
-              with: Data(contentsOf: store.directory.appendingPathComponent("transaction.json")))
+              with: Data(
+                contentsOf: store.stateDirectory.appendingPathComponent("transaction.json")))
             as! [String: Any]
           let entries = journal["entries"] as! [[String: Any]]
           let firstInstruction = entries.firstIndex {
@@ -486,9 +439,6 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
     case "instructions":
       _ = try InstructionOperations.updateInstalled(
         scope: scope, environment: store.environment, apply: true)
-    case "watch":
-      _ = try SkillOperations.watchOperations().remove(
-        "fixture", scope: scope, environment: store.environment)
     case "preview": _ = try UpdateOperations.preview(scope: scope, environment: store.environment)
     default: _ = try store.loadResolved()
     }
@@ -501,7 +451,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
     while true { sleep(1) }
   } else if arguments[2] == "create-scope" {
     try FileLock.withLock(
-      at: store.directory.appendingPathComponent(".agents.lock"), checkpoint: { try stop($0) },
+      at: store.stateDirectory.appendingPathComponent("scope.lock"), checkpoint: { try stop($0) },
       {
         try Data().write(to: root.appendingPathComponent("lock-acquired"))
       })
@@ -546,20 +496,6 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
           store.resolvedURL,
           with: .data(try ResolvedLedgerCodec.encode(ResolvedLedger(), limits: .standard)))
         try transaction.commit()
-      } else if arguments[2] == "watch-crash" {
-        let baseline = try StatePrecondition(store: store)
-        let previous = try store.readDeclaration(prepared: baseline)
-        var declaration = previous
-        declaration.watch = ["source"]
-        let watch = WatchState(sources: [
-          "local:/source": WatchSourceState(seen: .revision(String(repeating: "b", count: 40)))
-        ])
-        let transaction = FileTransaction(store: store) { try stop($0) }
-        try store.stageDeclaration(
-          store.planDeclaration(declaration, replacing: previous, prepared: baseline),
-          in: transaction, prepared: baseline)
-        try transaction.replace(store.watchURL, with: .data(StateStore.encode(watch)))
-        try transaction.commit()
       } else if arguments[2] == "writer" {
         for index in 0..<5 {
           let baseline = try StatePrecondition(store: store)
@@ -589,7 +525,7 @@ private func run(_ arguments: [String], functionalSync: Bool) throws {
         ledger.sources["local:/new"] = LedgerSource(kind: .local, revision: "live")
         try transaction.replace(store.resolvedURL, with: .data(StateStore.encode(ledger)))
         try transaction.delete(
-          store.cacheDirectory.appendingPathComponent("artifact-content/pruned"))
+          store.deploymentDirectory.appendingPathComponent("artifact-content/pruned"))
         if let createdSkill {
           try transaction.replaceSkill(
             createdSkill, with: .link(root.appendingPathComponent("new")))
