@@ -325,7 +325,7 @@ struct NativeContainerReconciler: ResourceReconciler {
       return names
     }
     func bindingPlaceholder(_ name: String) -> String {
-      "agents-symbolic-binding-" + FileHash.sha256Hex(data: Data(name.utf8))
+      "facet-symbolic-binding-" + FileHash.sha256Hex(data: Data(name.utf8))
     }
     let selectedEnvironment = store.environment
     let generatedBudget = DeploymentIR.nativeBudget()

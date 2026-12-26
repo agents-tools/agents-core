@@ -12,9 +12,9 @@ public struct GitError: Error, CustomStringConvertible, Equatable, Sendable {
     case resolveRevision(revision: String)
     case countCommits
     case listReferences
-    /// Retains a revision through a reference owned by core.
+    /// Retains a revision through a reference owned by KagomeCore.
     case updateReference
-    /// Releases a revision retained by a reference owned by core.
+    /// Releases a revision retained by a reference owned by KagomeCore.
     case deleteReference
     case extractRevision
     case updateDefaultBranch

@@ -90,7 +90,7 @@ struct StandaloneClaudeForwardingTests {
     "@AGENTS.md", " @AGENTS.md \t", "@./AGENTS.md", "@rules/../AGENTS.md\n",
     "@Design\\ Docs/../AGENTS.md", "P with `code`\n@AGENTS.md\n",
     "[ref]: /url\n@AGENTS.md\n", "P\r\n@AGENTS.md\r", "P\n\t@AGENTS.md\n",
-    "agents-forwarding-line-0\n@AGENTS.md\n",
+    "facet-forwarding-line-0\n@AGENTS.md\n",
   ])
   func recognizesStandaloneImportLines(_ content: String) throws {
     #expect(try ClaudeForwarding.containsImport(in: Data(content.utf8), at: .root))

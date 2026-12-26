@@ -26,7 +26,6 @@ final class ReconcilePlanStage {
     let bundlePublications: [BundleSourceInputs.Publication]
     let bundleRemovals: [TargetPrecondition]
     let acquisitions: GitAcquisitionCaptures
-    let preserveLedger: Bool
   }
 
   static func withPlan<T>(
@@ -76,7 +75,7 @@ final class ReconcilePlanStage {
             workspace: workspace,
             decisionInputs: [], originalInputs: [],
             retargetedInstructions: [], bundlePublications: publications,
-            bundleRemovals: removals, acquisitions: acquisitions, preserveLedger: false))
+            bundleRemovals: removals, acquisitions: acquisitions))
       }
     case .linked(let compilation):
       let session = compilation.session
@@ -104,13 +103,11 @@ final class ReconcilePlanStage {
         lowered, declaration: candidate, previous: previous, marketplace: intent.marketplace,
         store: store,
         sourceIDs: frozen.sources, producers: bundleSources.producers)
-      let migration = try AntigravityLedgerMigration(previous: previous, next: native)
-      let projectedPrevious = migration.projecting(previous, as: native)
       if marketplaceLock != nil {
         let identities = try MarketplaceGraphChange.deploymentIdentities(
           from: previous, to: native, roots: roots)
         try LedgerImpact.requireProtected(
-          previous: projectedPrevious, next: native, kinds: Set(DeclaredComponentKind.allCases),
+          previous: previous, next: native, kinds: Set(DeclaredComponentKind.allCases),
           roots: roots,
           selectedIdentities: identities)
       }
@@ -126,7 +123,7 @@ final class ReconcilePlanStage {
       if filtered {
         let kinds = selection.kinds ?? Set(DeclaredComponentKind.allCases)
         try LedgerImpact.requireProtected(
-          previous: projectedPrevious, next: native, kinds: kinds, names: Set(selection.names),
+          previous: previous, next: native, kinds: kinds, names: Set(selection.names),
           roots: roots, selectedIdentities: selection.selectedIdentities,
           hostAgents: selection.hostAgents, retargetedInstructions: retargetedInstructions)
       }
@@ -151,7 +148,6 @@ final class ReconcilePlanStage {
         requireRecordedTransport: organization.evaluator.requiresRecordedGitOrigin,
         acquisitions: session.acquisitions, previous: previous, borrowed: session
       ) { sealed, artifacts, resources, workspace in
-        try migration.prove(previous: previous, sealed: sealed, inputs: resources)
         var next = sealed
         try next.retainReachableContentObjects()
         try MarketplaceGraphChange.validateProducers(
@@ -167,39 +163,21 @@ final class ReconcilePlanStage {
               originalInputs: originalInputs,
               acquisitions: session.acquisitions))
         }
-        func prepare(
-          _ next: ResolvedLedger, _ artifacts: [ReplayedArtifact], _ resources: ReplayedResources,
-          _ workspace: URL, preserveLedger: Bool = false
-        ) throws -> T {
-          let removals = try MarketplaceGraphChange.pruneProducers(
-            previous: previous, next: next, store: store, roots: roots,
-            declaration: candidate)
-          return try reconcile(
-            Deployment(
-              scope: scope, intent: intent, selection: selection, organization: organization,
-              initialFindings: initialFindings, legacy: legacy,
-              next: next,
-              change: change, artifacts: artifacts, resources: resources,
-              workspace: workspace,
-              decisionInputs: complete.inputs,
-              originalInputs: originalInputs,
-              retargetedInstructions: retargetedInstructions,
-              bundlePublications: bundleSources.publications, bundleRemovals: removals,
-              acquisitions: session.acquisitions, preserveLedger: preserveLedger))
-        }
-        if filtered, change == nil,
-          migration.onlyRepresentationChanged(previous: previous, sealed: next, deployed: deployed)
-        {
-          return try LedgerReplay.withLockedResources(
-            previous, store: store, roots: roots, limits: .standard,
-            sourcePolicy: sourcePolicy.effective,
-            requireRecordedTransport: organization.evaluator.requiresRecordedGitOrigin,
-            acquisitions: session.acquisitions
-          ) { artifacts, resources, workspace in
-            try prepare(previous, artifacts, resources, workspace, preserveLedger: true)
-          }
-        }
-        return try prepare(next, artifacts, resources, workspace)
+        let removals = try MarketplaceGraphChange.pruneProducers(
+          previous: previous, next: next, store: store, roots: roots,
+          declaration: candidate)
+        return try reconcile(
+          Deployment(
+            scope: scope, intent: intent, selection: selection, organization: organization,
+            initialFindings: initialFindings, legacy: legacy,
+            next: next,
+            change: change, artifacts: artifacts, resources: resources,
+            workspace: workspace,
+            decisionInputs: complete.inputs,
+            originalInputs: originalInputs,
+            retargetedInstructions: retargetedInstructions,
+            bundlePublications: bundleSources.publications, bundleRemovals: removals,
+            acquisitions: session.acquisitions))
       }
     }
   }
@@ -322,12 +300,8 @@ final class ReconcilePlanStage {
     self.ownership = ownership
     checkout = try ownership.checkout(reconciliation)
     try ownership.checkTargets(reconciliation, checkout: checkout)
-    var portable =
-      graph.preserveLedger
-      ? previous
-      : try CheckoutReconciler.portable(
-        graph.repositoryDesired ?? next, pin: previous, applied: reconciliation.ledger, roots: roots
-      )
+    var portable = try CheckoutReconciler.portable(
+      graph.repositoryDesired ?? next, pin: previous, applied: reconciliation.ledger, roots: roots)
     if let targets = intent.filter.hostTargets, !intent.filter.excludedHosts.isEmpty {
       // Keep prior pins for blocked hosts, including retired entries on those hosts.
       let blockedAgents = Set(intent.filter.excludedHosts.map(\.agent))
@@ -487,7 +461,7 @@ final class ReconcilePlanStage {
         declarations: readDeclarations, ledgers: [previous, deployed, self.next], store: store,
         roots: roots)
       + decisionInputs.map(\.url) + installations.map(\.url) + pins.locations
-      + reconciliation.instructionDecisionLocations + sourcePolicy.readDependencies.map(\.url)
+      + sourcePolicy.readDependencies.map(\.url)
       + organization.policy.readDependencies.map(\.url)
       + (intent.marketplace?.graphChange?.directoryInputs.flatMap(\.readLocations) ?? [])
     let finalNext = self.next

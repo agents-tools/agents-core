@@ -7,7 +7,7 @@ import Testing
 @testable import KagomeSkills
 
 func temporaryDirectory() throws -> URL {
-  let url = try FixtureDirectory.path(prefix: "agents-tests-")
+  let url = try FixtureDirectory.path(prefix: "facet-tests-")
   try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
   return url
 }

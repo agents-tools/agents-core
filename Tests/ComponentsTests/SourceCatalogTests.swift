@@ -75,7 +75,7 @@ struct SourceCatalogTests {
     #expect(empty.graph?.references.count == 1)
     #expect(try catalog.selected([]) == nil)
     #expect(try FileHash.folderHash(fixture.root) == before)
-    #expect(!String(reflecting: catalog).contains("agents-resolution-"))
+    #expect(!String(reflecting: catalog).contains("facet-resolution-"))
     let other = try inspect(fixture)
     #expect(throws: (any Error).self) { try other.selected([group.id]) }
     #expect(throws: (any Error).self) { try catalog.selected([group.id, group.id]) }
@@ -152,7 +152,7 @@ struct SourceCatalogTests {
       }
     }
     #expect(try FileHash.folderHash(fixture.root) == before)
-    #expect(!String(reflecting: catalog).contains("agents-resolution-"))
+    #expect(!String(reflecting: catalog).contains("facet-resolution-"))
   }
 
   @Test func importerKeysKeepAllFamiliesFixedEffectsAndProducerClaimsSeparate() throws {
@@ -175,7 +175,7 @@ struct SourceCatalogTests {
       Set(choice.imported!.components.map(\.declaration.kind)) == [.mcpServer, .command, .subagent])
     #expect(catalog.fixedEffects?.components.contains { $0.declaration.kind == .lspServer } == true)
     #expect(catalog.importDocument?.selection == [])
-    #expect(!String(reflecting: catalog).contains("agents-resolution-"))
+    #expect(!String(reflecting: catalog).contains("facet-resolution-"))
     #expect(try FileHash.folderHash(fixture.root) == before)
   }
 
@@ -221,7 +221,7 @@ struct SourceCatalogTests {
     let next = try inspect(fixture)
     #expect(next.choices.count == 2)
     #expect(next.contentHash != catalog.contentHash)
-    #expect(!String(reflecting: next).contains("agents-resolution-"))
+    #expect(!String(reflecting: next).contains("facet-resolution-"))
     #expect(!FileManager.default.fileExists(atPath: fixture.store.cacheDirectory.path))
   }
 
@@ -237,7 +237,7 @@ struct SourceCatalogTests {
     let source = try #require(choice.imported?.sources.first)
     #expect(source.declaration?.location == "content")
     #expect(source.declaration?.environment == nil)
-    #expect(!String(reflecting: catalog).contains("agents-resolution-"))
+    #expect(!String(reflecting: catalog).contains("facet-resolution-"))
   }
 
   @Test func nativeRegistrationUsesAdapterIssuedName() throws {

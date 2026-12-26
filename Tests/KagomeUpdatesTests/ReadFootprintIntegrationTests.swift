@@ -35,7 +35,7 @@ struct ReadFootprintIntegrationTests {
       #expect(paths.contains(appendix.path))
       #expect(paths.contains(f.store.declarationURL.path))
       #expect(
-        !paths.contains { $0.contains("agents-replay-") || $0.contains("agents-resolution-") })
+        !paths.contains { $0.contains("facet-replay-") || $0.contains("facet-resolution-") })
     }
     #expect(try FileHash.folderHash(f.root) == before)
     _ = try UpdateOperations.withPreparedUpdate(

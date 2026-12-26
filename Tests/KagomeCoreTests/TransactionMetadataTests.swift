@@ -177,7 +177,7 @@ struct TransactionMetadataTests {
     #expect(
       !entries.contains { entry in
         guard let path = entry as? String else { return false }
-        return URL(fileURLWithPath: path).lastPathComponent.hasPrefix(".agents-")
+        return URL(fileURLWithPath: path).lastPathComponent.hasPrefix(".facet-")
       })
   }
 

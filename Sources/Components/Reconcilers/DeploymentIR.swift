@@ -332,11 +332,11 @@ package final class DeploymentIR {
         switch placement.binding {
         case .secret(let name):
           symbolic[name] = Data(
-            ("agents-symbolic-secret-" + String(symbolicVariant) + "-"
+            ("facet-symbolic-secret-" + String(symbolicVariant) + "-"
               + FileHash.sha256Hex(data: Data(name.utf8))).utf8)
         case .environment(let name):
           environment.environment[name] =
-            "agents-symbolic-environment-" + String(symbolicVariant) + "-"
+            "facet-symbolic-environment-" + String(symbolicVariant) + "-"
             + FileHash.sha256Hex(data: Data(name.utf8))
         case .literal: break
         }

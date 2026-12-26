@@ -139,7 +139,7 @@ struct TransactionPaths {
       }
     }
     let ruleName = destination.lastPathComponent
-    for rule in InstructionLocations.Rule.allCases where rule.admits(ruleName, scope: store.scope) {
+    for rule in InstructionLocations.Rule.allCases where rule.isLeaf(ruleName) {
       let authority = rule.authority(store.environment, scope: store.scope)
       if try authority.plannedPhysicalDirectory.appendingPathComponent(ruleName).path.utf8
         .elementsEqual(destination.path.utf8)
@@ -380,7 +380,7 @@ struct TransactionPaths {
         throw CoreError.unsafePath("invalid instruction authoring path")
       }
     } else if let rule = InstructionLocations.Rule(root: key, scope: store.scope) {
-      guard descendants.count == 1, rule.admits(descendants[0], scope: store.scope)
+      guard descendants.count == 1, rule.isLeaf(descendants[0])
       else { throw CoreError.unsafePath("unregistered \(rule.agent.displayName) rule") }
     } else if key.hasPrefix("instructions-"), store.scope == .user,
       let agent = AgentID(rawValue: String(key.dropFirst("instructions-".count))),

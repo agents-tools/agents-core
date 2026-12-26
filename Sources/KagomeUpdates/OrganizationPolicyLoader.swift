@@ -522,7 +522,7 @@ struct OrganizationPolicyLoader {
   }
 
   private static func githubURL(owner: String, repository: String) -> URL {
-    URL(string: "https://raw.githubusercontent.com/\(owner)/\(repository)/HEAD/agents-policy.yaml")!
+    URL(string: "https://raw.githubusercontent.com/\(owner)/\(repository)/HEAD/policy.yaml")!
   }
 
   private static func discoveryURLs(_ remote: String) throws -> [URL] {

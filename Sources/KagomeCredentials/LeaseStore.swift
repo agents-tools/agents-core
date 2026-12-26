@@ -93,7 +93,7 @@ struct LeaseStore {
       at: directory, name: stem + ".lock", flags: O_RDONLY, allowMissing: true)
     {
       primary = try FileLock.lockDescriptor(fd, operation: LOCK_SH | LOCK_NB)
-      guard let primary, try !LeaseMarker.active(readMarker(primary)) else {
+      guard primary != nil else {
         return LeaseInspection(mode: .exclusive, activeSessionCount: 0)
       }
     }
@@ -111,22 +111,17 @@ struct LeaseStore {
     return LeaseInspection(mode: count > 0 ? .shared : .idle, activeSessionCount: count)
   }
 
-  func acquireShared(provider: ProviderID, profile: String, runtime: RuntimeDomain? = nil) throws
+  func acquireShared(provider: ProviderID, profile: String, runtime: RuntimeDomain = .native) throws
     -> ProfileLease
   {
-    try acquire(
-      provider: provider, profile: profile, exclusive: false, recordsProcess: true, runtime: runtime
-    )
+    try acquire(provider: provider, profile: profile, exclusive: false, runtime: runtime)
   }
 
-  func acquireExclusive(
-    provider: ProviderID, profile: String, launchesChild: Bool, runtime: RuntimeDomain? = nil
-  ) throws
+  func acquireExclusive(provider: ProviderID, profile: String, launchesChild: Bool) throws
     -> ProfileLease
   {
     try acquire(
-      provider: provider, profile: profile, exclusive: true, recordsProcess: launchesChild,
-      runtime: runtime)
+      provider: provider, profile: profile, exclusive: true, runtime: launchesChild ? .native : nil)
   }
 
   // The caller holds .cli.lock through the schema write.
@@ -148,8 +143,7 @@ struct LeaseStore {
 
   // The caller holds .cli.lock exclusively during admission.
   private func acquire(
-    provider: ProviderID, profile: String, exclusive: Bool, recordsProcess: Bool,
-    runtime: RuntimeDomain?
+    provider: ProviderID, profile: String, exclusive: Bool, runtime: RuntimeDomain?
   ) throws -> ProfileLease {
     let stem = try paths.leaseStem(provider: provider, profile: profile)
     let directory = try openDirectory()
@@ -167,15 +161,6 @@ struct LeaseStore {
         fd, operation: (exclusive ? LOCK_EX : LOCK_SH) | LOCK_NB)
     else { throw busy }
     defer { if !transferred { primary.release() } }
-    let legacy = try readMarker(primary)
-    if try LeaseMarker.active(legacy) { throw busy }
-    if exclusive, !legacy.isEmpty {
-      try primary.withDescriptor { fd in
-        guard ftruncate(fd, 0) == 0 else {
-          throw CredentialError.filesystem(operation: "retire a legacy lease", code: errno)
-        }
-      }
-    }
 
     let mutator = stem + ".mutator.lease"
     if exclusive {
@@ -201,18 +186,16 @@ struct LeaseStore {
     defer {
       if !transferred, let marker { try? unlinkLease(at: directory, name: marker.staged) }
     }
-    if recordsProcess {
+    if let runtime {
       let session = UUID().uuidString
       let published = exclusive ? mutator : "\(stem).\(session).lease"
       let staged =
         exclusive ? ".\(stem).mutator.\(session).lease.tmp" : ".\(published).tmp"
       let lock = try reserve(at: directory, name: staged, busy: busy)
       marker = ProfileLease.Marker(staged: staged, published: published, lock: lock)
-      if let runtime {
-        let name = "\(published.dropLast(".lease".count)).\(runtime.rawValue).runtime"
-        let lock = try reserve(at: directory, name: name, busy: busy)
-        reservation = ProfileLease.RuntimeReservation(name: name, lock: lock)
-      }
+      let name = "\(published.dropLast(".lease".count)).\(runtime.rawValue).runtime"
+      let runtimeLock = try reserve(at: directory, name: name, busy: busy)
+      reservation = ProfileLease.RuntimeReservation(name: name, lock: runtimeLock)
     }
     transferred = true
     return ProfileLease(
@@ -224,46 +207,14 @@ struct LeaseStore {
   )
     throws
   {
-    let entries = try names(in: directory).compactMap { name -> (String, LeaseEntry)? in
-      guard let entry = LeaseEntry(name), entry.provider == provider else { return nil }
-      return (name, entry)
-    }
-    var containerMarkers: Set<String> = []
-    for (name, entry) in entries {
-      guard case .runtime(let active, let processMarker) = entry.kind,
+    for name in try names(in: directory) {
+      guard let entry = LeaseEntry(name), entry.provider == provider,
+        case .runtime(let active, let processMarker) = entry.kind,
         try sweep(at: directory, name: name, processMarker: processMarker)
       else { continue }
       guard active == runtime else {
         throw CredentialError.runtimeDomainConflict(
           provider: provider, active: active, requested: runtime)
-      }
-      containerMarkers.insert(processMarker)
-    }
-    guard runtime == .container else { return }
-
-    let conflict = CredentialError.runtimeDomainConflict(
-      provider: provider, active: .native, requested: .container)
-    // Legacy launches publish outside .cli.lock. Check staging entries before
-    // rescanning so a concurrently renamed marker is visible at its final name.
-    for (name, entry) in entries {
-      switch entry.kind {
-      case .primary:
-        if try isActive(at: directory, name: name) { throw conflict }
-      case .staging:
-        if try sweep(at: directory, name: name, staging: true) { throw conflict }
-      case .mutator, .session, .runtime:
-        break
-      }
-    }
-    for name in try names(in: directory) {
-      guard let entry = LeaseEntry(name), entry.provider == provider else { continue }
-      switch entry.kind {
-      case .session, .mutator:
-        if !containerMarkers.contains(name), try isActive(at: directory, name: name) {
-          throw conflict
-        }
-      case .primary, .staging, .runtime:
-        break
       }
     }
   }
@@ -295,7 +246,10 @@ struct LeaseStore {
     var busy = false
     var buffer = [UInt8](repeating: 0, count: 1024)
     var length = 0
-    let result = platform_probe_lease(directory, name, &busy, &buffer, buffer.count, &length)
+    let result =
+      name.hasSuffix(".lock")
+      ? platform_probe_lease(directory, name, &busy, nil, 0, nil)
+      : platform_probe_lease(directory, name, &busy, &buffer, buffer.count, &length)
     if result == ENOENT { return false }
     guard result == 0 else {
       throw CredentialError.filesystem(operation: "inspect a lease", code: result)

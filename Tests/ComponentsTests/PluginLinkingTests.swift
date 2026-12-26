@@ -179,7 +179,7 @@ struct PluginLinkingTests {
         == "plugins/review/bin/server")
     #expect(
       !String(decoding: try ResolvedLedgerCodec.encode(ledger, limits: .standard), as: UTF8.self)
-        .contains("agents-source-"))
+        .contains("facet-source-"))
     let empty = try freeze(
       fixture,
       "version: 1\n" + source

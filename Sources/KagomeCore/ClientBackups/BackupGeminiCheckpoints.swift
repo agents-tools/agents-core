@@ -121,7 +121,7 @@ enum BackupGeminiCheckpoints {
     var references: [String: URL] = [:]
     for commit in Set(resolved.values) {
       try refs.write(commit, data: Data((commit + "\n").utf8))
-      references["refs/agents-checkpoints/" + commit] = refs.url.appendingPathComponent(commit)
+      references["refs/facet-checkpoints/" + commit] = refs.url.appendingPathComponent(commit)
     }
     return Prepared(commits: resolved, initialFiles: initialFiles, references: references)
   }

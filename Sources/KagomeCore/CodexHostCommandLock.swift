@@ -5,7 +5,7 @@ import Synchronization
 /// The pathname is scoped by the physical settings parent. Keep the lock file in place
 /// so successive commands and transactions always contend on the same inode.
 final class CodexHostCommandLock: Sendable {
-  private static let directoryName = ".agents-host-commands"
+  private static let directoryName = ".facet-host-commands"
   private static let contention = CoreError.invalidState(
     "a host plugin command is currently modifying this configuration; retry after it completes")
   @TaskLocal static var contentionObserverForTesting: (@Sendable () -> Void)?

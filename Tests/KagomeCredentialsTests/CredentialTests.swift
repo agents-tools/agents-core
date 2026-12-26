@@ -208,7 +208,7 @@ private func fixture(
 @Test func exactIdentityAndNonMutatingInspection() throws {
   try fixture { _, paths, operations in
     try operations.login(provider: .codex, profile: "one")
-    let url = try paths.leaseFile(provider: .codex, profile: "one")
+    let url = paths.leases.appendingPathComponent("codex-one.mutator.lease")
     var current = platform_process_identity()
     #expect(platform_process_identity_read(getpid(), &current) == 0)
     let marker = LeaseMarker(current)
@@ -223,7 +223,7 @@ private func fixture(
     #expect(try operations.status().first?.activeLease == true)
     do {
       try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
-      Issue.record("Execution ignored a live legacy marker.")
+      Issue.record("Execution ignored a live mutator marker.")
     } catch CredentialError.profileBusy(provider: .codex, profile: "one") {}
     #expect(throws: CredentialError.self) {
       try operations.remove(provider: .codex, profile: "one")
@@ -241,9 +241,6 @@ private func fixture(
     #endif
     let stale = try JSONEncoder().encode(LeaseMarker(current))
     try AtomicFileStore().write(stale, to: url)
-    let fd = open(url.path, O_RDONLY | O_CLOEXEC)
-    defer { close(fd) }
-    #expect(platform_flock(fd, LOCK_SH | LOCK_NB) == 0)
     let state = try Data(contentsOf: paths.state)
     #expect(try operations.status().first?.activeLease == false)
     _ = operations.doctor()
@@ -251,12 +248,10 @@ private func fixture(
       provider: .codex, profile: "one", printEnvOnly: true, command: ["codex"])
     #expect(try Data(contentsOf: url) == stale)
     #expect(try Data(contentsOf: paths.state) == state)
-    #expect(platform_flock(fd, LOCK_UN) == 0)
     try operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
     #expect(try Data(contentsOf: url) == stale)
     try operations.remove(provider: .codex, profile: "one")
-    #expect(try Data(contentsOf: url).isEmpty)
-    try FileManager.default.removeItem(at: url)
+    #expect(try CredentialPaths.itemInfo(url) == nil)
     _ = try operations.status()
     _ = operations.doctor()
     #expect(try CredentialPaths.itemInfo(url) == nil)

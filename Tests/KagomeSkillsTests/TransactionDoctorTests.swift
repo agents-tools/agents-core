@@ -44,7 +44,7 @@ struct TransactionDoctorTests {
       #expect(message.contains("owner action is required"))
       #expect(message.contains("expected slots: " + TransactionSlot.exchanged.name(0)))
       #expect(message.contains("instructions-project/AGENTS.md"))
-      #expect(message.contains(".agents-"))
+      #expect(message.contains(".facet-"))
     }
     #expect(try FileSnapshot.read(at: fixture.root) == before)
   }

@@ -51,7 +51,7 @@ enum InstructionOutputPreview {
       let locations =
         try UpdateOperations.readLocations(
           declarations: [], ledgers: [reconciliation.ledger], store: store, roots: roots)
-        + complete.inputs.map(\.url) + reconciliation.instructionDecisionLocations
+        + complete.inputs.map(\.url)
         + sourcePolicy.readDependencies.map(\.url)
         + organization.policy.readDependencies.map(\.url)
       try baseline.validate()

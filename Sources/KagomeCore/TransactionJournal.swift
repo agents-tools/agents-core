@@ -132,7 +132,7 @@ struct TransactionJournal: Codable {
     var access: FileAccessEvidence?
   }
 
-  static func containerName(id: UUID, index: Int) -> String { ".agents-\(id.uuidString)-\(index)" }
+  static func containerName(id: UUID, index: Int) -> String { ".facet-\(id.uuidString)-\(index)" }
 
   func containerName(_ index: Int) -> String { containers[index].name }
 

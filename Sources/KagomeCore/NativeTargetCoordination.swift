@@ -221,7 +221,7 @@ package struct NativeTargetRoute: RawRepresentable, Hashable, Codable, Sendable 
       parts.allSatisfy({
         !$0.isEmpty && $0 != "." && $0 != ".."
           && !$0.contains("\\") && !$0.contains("\0") && !$0.contains(":")
-          && !$0.hasPrefix(".agents-")
+          && !$0.hasPrefix(".facet-")
       }),
       member == .claudeCommand || member == .geminiCommand || parts.count == 1,
       !(member == .cursorCommand && scope != .project),
@@ -694,7 +694,7 @@ final class SharedResource {
     let identity: FileObjectIdentity
   }
 
-  static let metadataName = ".agents-native"
+  static let metadataName = ".facet-native"
   let identity: SharedResourceIdentity
   let route: NativeTargetRoute
   let parent: DirectoryHandle
@@ -1008,7 +1008,7 @@ struct AbsentSharedRoot {
 
 /// Synchronous, thread-confined admission for scope and shared-resource locks.
 final class TransactionLockContext {
-  private static let threadKey = "agents.core.transaction-lock-context"
+  private static let threadKey = "sh.kagome.facet.transaction-lock-context"
   let scopeURL: URL
   let resources: [SharedResource]
   var createdAncestry: [(URL, DirectoryAccessEvidence)] = []

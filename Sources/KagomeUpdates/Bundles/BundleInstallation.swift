@@ -57,7 +57,7 @@ struct BundleInstallation: Sendable {
     let findings = try inputs.flatMap { try policyFindings($0, evaluator: organization.evaluator) }
     try organization.admit(findings)
     let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "agents-bundle-" + UUID().uuidString)
+      "facet-bundle-" + UUID().uuidString)
     if !inputs.isEmpty { try FileSystem.createDirectory(at: workspace) }
     defer { try? FileManager.default.removeItem(at: workspace) }
     let members = try inputs.flatMap {

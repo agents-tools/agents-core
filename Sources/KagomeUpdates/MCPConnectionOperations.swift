@@ -329,7 +329,7 @@ public enum MCPConnectionOperations {
       switch snapshot.transport {
       case .stdio(let run):
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(
-          "agents-mcp-test-" + UUID().uuidString)
+          "facet-mcp-test-" + UUID().uuidString)
         try FileManager.default.createDirectory(
           at: directory, withIntermediateDirectories: false,
           attributes: [.posixPermissions: 0o700])

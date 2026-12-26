@@ -69,7 +69,7 @@ package final class SourceResolutionSession {
     cache = SourceCache(
       store: store, sourcePolicy: sourcePolicy, requireRecordedTransport: requireRecordedTransport,
       acquisitions: acquisitions)
-    let directory = try PrivateSourceRecovery.makeWorkspace(prefix: "agents-resolution-")
+    let directory = try PrivateSourceRecovery.makeWorkspace(prefix: "facet-resolution-")
     workspaceDirectory = directory
     var environment = store.environment
     environment.projectDirectory = directory.url.appendingPathComponent("sources")

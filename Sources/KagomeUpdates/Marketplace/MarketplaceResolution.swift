@@ -467,7 +467,7 @@ struct MarketplacePreparation: Sendable {
     let members = graph.nodes.flatMap(\.members).filter { $0.producerResource != nil }
     guard !members.isEmpty else { return try body([:]) }
     let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "agents-marketplace-lock-" + UUID().uuidString)
+      "facet-marketplace-lock-" + UUID().uuidString)
     try FileSystem.createDirectory(at: workspace, durable: false)
     defer { try? FileManager.default.removeItem(at: workspace) }
     var staged: [String: URL] = [:]

@@ -184,7 +184,7 @@ struct NativeRunner {
   }
 
   func run(_ spec: NativeRunSpec, lease: ProfileLease) throws {
-    let queue = DispatchQueue(label: "agents.native-signals")
+    let queue = DispatchQueue(label: "sh.kagome.facet.native-signals")
     SignalDispositions.shared.acquire()
     defer { SignalDispositions.shared.release() }
     let child = Mutex<pid_t?>(nil)

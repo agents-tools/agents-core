@@ -311,7 +311,7 @@ struct WellKnownProvider: Sendable {
   ) {
     let zip = artifactURL.path.lowercased().hasSuffix(".zip") || data.starts(with: [0x50, 0x4b])
     return try FileSystem.withDisposableWorkspace(
-      prefix: "agents-artifact-", temporaryBase: temporaryBase
+      prefix: "facet-artifact-", temporaryBase: temporaryBase
     ) { tempRoot in
       let archive = tempRoot.appendingPathComponent(zip ? "artifact.zip" : "artifact.tar.gz")
       let extract = tempRoot.appendingPathComponent("extract")

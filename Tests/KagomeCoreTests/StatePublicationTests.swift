@@ -285,7 +285,7 @@ final class StateOperationFixture {
     for parent in parents where present(parent) {
       #expect(
         try !FileManager.default.contentsOfDirectory(atPath: parent.path).contains {
-          $0.hasPrefix(".agents-")
+          $0.hasPrefix(".facet-")
         })
     }
   }

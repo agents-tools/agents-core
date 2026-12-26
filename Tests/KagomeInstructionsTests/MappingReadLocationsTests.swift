@@ -48,7 +48,7 @@ struct MappingReadLocationsTests {
         InstructionOperations.export(projectRoots: [f.project], environment: environment).last)
     }
     #expect(try mapping().status == .pendingRecovery)
-    let base = config.resolvingSymlinksInPath().appendingPathComponent(".agents-native")
+    let base = config.resolvingSymlinksInPath().appendingPathComponent(".facet-native")
     let metadata = try #require(
       FileManager.default.contentsOfDirectory(
         at: base, includingPropertiesForKeys: nil

@@ -216,44 +216,20 @@ private func registerRuntimeProfile(
   }
 }
 
-@Test(arguments: [".lock", ".mutator.lease", ".00000000-0000-0000-0000-000000000001.lease"])
-func containerAdmissionChecksLegacyMarkersAcrossProfiles(suffix: String) throws {
+@Test func unpublishedNativeLaunchBlocksContainerAdmission() throws {
   try withRuntimeFixture { operations, _ in
-    try registerRuntimeProfile(operations, provider: .codex, profile: "legacy")
-    try registerRuntimeProfile(operations, provider: .codex, profile: "container")
-    let marker = operations.paths.leases.appendingPathComponent("codex-legacy" + suffix)
-    var identity = platform_process_identity()
-    try #require(platform_process_identity_read(getpid(), &identity) == 0)
-    let files = AtomicFileStore()
-    try files.write(JSONEncoder().encode(LeaseMarker(identity)), to: marker)
-    do {
-      _ = try operations.borrowRuntimeSession(
-        provider: .codex, profile: "container", runtime: .container)
-      Issue.record("Container admission ignored a live legacy lease.")
-    } catch CredentialError.runtimeDomainConflict(.codex, .native, .container) {}
-    #expect(try operations.readState().schemaVersion == 2)
-
-    try files.write(Data(#"{"pid":\#(getpid()),"start":"stale"}"#.utf8), to: marker)
-    let lease = try operations.borrowRuntimeSession(
-      provider: .codex, profile: "container", runtime: .container)
-    lease.release()
-  }
-}
-
-@Test func unpublishedLegacyLaunchBlocksContainerAdmission() throws {
-  try withRuntimeFixture { operations, _ in
-    try registerRuntimeProfile(operations, provider: .codex, profile: "legacy")
+    try registerRuntimeProfile(operations, provider: .codex, profile: "native")
     try registerRuntimeProfile(operations, provider: .codex, profile: "container")
     try registerRuntimeProfile(operations, provider: .claude, profile: "container")
-    let legacy = try operations.withCredentialLock {
-      try operations.leases.acquireShared(provider: .codex, profile: "legacy")
+    let native = try operations.withCredentialLock {
+      try operations.leases.acquireShared(provider: .codex, profile: "native")
     }
-    defer { legacy.release() }
+    defer { native.release() }
     func expectConflict() throws {
       do {
         _ = try operations.borrowRuntimeSession(
           provider: .codex, profile: "container", runtime: .container)
-        Issue.record("Container admission ignored a legacy launch before marker publication.")
+        Issue.record("Container admission ignored a native launch before marker publication.")
       } catch CredentialError.runtimeDomainConflict(.codex, .native, .container) {}
     }
     try expectConflict()
@@ -263,7 +239,7 @@ func containerAdmissionChecksLegacyMarkersAcrossProfiles(suffix: String) throws 
     defer { otherProvider.release() }
     #expect(try operations.readState().schemaVersion == 3)
     try expectConflict()
-    legacy.release()
+    native.release()
     let lease = try operations.borrowRuntimeSession(
       provider: .codex, profile: "container", runtime: .container)
     lease.release()
@@ -312,25 +288,25 @@ func containerAdmissionChecksLegacyMarkersAcrossProfiles(suffix: String) throws 
   }
 }
 
-@Test func firstContainerAdmissionWaitsForLegacyLoginOnAnotherProvider() throws {
+@Test func firstContainerAdmissionWaitsForLoginOnAnotherProvider() throws {
   try withRuntimeFixture { operations, _ in
     try registerRuntimeProfile(operations, provider: .claude, profile: "work")
     try registerRuntimeProfile(operations, provider: .codex, profile: "container")
-    let legacyLogin = try operations.withCredentialLock {
+    let login = try operations.withCredentialLock {
       try operations.leases.acquireExclusive(
         provider: .claude, profile: "work", launchesChild: true)
     }
-    defer { legacyLogin.release() }
+    defer { login.release() }
     let before = try Data(contentsOf: operations.paths.state)
     do {
       _ = try operations.borrowRuntimeSession(
         provider: .codex, profile: "container", runtime: .container)
-      Issue.record("Container admission upgraded the store during a legacy login.")
+      Issue.record("Container admission upgraded the store during a login.")
     } catch CredentialError.profileBusy(.claude, "work") {}
     #expect(try Data(contentsOf: operations.paths.state) == before)
     #expect(try operations.readState().schemaVersion == 2)
 
-    legacyLogin.release()
+    login.release()
     let lease = try operations.borrowRuntimeSession(
       provider: .codex, profile: "container", runtime: .container)
     defer { lease.release() }

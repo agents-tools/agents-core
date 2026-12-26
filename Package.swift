@@ -4,7 +4,7 @@
 import PackageDescription
 
 let package = Package(
-  name: "core",
+  name: "kagome-core",
   platforms: [
     .macOS(.v15)
   ],

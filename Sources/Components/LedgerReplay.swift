@@ -334,7 +334,7 @@ package enum LedgerReplay {
       guard size <= remaining else { throw CoreError.invalidState("replay input byte budget") }
       remaining -= size
     }
-    let workspace = try SourceCache.privateWorkspace(prefix: "agents-ledger-")
+    let workspace = try SourceCache.privateWorkspace(prefix: "facet-ledger-")
     defer { try? FileManager.default.removeItem(at: workspace) }
     return try SourceResolutionSession.withTemporaryRead(
       store: store, sourcePolicy: sourcePolicy, requireRecordedTransport: requireRecordedTransport,

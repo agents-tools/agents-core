@@ -39,7 +39,7 @@ public enum ClaudeForwarding: Sendable, Equatable {
   public static func containsImport(in bytes: Data, at path: ClaudeInstructionPath) throws -> Bool {
     let document = try MarkdownDocument(bytes: bytes)
     _ = try document.managedBlock()
-    var prefix = "agents-forwarding-line-"
+    var prefix = "facet-forwarding-line-"
     let original = document.lines.map(\.raw).joined()
     while original.contains(prefix) { prefix += "x" }
     var candidates: Set<String> = []

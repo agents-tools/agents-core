@@ -2,7 +2,7 @@
 
 ## Purpose and Consumers
 
-`core` supplies symbolic agent declarations, source linking, skill and
+`kagome-core` supplies symbolic agent declarations, source linking, skill and
 instruction management, resolved state and recoverable application.
 Facet, Facet.app, kago and skill consume its public
 products. Consumers own command parsing, terminal/UI presentation and
@@ -57,15 +57,14 @@ Both domains have a `state.json` registration index and a separate
 - On macOS, the App root is always `~/.local/share/kagome/credentials/app/` relative to the
   home returned by `getpwuid_r(getuid())`. Its `.app.lock` serializes changes.
   The index references UUID slots in Keychain services named
-  `agents.app-auth.<provider>`. Access is noninteractive. Linux rejects live
+  `sh.kagome.facet.app-auth.<provider>`. Access is noninteractive. Linux rejects live
   App operations with `AppCredentialError.unsupported`.
 
 `CredentialOperations` uses a permanent reader-writer lock at
 `leases/<provider>-<profile>.lock`. Native executions and bounded usage
 refreshes take shared locks.
 Login and removal take exclusive locks through authentication verification or
-account deletion and the registration commit. A live legacy marker in the
-primary lock bars admission in either mode.
+account deletion and the registration commit.
 
 Under `.cli.lock`, launch preparation ensures CLI `state.json` is at least
 schema version 2 before staging a marker. The first successful container
@@ -77,8 +76,7 @@ upgrade to read the store after its first container session. The
 after verifying authentication evidence.
 
 Runtime reservations exclude the opposite kernel domain across all profiles of
-the same provider. Container admission also checks older native leases that
-predate runtime reservations. After a launcher crash, the published profile
+the same provider. After a launcher crash, the published profile
 marker supplies the process identity for its runtime reservation.
 
 Each child has a separately locked marker. The launcher writes and syncs

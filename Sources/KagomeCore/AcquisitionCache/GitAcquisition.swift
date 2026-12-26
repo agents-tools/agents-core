@@ -31,7 +31,7 @@ package final class GitAcquisitionCaptures {
       guard !closed else { throw CoreError.invalidState("acquisition captures are closed") }
       if let directory { return directory }
       let directory = try PrivateSourceRecovery.makeWorkspace(
-        prefix: "agents-acquisition-captures-")
+        prefix: "facet-acquisition-captures-")
       self.directory = directory
       return directory
     }
@@ -374,7 +374,7 @@ struct GitAcquisition {
   }
 
   private func workspace<T>(_ body: (URL) throws -> T) throws -> T {
-    try FileSystem.withDisposableWorkspace(prefix: "agents-acquisition-git-", body)
+    try FileSystem.withDisposableWorkspace(prefix: "facet-acquisition-git-", body)
   }
 
   private func git(

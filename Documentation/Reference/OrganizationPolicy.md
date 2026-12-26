@@ -21,7 +21,7 @@ import Foundation
 
 var environment = RuntimeEnvironment()
 environment.userOrganizationPolicy = OrganizationPolicySelection(
-  .local(URL(fileURLWithPath: "/etc/agents/agents-policy.yaml")))
+  .local(URL(fileURLWithPath: "/etc/kagome/policy.yaml")))
 let status = try OrganizationPolicyOperations.status(environment: environment)
 let audit = try OrganizationPolicyOperations.audit(
   environment: environment, requireOrganizationPolicy: true)
@@ -125,7 +125,7 @@ security:
 A selection uses `.local(URL)`, `.https(URL)` or
 `.organization(gitRemote: String)`. Supply the already identified GitHub
 remote for organization discovery. Core tries `.github-private`, `.github`,
-`.apm`, then `_apm` for `agents-policy.yaml`. Discovery uses public GitHub
+`.apm`, then `_apm` for `policy.yaml`. Discovery uses public GitHub
 raw HTTPS endpoints. A caller can select another provider through its
 explicit HTTPS policy URL.
 

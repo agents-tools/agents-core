@@ -452,7 +452,7 @@ struct PublicationTests {
     // This is the unversioned Journal/Entry schema and scratch naming written by ed859e6.
     let id = UUID()
     let directory = try #require(try fixture.store.openDirectoryIfPresent())
-    let backup = directory.url.appendingPathComponent(".agents-\(id.uuidString)-0.old")
+    let backup = directory.url.appendingPathComponent(".facet-\(id.uuidString)-0.old")
     try FileManager.default.moveItem(at: fixture.store.declarationURL, to: backup)
     try manifestText("defaultAgents: [\"codex\"]\n").write(to: fixture.store.declarationURL)
     var old = try StateStore.encode(
@@ -924,7 +924,7 @@ final class PublicationFixture {
     for parent in Set([auxiliary, target].map { $0.deletingLastPathComponent().path }) {
       #expect(
         try !FileManager.default.contentsOfDirectory(atPath: parent).contains {
-          $0.hasPrefix(".agents-")
+          $0.hasPrefix(".facet-")
         })
     }
   }

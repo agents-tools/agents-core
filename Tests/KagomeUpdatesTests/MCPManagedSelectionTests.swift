@@ -145,7 +145,7 @@ private struct ManagedMCPFixture {
           if case .subtree(let url) = $0 { url.path == f.producer.path } else { false }
         })
     }
-    #expect(!snapshot.readDependencies.contains { $0.url.path.contains("agents-mcp-capture-") })
+    #expect(!snapshot.readDependencies.contains { $0.url.path.contains("facet-mcp-capture-") })
     let spy = MCPBindingSpy(["wanted": Data("provider-canary".utf8)])
     #expect(MCPConnectionOperations.describe(snapshot).requiredBindings == ["wanted"])
     #expect(spy.calls.isEmpty)

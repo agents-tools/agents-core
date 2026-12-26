@@ -17,7 +17,7 @@ package struct ManagedSourceGit {
     _ arguments: [String], lock: Int32? = nil, in mirror: URL? = nil
   ) throws -> ProcessOutput {
     let temporary = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
-    let workspace = try PrivateSourceRecovery.makeWorkspace(prefix: "agents-source-git-")
+    let workspace = try PrivateSourceRecovery.makeWorkspace(prefix: "facet-source-git-")
     defer { try? PrivateSourceRecovery.removeWorkspace(workspace) }
     var environment = ProcessRunner.isolatedGitEnvironment(in: workspace.url, network: true)
     environment["GIT_CEILING_DIRECTORIES"] = temporary.path
@@ -84,7 +84,7 @@ package struct ManagedSourceGit {
     let generated = try directory.read("config", maximumBytes: 4096)
     let sha256 = String(decoding: generated, as: UTF8.self).contains("objectformat = sha256")
     try directory.replaceFile(
-      "config", through: "agents-config", with: controlledConfiguration(sha256: sha256),
+      "config", through: "facet-config", with: controlledConfiguration(sha256: sha256),
       afterWrite: {}, afterRename: {})
   }
 

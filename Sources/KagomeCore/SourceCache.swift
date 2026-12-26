@@ -596,7 +596,7 @@ package struct SourceCache {
     _ body: (URL) throws -> T
   ) throws -> T {
     try acquisition.withVerifiedRepository(pack) { repository, _ in
-      let root = try Self.privateWorkspace(prefix: "agents-snapshot-")
+      let root = try Self.privateWorkspace(prefix: "facet-snapshot-")
       defer { try? FileManager.default.removeItem(at: root) }
       return try body(
         extract(
@@ -613,7 +613,7 @@ package struct SourceCache {
     if !cacheSource {
       let root = FileManager.default.temporaryDirectory.resolvingSymlinksInPath()
         .appendingPathComponent(
-          "agents-discovery-" + UUID().uuidString)
+          "facet-discovery-" + UUID().uuidString)
       try FileSystem.createDirectory(at: root, durable: false)
       defer { try? FileManager.default.removeItem(at: root) }
       if case .revision(let object) = source.requirement, Self.isObjectID(object),
@@ -686,7 +686,7 @@ package struct SourceCache {
       return try withGitSelection(
         declared, revision: revision, selections: [.init(path: ".")], offline: false, body)
     }
-    let root = try Self.privateWorkspace(prefix: "agents-snapshot-")
+    let root = try Self.privateWorkspace(prefix: "facet-snapshot-")
     defer { try? FileManager.default.removeItem(at: root) }
     let tree = try withMirrorLock(at: mirrorURL(sourceID: sourceID)) { lock in
       let mirror = try pinnedMirror(
@@ -794,7 +794,7 @@ package struct SourceCache {
           throw CoreError.invalidState("scope Git pack differs from the verified acquisition")
         }
       } else {
-        let staging = ".agents-pack-" + UUID().uuidString
+        let staging = ".facet-pack-" + UUID().uuidString
         try destination.write(staging, data: bytes)
         defer { try? destination.remove(staging) }
         try destination.move(staging, to: destination, named: name, mode: .exclusive)
@@ -875,7 +875,7 @@ package struct SourceCache {
       guard Self.isObjectID(revision),
         try backend.resolveCommit(revision, of: declared, offline: offline) == revision
       else { throw CoreError.invalidState("expected exact Git commit") }
-      return try FileSystem.withDisposableWorkspace(prefix: "agents-fixture-export-") { workspace in
+      return try FileSystem.withDisposableWorkspace(prefix: "facet-fixture-export-") { workspace in
         let tree = workspace.appendingPathComponent("tree", isDirectory: true)
         try FileSystem.createDirectory(at: tree, durable: false)
         let coverage = try backend.export(
@@ -887,7 +887,7 @@ package struct SourceCache {
       }
     }
     let id = try source.identity(environment: store.environment)
-    let root = try Self.privateWorkspace(prefix: "agents-snapshot-")
+    let root = try Self.privateWorkspace(prefix: "facet-snapshot-")
     defer { try? FileManager.default.removeItem(at: root) }
     func read(_ repository: URL, lock: Int32?) throws -> T? {
       let tree: URL

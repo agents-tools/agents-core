@@ -215,7 +215,7 @@ enum BackupScope {
   static func excluded(_ component: String) -> Bool {
     let name = component.lowercased()
     return [".git", ".build", ".ds_store", "node_modules", "__pycache__", ".cache", "deriveddata"]
-      .contains(name) || name.hasPrefix(".agents-backup-") || name.hasSuffix(".agentsbackup")
+      .contains(name) || name.hasPrefix(".facet-backup-") || name.hasSuffix(".facetbackup")
   }
 
   static func allows(

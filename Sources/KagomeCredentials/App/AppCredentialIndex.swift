@@ -119,7 +119,7 @@ struct AppCredentialStore: Sendable {
   }
 
   func item(_ provider: ProviderID, _ slot: UUID) -> KeychainItem {
-    KeychainItem(service: "agents.app-auth." + provider.rawValue, account: slot.uuidString)
+    KeychainItem(service: "sh.kagome.facet.app-auth." + provider.rawValue, account: slot.uuidString)
   }
 
   func observation(_ profile: String?, at native: NativeSlot) -> LoginObservation? {

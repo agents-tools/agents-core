@@ -66,7 +66,7 @@ package enum ContentAuditFiles {
     else { throw CoreError.invalidState("prompt changed since strip preview") }
 
     try FileSystem.requireAccess(R_OK | W_OK, at: url, parent: parent.descriptor)
-    let staging = ".agents-audit-" + UUID().uuidString
+    let staging = ".facet-audit-" + UUID().uuidString
     let stage = try parent.makeDirectory(staging)
     let stageIdentity = try stage.objectIdentity
     var disposable = true

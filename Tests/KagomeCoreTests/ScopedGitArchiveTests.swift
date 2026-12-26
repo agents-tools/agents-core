@@ -206,7 +206,7 @@ struct ScopedGitArchiveTests {
       .init(didSynchronize: { flushes.withLock { $0 += 1 } })
     ) {
       try directory.copy("copy", from: directory, named: "origin", durable: false)
-      try FileSystem.withDisposableWorkspace(prefix: "agents-test-disposable-") { workspace in
+      try FileSystem.withDisposableWorkspace(prefix: "facet-test-disposable-") { workspace in
         scratch = workspace
         let parent = try DirectoryHandle(at: workspace)
         let child = try parent.createPrivateDirectory("nested", durable: false)

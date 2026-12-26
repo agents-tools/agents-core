@@ -526,7 +526,7 @@ private struct ArchiveSourceFixture: Sendable {
       .utf8)
 
   init(strict: Bool = false) throws {
-    root = try SourceCache.privateWorkspace(prefix: "agents-source-access-test-")
+    root = try SourceCache.privateWorkspace(prefix: "facet-source-access-test-")
     let project = root.appendingPathComponent("project")
     let home = root.appendingPathComponent("home")
     do {

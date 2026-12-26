@@ -42,7 +42,7 @@ struct SourceCatalogInspectionTests {
       alias: "catalog", source: .init(kind: .local, location: f.repo.path), environment: environment
     )
     #expect(!String(reflecting: catalog).contains("CATALOG_ENV_CANARY"))
-    #expect(!String(reflecting: catalog).contains("agents-resolution-"))
+    #expect(!String(reflecting: catalog).contains("facet-resolution-"))
     let choice = try #require(
       catalog.availableChoices.first {
         if case .instruction = $0.unit { return true }

@@ -338,7 +338,7 @@ private final class GitHTTPSFixture {
   private var base = ""
 
   init() throws {
-    root = try FixtureDirectory.path(prefix: "agents-git-https-")
+    root = try FixtureDirectory.path(prefix: "facet-git-https-")
     repository = root.appendingPathComponent("package.git")
     certificate = root.appendingPathComponent("certificate.pem")
     do {

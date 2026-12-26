@@ -187,7 +187,7 @@ struct ContentAuditTests {
     #expect(throws: (any Error).self) { try ContentAuditOperations.applyStrip(review) }
     #expect(
       !(try FileManager.default.contentsOfDirectory(atPath: fixture.root.path))
-        .contains { $0.hasPrefix(".agents-audit-") })
+        .contains { $0.hasPrefix(".facet-audit-") })
   }
 
   @Test func stripRejectsChangedBytesAndReplacedInodes() throws {

@@ -106,7 +106,6 @@ package final class ReconcileCoordinator: PreparedEvidence {
   package internal(set) var legacyPruned = [String]()
   var cursorConflicts: [String] = []
   package var instructionConflicts: [String] { antigravityConflicts + cursorConflicts }
-  package internal(set) var instructionDecisionLocations: [URL] = []
   package internal(set) var needsRetainedArtifactPublication = false
   package var hasDeferredLedgerEvidence: Bool { !nativePrivateWrites.isEmpty }
   let store: StateStore

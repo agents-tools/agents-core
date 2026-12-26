@@ -478,7 +478,7 @@ private struct RegistryAcquisitionFixture {
   var cache: AcquisitionCache { AcquisitionCache(environment: environment) }
 
   init() throws {
-    root = try FixtureDirectory.path(prefix: "agents-registry-acquisition-")
+    root = try FixtureDirectory.path(prefix: "facet-registry-acquisition-")
     try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
     registry = try MCPRegistry(endpoint: URL(string: "https://registry.example.invalid")!)
     environment = RuntimeEnvironment(

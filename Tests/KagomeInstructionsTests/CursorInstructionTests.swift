@@ -26,7 +26,7 @@ struct CursorInstructionTests {
     #expect(deployment.target.root == "instructions-cursor-project")
     let leaf = deployment.target.path
     #expect(
-      leaf.range(of: #"^agents-rules-[a-f0-9]{64}\.mdc$"#, options: .regularExpression) != nil)
+      leaf.range(of: #"^facet-rules-[a-f0-9]{64}\.mdc$"#, options: .regularExpression) != nil)
     let target = ruleDirectory + "/" + leaf
     let bytes = try f.bytes(target)
     let text = String(decoding: bytes, as: UTF8.self)
@@ -94,7 +94,7 @@ struct CursorInstructionTests {
       ("cursor-only", "gemini-and-cursor"), ("gemini-and-cursor", "cursor-only"),
     ] {
       let target = try #require(
-        rules.first { $0.url.lastPathComponent.hasPrefix("agents-\(name)-") })
+        rules.first { $0.url.lastPathComponent.hasPrefix("facet-\(name)-") })
       let text = try f.text(target.target)
       #expect(text.contains("# " + name))
       #expect(!text.contains("# shared") && !text.contains("# " + excluded))

@@ -1,6 +1,6 @@
 # Documentation
 
-This directory indexes repository-native documentation for `core`.
+This directory indexes repository-native documentation for `kagome-core`.
 
 [KagomeCredentials](Architecture/Package.md#kagomecredentials) and
 [KagomeUsage](Architecture/Package.md#kagomeusage) have no external SwiftPM

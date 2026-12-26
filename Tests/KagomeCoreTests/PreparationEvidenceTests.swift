@@ -13,7 +13,7 @@ struct PreparationEvidenceTests {
       if point == TransactionCheckpoint.stage(0, .constructed).name {
         let name = try #require(
           try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
-            .first(where: { $0.hasPrefix(".agents-") }))
+            .first(where: { $0.hasPrefix(".facet-") }))
         let staged = fixture.root.appendingPathComponent(name).appendingPathComponent(
           TransactionSlot.staged.name(0))
         try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: staged.path)
@@ -37,7 +37,7 @@ struct PreparationEvidenceTests {
       if point == TransactionCheckpoint.containerCreated(0).name {
         let name = try #require(
           try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
-            .first(where: { $0.hasPrefix(".agents-") }))
+            .first(where: { $0.hasPrefix(".facet-") }))
         let container = fixture.root.appendingPathComponent(name)
         try FileManager.default.moveItem(at: container, to: saved)
         original = try FileSnapshot.read(at: saved)
@@ -65,7 +65,7 @@ struct PreparationEvidenceTests {
       if point == TransactionCheckpoint.stage(0, .constructed).name {
         let name = try #require(
           try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
-            .first(where: { $0.hasPrefix(".agents-") }))
+            .first(where: { $0.hasPrefix(".facet-") }))
         let slot: TransactionSlot = operation == .directoryDelete ? .staged : .deleted
         try Data("private injection".utf8).write(
           to: fixture.root.appendingPathComponent(name).appendingPathComponent(slot.name(0)))
@@ -89,7 +89,7 @@ struct PreparationEvidenceTests {
       if point == TransactionCheckpoint.stage(0, .constructed).name {
         let name = try #require(
           try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
-            .first(where: { $0.hasPrefix(".agents-") }))
+            .first(where: { $0.hasPrefix(".facet-") }))
         let staged = fixture.root.appendingPathComponent(name).appendingPathComponent(
           TransactionSlot.staged.name(0))
         try FileManager.default.removeItem(at: staged)
@@ -113,7 +113,7 @@ struct PreparationEvidenceTests {
       if point == TransactionCheckpoint.stage(0, .constructed).name {
         let name = try #require(
           try FileManager.default.contentsOfDirectory(atPath: fixture.root.path)
-            .first(where: { $0.hasPrefix(".agents-") }))
+            .first(where: { $0.hasPrefix(".facet-") }))
         let staged = fixture.root.appendingPathComponent(name).appendingPathComponent(
           TransactionSlot.staged.name(0))
         if link {

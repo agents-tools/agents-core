@@ -95,7 +95,7 @@ public struct MCPConnectionResource: Sendable, CustomStringConvertible,
     _ resource: LedgerResource, objects: [String: Data], gitRoot: URL?
   ) throws -> Self {
     let workspace = FileManager.default.temporaryDirectory.appendingPathComponent(
-      "agents-mcp-capture-" + UUID().uuidString)
+      "facet-mcp-capture-" + UUID().uuidString)
     try FileManager.default.createDirectory(
       at: workspace, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
     let result = Result { () throws -> Self in

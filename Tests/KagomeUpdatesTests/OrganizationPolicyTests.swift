@@ -379,12 +379,13 @@ struct OrganizationPolicyTests {
     let status = try OrganizationPolicySnapshot(store: store) { url in
       requests.append(url.path)
       return .init(
-        status: url.path.contains("/.github-private/") ? 404 : 200,
+        status: url.path.contains("/_apm/") ? 200 : 404,
         url: url, bytes: Data("enforcement: block".utf8))
     }
     #expect(
       requests == [
-        "/team/.github-private/HEAD/agents-policy.yaml", "/team/.github/HEAD/agents-policy.yaml",
+        "/team/.github-private/HEAD/policy.yaml", "/team/.github/HEAD/policy.yaml",
+        "/team/.apm/HEAD/policy.yaml", "/team/_apm/HEAD/policy.yaml",
       ])
     #expect(status.statuses.first?.mode == .block)
     #expect(!status.report().isBlocked)

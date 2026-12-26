@@ -181,7 +181,7 @@ final class TransactionFixture {
   let store: StateStore
   init(copying seed: URL? = nil) throws {
     let files = FileManager.default
-    root = try FixtureDirectory.path(prefix: "agents-tests-")
+    root = try FixtureDirectory.path(prefix: "facet-tests-")
     store = StateStore(
       scope: .project,
       environment: RuntimeEnvironment(
@@ -427,7 +427,7 @@ extension StateTransactionTests {
     if point == TransactionCheckpoint.journalSynced.name {
       let names = try FileManager.default.contentsOfDirectory(
         atPath: fixture.root.appendingPathComponent(".agents/skills").path)
-      #expect(names.contains { $0.hasPrefix(".agents-") })
+      #expect(names.contains { $0.hasPrefix(".facet-") })
     }
     terminateProcess(recovery)
     #expect(throws: CoreError.transactionRecovered(fixture.store.stateDirectory.path)) {

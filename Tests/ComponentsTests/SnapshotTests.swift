@@ -86,7 +86,7 @@ struct SnapshotTests {
       #expect(error.context.allSatisfy { $0.start < $0.end && $0.column > 0 })
       #expect(!error.description.contains(fixture.store.cacheDirectory.path))
       #expect(!error.description.contains(".staging-"))
-      #expect(!error.description.contains("agents-linking-"))
+      #expect(!error.description.contains("facet-linking-"))
       #expect(error.description.contains("consumer/facet.yaml:6:"))
     } catch {
       Issue.record("Git failure lost its type: \(type(of: error))")

@@ -1,6 +1,6 @@
 # Architecture
 
-This directory holds the current truth for `core`, a SwiftPM library package.
+This directory holds the current truth for `kagome-core`, a SwiftPM library package.
 `KagomeManifest` owns YAML admission, scalar resolution, schema validation,
 source maps and lossless edits for the complete typed declaration. It plans
 writes through `StateStore`, whose file I/O stays in `KagomeCore`. `KagomeCore` owns

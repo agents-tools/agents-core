@@ -205,7 +205,7 @@ final class BackupScratch: @unchecked Sendable {
 
   init(in base: URL = FileManager.default.temporaryDirectory) throws {
     let parent = try DirectoryHandle(at: base.resolvingSymlinksInPath())
-    let name = ".agents-backup-" + UUID().uuidString
+    let name = ".facet-backup-" + UUID().uuidString
     let created = try parent.createPrivateDirectory(name)
     url = created.url
   }

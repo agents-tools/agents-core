@@ -1,7 +1,7 @@
 ---
-description: Keep kagome-sh/core's modules, dependency direction and public surface within their boundaries.
+description: Keep kagome-sh/kagome-core's modules, dependency direction and public surface within their boundaries.
 ---
-# core Agent Guide
+# kagome-core Agent Guide
 
 ## Task Route
 

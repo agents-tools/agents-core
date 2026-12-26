@@ -48,7 +48,7 @@ struct UpdateTransactionTests {
     let journal = fixture.store.stateDirectory.appendingPathComponent("transaction.json")
     #expect(FileManager.default.fileExists(atPath: journal.path))
     let retained = try FileManager.default.contentsOfDirectory(atPath: moved.path)
-    #expect(retained.contains { $0.hasPrefix(".agents-") })
+    #expect(retained.contains { $0.hasPrefix(".facet-") })
     #expect(throws: CoreError.invalidState("transaction root identity changed")) {
       try fixture.store.withLock {}
     }

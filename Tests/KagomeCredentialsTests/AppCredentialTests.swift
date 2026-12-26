@@ -21,6 +21,16 @@ private func fixture(_ body: (Fixture, AppCredentialOperations, MockKeychainBack
   try body(item, item.mocks.operations(item.root), item.mocks.keychain)
 }
 
+@Test(arguments: ProviderID.allCases)
+func appKeychainServiceIsScopedToFacet(_ provider: ProviderID) throws {
+  try fixture { _, host, _ in
+    let slot = UUID()
+    let item = host.store.item(provider, slot)
+    #expect(item.service == "sh.kagome.facet.app-auth." + provider.rawValue)
+    #expect(item.account == slot.uuidString)
+  }
+}
+
 @Test func failedBackupsAndWritesNeverMarkTheTargetApplied() throws {
   for failure in 1...4 {
     for corrupt in [false, true] {
@@ -161,7 +171,7 @@ private func fixture(_ body: (Fixture, AppCredentialOperations, MockKeychainBack
       keys.state.withLock { state in
         state.writes.allSatisfy {
           [agyItem, claudeItem, item].contains($0)
-            || ($0.service.hasPrefix("agents.app-auth.")
+            || ($0.service.hasPrefix("sh.kagome.facet.app-auth.")
               && UUID(uuidString: $0.account) != nil)
         }
       })

@@ -432,7 +432,7 @@ import Testing
       _ = try ClientBackups.preview(package, projects: [:], environment: env)
     }
     let folder = try DirectoryHandle(at: output)
-    let invalid = "invalid.agentsbackup"
+    let invalid = "invalid.facetbackup"
     do {
       let header = BackupHeader(
         client: .codex, sourceHome: home.path, sourceClient: home.path,

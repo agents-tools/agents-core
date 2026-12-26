@@ -45,7 +45,7 @@ package final class SkillLifecycle {
 
     if source.kind == .wellKnown {
       let remote = try provider.fetchAllSkills(from: source.location, names: names)
-      return try FileSystem.withDisposableWorkspace(prefix: "agents-operation-") { workspace in
+      return try FileSystem.withDisposableWorkspace(prefix: "facet-operation-") { workspace in
         let root = workspace.appendingPathComponent(UUID().uuidString)
         var artifacts = Set<String>()
         for skill in remote {

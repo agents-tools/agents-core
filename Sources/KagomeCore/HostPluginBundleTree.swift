@@ -29,7 +29,7 @@ package enum HostPluginBundleTree {
   }
 
   package static func stage(at url: URL, physicalPath: String) throws -> Snapshot {
-    let workspace = try PrivateSourceRecovery.makeWorkspace(prefix: "agents-host-plugin-")
+    let workspace = try PrivateSourceRecovery.makeWorkspace(prefix: "facet-host-plugin-")
     do {
       let destination = try workspace.makeDirectory(url.lastPathComponent, syncParent: false)
       let digest = try collect(

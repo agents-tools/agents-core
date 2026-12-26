@@ -18,7 +18,7 @@ The state root owns `installed.json`, `materializations.json`, `scope.lock`,
 root also owns `cursor-host-plugins.json`, lifecycle trust and handoff files,
 `shims.json` and private archive reservations in `recovery/`. Version 2
 reservations bind the full physical state path and its liveness path.
-Shared native receipts stay with the resource in `.agents-native/`.
+Shared native receipts stay with the resource in `.facet-native/`.
 
 `KagomePaths` resolves each of config, data, state and cache independently.
 An absolute `KAGOME_<ROLE>_HOME` names the final application
@@ -640,7 +640,7 @@ The opened parent's device, inode and kind plus the registered basename define
 the coordination identity and total lock order. Pathname authorization and
 freshness remain separate. HOME, route and path aliases do not split a physical
 resource; replacing the file does not change its coordination identity. Private
-metadata under that parent lives in `.agents-native/<physical-key>/`, containing
+metadata under that parent lives in `.facet-native/<physical-key>/`, containing
 a persistent `lock`, authoritative private `receipt` and transient `reservation`.
 The receipt records one physical file's generation, digest, root identity and
 access evidence. Shared files have no second authoritative scope receipt.
@@ -678,7 +678,7 @@ clients do not participate in these locks: preimage, digest, identity and access
 changes cause freshness conflicts rather than overwriting client siblings.
 
 Codex vendor commands and private receipt publishers share a separate advisory
-lock at `.agents-host-commands/config.toml.lock` under the physical settings
+lock at `.facet-host-commands/config.toml.lock` under the physical settings
 parent. The host takes it before a brief scope read, runs the command with scope
 and shared-resource locks released, and keeps the advisory lock through
 readback. The Codex child inherits the locked open file description, so a child
@@ -889,12 +889,8 @@ consumers retry the whole preparation. Previews reject pending recovery without
 replay. See [Updates](Updates.md) for the public handle and error contracts.
 
 Git object retention and materialized paths follow separate ledger edges.
-Empty groups retain objects without creating pin
-directories. Legacy self-contained Antigravity inputs retain their recorded
-Git provenance and protect existing refs while replaying from the embedded
-bytes. New Antigravity freezes use the same coordinate-only Git records as
-other instruction targets. Filtered updates preserve an equivalent legacy
-ledger when its rendered contributions and the selected state are unchanged.
+Empty groups retain objects without creating pin directories. Antigravity
+uses the same coordinate-only Git records as other instruction targets.
 The pending reference marker includes both deployed and pending generations
 until recovery has selected a consistent ledger.
 

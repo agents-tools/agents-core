@@ -132,27 +132,13 @@ enum AntigravityRule {
     }
   }
 
-  private static func frontmatter(_ description: String, paths: [String] = []) throws -> String {
+  private static func frontmatter(_ description: String, paths: [String]) throws -> String {
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.withoutEscapingSlashes]
     let quoted = String(decoding: try encoder.encode(description), as: UTF8.self)
     if paths.isEmpty { return "---\ntrigger: always_on\ndescription: \(quoted)\n---\n\n" }
     let globs = String(decoding: try encoder.encode(paths.joined(separator: ", ")), as: UTF8.self)
     return "---\ntrigger: glob\nglobs: \(globs)\ndescription: \(quoted)\n---\n\n"
-  }
-
-  static func legacyLeaf(path: String) -> String? {
-    guard path.hasPrefix(".agents/instructions/") else { return nil }
-    let name = "memex-" + (path as NSString).lastPathComponent
-    return InstructionLocations.Rule.antigravity.isLeaf(name, legacy: true) ? name : nil
-  }
-
-  static func legacyBytes(unit: Data, path: String, revision: String) throws -> Data {
-    let section = try Instructions.validateSource(unit, id: path, allowRestrictions: true)
-    let marker =
-      "<!-- Generated from Memex \(path) at \(revision); temporary standalone installation. -->"
-    return Data(
-      (try frontmatter(section.description) + marker + "\n\n" + section.content + "\n").utf8)
   }
 
   static func failure(_ leaf: String, _ reason: String) -> CoreError {

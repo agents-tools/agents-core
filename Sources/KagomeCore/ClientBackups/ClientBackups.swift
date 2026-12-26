@@ -83,7 +83,7 @@ public enum ClientBackups {
     let publishedParent = try BackupIO.directory(output)
     guard let publishedParent, try BackupIO.identity(publishedParent) == BackupIO.identity(parent)
     else { throw ClientBackupError.conflict(output.path) }
-    let name = client.rawValue + "-" + UUID().uuidString.lowercased() + ".agentsbackup"
+    let name = client.rawValue + "-" + UUID().uuidString.lowercased() + ".facetbackup"
     try staging.move(partial, to: parent, named: name, mode: .exclusive)
     return parent.url.appendingPathComponent(name)
   }

@@ -397,19 +397,6 @@ private func crashLauncher(root: URL, login: Bool) async throws {
       try fixture.operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
     }
     #expect(try Data(contentsOf: markerURL) == bytes)
-    if login {
-      let primary = try fixture.paths.leaseFile(provider: .codex, profile: "one")
-      try bytes.write(to: primary)
-      try FileManager.default.removeItem(at: markerURL)
-      let legacy = try #require(try fixture.operations.status().first)
-      #expect(legacy.leaseMode == .exclusive && legacy.activeLease && !legacy.available)
-      #expect(legacy.activeSessionCount == 0)
-      try busy { try fixture.login() }
-      try busy { try fixture.operations.remove(provider: .codex, profile: "one") }
-      try busy {
-        try fixture.operations.exec(provider: .codex, profile: "one", command: ["/usr/bin/true"])
-      }
-    }
     try #require(write(fd, "release\n", 8) == 8)
     let deadline = ContinuousClock.now + .seconds(15)
     while try LeaseMarker.active(bytes) {

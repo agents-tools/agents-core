@@ -35,12 +35,8 @@ package enum InstructionLocations {
       }
     }
 
-    package func isLeaf(_ name: String, legacy: Bool = false) -> Bool {
-      if legacy, self != .antigravity { return false }
-      let pattern =
-        legacy
-        ? #"^memex-[a-z0-9][a-z0-9_-]{0,159}\.md\z"#
-        : #"^agents-[a-z0-9_-]{1,60}-[a-f0-9]{64}\."# + fileExtension + #"\z"#
+    package func isLeaf(_ name: String) -> Bool {
+      let pattern = #"^facet-[a-z0-9_-]{1,60}-[a-f0-9]{64}\."# + fileExtension + #"\z"#
       return name.range(of: pattern, options: .regularExpression) != nil
     }
 
@@ -52,16 +48,13 @@ package enum InstructionLocations {
             ? Character(UnicodeScalar($0)) : "-"
         }.prefix(60))
       let digest = try ResolvedLedgerCodec.digest([source, path])
-      return "agents-\(stem)-\(digest.dropFirst(7)).\(fileExtension)"
+      return "facet-\(stem)-\(digest.dropFirst(7)).\(fileExtension)"
     }
 
-    func admits(_ name: String, scope: InstallScope) -> Bool {
-      isLeaf(name) || (self == .antigravity && scope == .user && isLeaf(name, legacy: true))
-    }
-
-    package func file(_ leaf: String, store: StateStore, legacy: Bool = false) throws -> URL {
-      guard isLeaf(leaf, legacy: legacy), !legacy || (self == .antigravity && store.scope == .user)
-      else { throw CoreError.unsafePath("unregistered \(agent.displayName) rule: \(leaf)") }
+    package func file(_ leaf: String, store: StateStore) throws -> URL {
+      guard isLeaf(leaf) else {
+        throw CoreError.unsafePath("unregistered \(agent.displayName) rule: \(leaf)")
+      }
       return try authority(store.environment, scope: store.scope).physicalDirectory()
         .appendingPathComponent(leaf)
     }

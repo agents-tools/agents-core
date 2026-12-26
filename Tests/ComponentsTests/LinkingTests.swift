@@ -63,7 +63,7 @@ struct LinkingTests {
         let resource = try #require(command.resources.first)
         let file = try session.resource(snapshot: resource.snapshot, path: resource.path)
         #expect(try String(contentsOf: file, encoding: .utf8) == "pinned prompt")
-        #expect(!graph.constraints.contains { $0.source.contains("agents-resolution-") })
+        #expect(!graph.constraints.contains { $0.source.contains("facet-resolution-") })
         return graph
       }
     }

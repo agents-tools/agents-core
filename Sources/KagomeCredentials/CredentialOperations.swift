@@ -154,7 +154,7 @@ public struct CredentialOperations: Sendable {
         defer { writer.release() }
         try overlay.inspect().apply(reconciling: reconcile)
       } catch CredentialError.profileBusy where !inspection.needsSafetyCorrection {
-        // A shared admission distinguishes an active peer from a mutator or legacy lease.
+        // A shared admission distinguishes an active peer from a mutator.
         let lease = try leases.acquireShared(provider: provider, profile: profile, runtime: .native)
         let current = try overlay.inspect()
         try current.validateAdmission(canCorrect: reconcile)
@@ -176,7 +176,7 @@ public struct CredentialOperations: Sendable {
       var state = try readState()
       try ensureSchemaV2OnDisk(&state)
       let lease = try leases.acquireExclusive(
-        provider: provider, profile: profile, launchesChild: true, runtime: .native)
+        provider: provider, profile: profile, launchesChild: true)
       let account = try paths.prepareAccount(provider: provider, profile: profile)
       let spec = try launchSpec(
         provider, account: account, command: command ?? provider.defaultLoginCommand)

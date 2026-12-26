@@ -403,7 +403,7 @@ extension CoordinationAdmissionTests {
     #expect(throws: CoreError.self) { try store.withReadLock(footprint: [route]) {} }
     #expect(
       !FileManager.default.fileExists(
-        atPath: external.appendingPathComponent(".agents-native").path))
+        atPath: external.appendingPathComponent(".facet-native").path))
   }
 }
 

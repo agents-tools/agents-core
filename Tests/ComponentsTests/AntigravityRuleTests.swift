@@ -6,7 +6,7 @@ import Testing
 
 struct AntigravityRuleTests {
   private let path = "instructions/rule.md"
-  private let leaf = "agents-rule-fixture.md"
+  private let leaf = "facet-rule-fixture.md"
 
   @Test func exactByteLimitIncludesDescriptionAndMultibyteExpansion() throws {
     let unit = Data("---\ndescription: Boundary.\n---\n\n# Limit\n\n@[size](content.txt)\n".utf8)

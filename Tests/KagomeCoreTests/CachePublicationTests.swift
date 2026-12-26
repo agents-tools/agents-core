@@ -72,7 +72,7 @@ struct CachePublicationTests {
       if step == TransactionCheckpoint.stage(0, .constructed).name {
         let parent = fixture.destination.deletingLastPathComponent()
         for name in try FileManager.default.contentsOfDirectory(atPath: parent.path)
-        where name.hasPrefix(".agents-") {
+        where name.hasPrefix(".facet-") {
           try Data("tampered".utf8).write(
             to: parent.appendingPathComponent(name).appendingPathComponent(
               TransactionSlot.staged.name(0) + "/injected"))
@@ -107,7 +107,7 @@ struct CachePublicationTests {
       if step == TransactionCheckpoint.stage(0, .constructed).name {
         let parent = fixture.store.deploymentDirectory.appendingPathComponent("artifacts")
         for name in try FileManager.default.contentsOfDirectory(atPath: parent.path)
-        where name.hasPrefix(".agents-") {
+        where name.hasPrefix(".facet-") {
           try Data("tampered".utf8).write(
             to: parent.appendingPathComponent(name).appendingPathComponent(
               TransactionSlot.staged.name(0)))

@@ -56,7 +56,7 @@ struct RegisteredNativeTargetTests {
     }
     #expect(bytes == Data("external generation".utf8))
     #expect(
-      !FileManager.default.fileExists(atPath: root.appendingPathComponent(".agents-native").path))
+      !FileManager.default.fileExists(atPath: root.appendingPathComponent(".facet-native").path))
     #expect(!FileManager.default.fileExists(atPath: store.stateDirectory.path))
   }
 
@@ -667,8 +667,8 @@ extension RegisteredNativeTargetTests {
     }
     #expect(try FileSnapshot.read(at: fixture.root) == before)
     for name in [
-      "", ".", "..", "../escape", "/escape", "a//b", "a/../b", "a\\b", ".agents-native",
-      "a/.agents-native/b", ".agents-temporary",
+      "", ".", "..", "../escape", "/escape", "a//b", "a/../b", "a\\b", ".facet-native",
+      "a/.facet-native/b", ".facet-temporary",
     ] {
       #expect(throws: CoreError.self) {
         try NativeTargetRoute.named(.claudeCommand, scope: .user, name: name)

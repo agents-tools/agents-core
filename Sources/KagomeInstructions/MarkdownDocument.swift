@@ -176,7 +176,7 @@ struct MarkdownDocument: Sendable, Equatable {
     let prefix = bytes.prefix(Self.contentOffset(in: bytes, inContainer: true)).map {
       $0 == 62 || $0 == 9 ? $0 : UInt8(32)
     }
-    let sentinel = "agents-instructions-boundary-probe"
+    let sentinel = "facet-instructions-boundary-probe"
     let probe =
       text + (text.utf8.last == 10 ? "" : "\n")
       + String(decoding: prefix, as: UTF8.self) + sentinel + "\n"

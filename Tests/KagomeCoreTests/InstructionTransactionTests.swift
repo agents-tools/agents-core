@@ -7,6 +7,19 @@ import Testing
 
 @Suite("Instruction transaction destinations", .functionalFileSystem)
 struct InstructionTransactionTests {
+  @Test(arguments: InstructionLocations.Rule.allCases)
+  func onlyFacetRuleLeavesAreRegistered(_ rule: InstructionLocations.Rule) throws {
+    let leaf = try rule.generatedLeaf(source: "team", path: "instructions/Review.md")
+    let suffix = rule == .antigravity ? "md" : "mdc"
+    #expect(leaf.hasPrefix("facet-review-"))
+    #expect(leaf.hasSuffix("." + suffix))
+    #expect(rule.isLeaf(leaf))
+    for prefix in ["agents", "personal"] {
+      #expect(!rule.isLeaf(prefix + leaf.dropFirst("facet".count)))
+      #expect(!rule.isLeaf("\(prefix)-review.\(suffix)"))
+    }
+  }
+
   @Test(arguments: [InstallScope.project, .user])
   func instructionFilesAndStateRollBackTogether(_ scope: InstallScope) throws {
     let root = try temporaryDirectory()

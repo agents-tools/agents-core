@@ -26,7 +26,7 @@ struct ComponentInventoryTests {
     #expect(creation["created"] as? String == "2024-01-01T00:00:00Z")
     #expect(creation["creators"] as? [String] == ["Tool: agents"])
     let namespace = try #require(document["documentNamespace"] as? String)
-    let prefix = "https://github.com/kagome-sh/core/spdxdocs/"
+    let prefix = "https://github.com/kagome-sh/kagome-core/spdxdocs/"
     #expect(namespace.hasPrefix(prefix))
     #expect(namespace.dropFirst(prefix.count).wholeMatch(of: /[0-9a-f]{64}/) != nil)
 

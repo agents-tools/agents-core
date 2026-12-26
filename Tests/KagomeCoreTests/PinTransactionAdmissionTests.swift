@@ -55,7 +55,7 @@ struct PinTransactionAdmissionTests {
         if point == TransactionCheckpoint.progress(0, .ready).name {
           let folder = try #require(
             FileManager.default.contentsOfDirectory(atPath: store.configDirectory.path).first {
-              $0.hasPrefix(".agents-")
+              $0.hasPrefix(".facet-")
             })
           let names = try FileManager.default.contentsOfDirectory(
             atPath: store.configDirectory.appendingPathComponent(folder).path)

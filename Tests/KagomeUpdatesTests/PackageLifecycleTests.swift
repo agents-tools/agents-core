@@ -849,7 +849,7 @@ final class LifecycleFixture: @unchecked Sendable {
     project = root.appendingPathComponent("project")
     secondProject = root.appendingPathComponent("project-two")
     home = root.appendingPathComponent("home")
-    absentAdministratorDirectory = URL(fileURLWithPath: "/.agents-lifecycle-fixture-" + nonce)
+    absentAdministratorDirectory = URL(fileURLWithPath: "/.facet-lifecycle-fixture-" + nonce)
     do {
       for url in [project, secondProject, home] {
         try FileManager.default.createDirectory(

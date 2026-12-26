@@ -47,7 +47,7 @@ enum BackupRestoreTransaction {
     enum Phase: String, Codable { case staging, publishing, committed }
 
     func container(_ index: Int) -> String {
-      ".agents-backup-" + id.uuidString + "-" + String(index)
+      ".facet-backup-" + id.uuidString + "-" + String(index)
     }
   }
 
@@ -60,7 +60,7 @@ enum BackupRestoreTransaction {
 
   static func commit(_ plan: BackupRestorePlan) throws {
     let home = try DirectoryHandle(at: plan.home)
-    let rootName = ".agents-backup-transactions"
+    let rootName = ".facet-backup-transactions"
     let changes = plan.items.filter { $0.kind != .unchanged }
     if changes.isEmpty, try home.info(rootName) == nil {
       try validate(plan)

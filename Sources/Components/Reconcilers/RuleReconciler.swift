@@ -19,18 +19,7 @@ struct RuleReconciler: ResourceReconciler {
     guard let bytes = rendering.artifact.bytes else {
       throw CoreError.invalidState("missing rendered \(rule.agent.displayName) rule")
     }
-    let evidence = try prepareRule(
-      rule, deployment: deployment, at: url, bytes: bytes,
-      previouslyManaged: !lockMissing && !file.old.isEmpty)
-    if rule == .antigravity {
-      try prepareMemexMigration(deployment, lowering: rendering.lowering, ruleEvidence: evidence)
-    }
-  }
-
-  private func prepareRule(
-    _ rule: InstructionLocations.Rule, deployment: LedgerDeployment, at url: URL, bytes: Data,
-    previouslyManaged: Bool
-  ) throws -> TargetPrecondition {
+    let previouslyManaged = !lockMissing && !file.old.isEmpty
     let current = try TargetPrecondition.readingFile(url)
     let evidence = try current.evidence.capturingPublicationAccess()
     let agent = rule.agent.displayName
@@ -57,43 +46,6 @@ struct RuleReconciler: ResourceReconciler {
       .init(
         deployment: deployment, url: url, before: current.bytes, after: bytes,
         changed: current.bytes != bytes, native: false, instructionForeign: foreign))
-    return evidence
-  }
-
-  private func prepareMemexMigration(
-    _ deployment: LedgerDeployment, lowering: LockedLowering, ruleEvidence: TargetPrecondition
-  ) throws {
-    guard store.scope == .user,
-      let unitID = lowering.resources.first, let unit = ledger.resources[unitID],
-      let leaf = AntigravityRule.legacyLeaf(path: unit.path), let file = plan.resources[unitID]
-    else { return }
-    let legacy = try InstructionLocations.Rule.antigravity.file(leaf, store: store, legacy: true)
-    plan.instructionDecisionLocations.append(legacy)
-    let installed = try TargetPrecondition.readingFile(legacy)
-    let legacyEvidence = try installed.evidence.capturingPublicationAccess()
-    plan.fingerprints.append(try ruleEvidence.generationEvidence())
-    plan.fingerprints.append(try legacyEvidence.displayEvidence(includeContent: true))
-    plan.fingerprints.append(try legacyEvidence.generationEvidence())
-    if plan.targets.updateValue(legacyEvidence, forKey: legacy.path) != nil, installed.bytes != nil
-    {
-      plan.antigravityConflicts.append(
-        "Multiple selected rules claim the same Memex file: " + legacy.path)
-      return
-    }
-    guard let installedBytes = installed.bytes else { return }
-    guard let revision = ledger.sources[unit.source]?.revision, SourceCache.isObjectID(revision),
-      try AntigravityRule.legacyBytes(
-        unit: FileSystem.read(at: file), path: unit.path, revision: revision) == installedBytes
-    else {
-      plan.antigravityConflicts.append(
-        "Memex rule differs from the selected source path, revision or bytes: " + legacy.path)
-      return
-    }
-    plan.deletes.insert(legacy.path)
-    plan.changes.append(
-      .init(
-        deployment: deployment, url: legacy, before: installedBytes, after: nil,
-        changed: true, native: false, instructionForeign: false))
   }
 
   static func inspect(

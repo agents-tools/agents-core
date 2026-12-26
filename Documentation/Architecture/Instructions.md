@@ -67,10 +67,10 @@ remain shared across kinds.
 | --- | --- | --- |
 | Codex | `$CODEX_HOME/AGENTS.md`, default `~/.codex/AGENTS.md` | `AGENTS.md` |
 | Claude Code | `$CLAUDE_CONFIG_DIR/CLAUDE.md`, default `~/.claude/CLAUDE.md` | `AGENTS.md`, plus forwarding when needed |
-| Cursor | `~/.cursor/rules/agents-<stem>-<hash>.mdc` | `AGENTS.md` for shared sections; otherwise `.cursor/rules/agents-<stem>-<hash>.mdc` |
+| Cursor | `~/.cursor/rules/facet-<stem>-<hash>.mdc` | `AGENTS.md` for shared sections; otherwise `.cursor/rules/facet-<stem>-<hash>.mdc` |
 | OpenCode | `$XDG_CONFIG_HOME/opencode/AGENTS.md`, default `~/.config/opencode/AGENTS.md` | `AGENTS.md` |
 | Gemini CLI | `~/.gemini/GEMINI.md` | `GEMINI.md` |
-| Antigravity | `~/.gemini/config/rules/<rule>.md` | `.agents/rules/<rule>.md` |
+| Antigravity | `~/.gemini/config/rules/facet-<stem>-<hash>.md` | `.agents/rules/facet-<stem>-<hash>.md` |
 
 The combined Markdown targets are generated in full by `Instructions.render`: the notice line
 `Instructions.notice`, a blank line, and the sections in declared order
@@ -185,13 +185,7 @@ loads workspace `AGENTS.md` and `GEMINI.md`, and user files such as
 an Antigravity rule can therefore load through both paths.
 [Antigravity customization discovery](https://antigravity.google/docs/customization-discovery)
 
-In user scope, a temporary Memex rule with the `memex-` prefix and the source unit's filename
-can migrate when its standalone marker names the selected source path and
-revision and its full bytes equal the pinned rendering. Preview reports both file changes. Any mismatch or unmanaged
-collision appears in `InstructionUpdateReport.conflicts` and blocks apply.
-Apply revalidates both file generations and uses one transaction for the new
-rule, the old rule's removal and the lock. Doctor checks managed rules for
-missing content, drift and lost ownership markers.
+Doctor checks managed rules for missing content, drift and lost ownership markers.
 
 ## Operations and Mutation Contract
 

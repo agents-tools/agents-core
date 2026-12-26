@@ -31,7 +31,7 @@ extension ScopeInspection {
     case .spdx:
       var document = SPDXInventory(projection, createdAt: createdAt ?? Date())
       let digest = FileHash.sha256Hex(data: try encoder.encode(document))
-      document.documentNamespace = "https://github.com/kagome-sh/core/spdxdocs/" + digest
+      document.documentNamespace = "https://github.com/kagome-sh/kagome-core/spdxdocs/" + digest
       return try encoder.encode(document)
     }
   }
