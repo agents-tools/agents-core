@@ -19,7 +19,7 @@ let package = Package(
     .library(name: "KagomeUsage", targets: ["KagomeUsage"]),
   ],
   dependencies: [
-    .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "0.12.1"),
+    .package(url: "https://github.com/modelcontextprotocol/swift-sdk.git", exact: "1.0.0"),
     .package(url: "https://github.com/apple/swift-crypto.git", from: "5.0.0"),
     .package(url: "https://github.com/jpsim/Yams", exact: "6.2.2"),
     .package(url: "https://github.com/swiftlang/swift-markdown.git", from: "0.9.0"),
