@@ -1,6 +1,23 @@
 import Foundation
+import KagomeCredentials
 import KagomePaths
 import Testing
+
+@Test func appReportUsesTheAccountHomeIndependentlyOfCLIOverrides() throws {
+  let base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let home = base.appendingPathComponent("overlay")
+  let appHomeDirectory = base.appendingPathComponent("account")
+  let environment = [
+    "HOME": home.path, "KAGOME_CREDENTIALS_DIR": base.appendingPathComponent("cli").path,
+  ]
+  let paths = try KagomePaths(
+    homeDirectory: home, environment: environment, realHome: appHomeDirectory)
+  let credentials = try CredentialPaths(environment: environment, realHome: appHomeDirectory)
+  #expect(paths.report["app"]?.url == credentials.appRoot)
+  #expect(paths.credentialsDirectory == credentials.root)
+  let live = try KagomePaths(environment: environment)
+  #expect(live.report["app"]?.url == (try CredentialPaths(environment: environment)).appRoot)
+}
 
 @Test func defaultsAndOverrides() throws {
   let home = URL(fileURLWithPath: "/home/test")
@@ -32,6 +49,7 @@ func explicitOverridesFailClosed(_ name: String) {
 }
 
 @Test func socketBudgetIncludesTheCanonicalPrefixAndTerminator() throws {
+  let fallback = try KagomePaths(environment: [:])
   for value in [
     "/var/a:b", "/var/a,b", "/" + String(repeating: "a", count: 87),
     "/" + String(repeating: "é", count: 44),
@@ -39,6 +57,8 @@ func explicitOverridesFailClosed(_ name: String) {
     #expect(throws: KagomePathError.self) {
       try KagomePaths(environment: ["KAGO_RUNTIME_DIR": value])
     }
+    let ambient = try KagomePaths(environment: ["XDG_RUNTIME_DIR": value])
+    #expect(ambient.report["runtime"] == fallback.report["runtime"])
   }
   let longest = "/" + String(repeating: "a", count: 86)
   let paths = try KagomePaths(environment: ["KAGO_RUNTIME_DIR": longest])

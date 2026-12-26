@@ -101,7 +101,9 @@ package final class DirectoryHandle {
     at url: URL, create: Bool = false, reportMissing: Bool = false, durable: Bool = true,
     access: AncestryAccess? = nil, checkpoint: (AncestryStep) throws -> Void = { _ in }
   ) throws {
-    self.url = url.standardizedFileURL
+    // Directory identity includes the path. File-based standardization can drop
+    // /private on macOS only after creation, changing identity on the next open.
+    self.url = url.standardized
     var current = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC)
     guard current >= 0 else {
       if let exhaustion = OpenFileLimitError(errno, at: self.url) { throw exhaustion }

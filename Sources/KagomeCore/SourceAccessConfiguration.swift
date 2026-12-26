@@ -86,8 +86,8 @@ public struct SourceAccessConfiguration: Sendable {
     SourceProvider.standard(for: authority, scheme: scheme) ?? providers[authority]
   }
 
-  static func loadUserSettings(home: URL, environment: [String: String]) -> Self {
-    let file = SourceAccessSettingsFile(homeDirectory: home, environment: environment)
+  static func loadUserSettings(layout: KagomePaths, environment: [String: String]) -> Self {
+    let file = SourceAccessSettingsFile(layout: layout)
     do {
       let snapshot = try file.read()
       let profile = try file.profile(in: snapshot)

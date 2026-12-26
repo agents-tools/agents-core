@@ -40,14 +40,11 @@ public struct SourceAccessSettingsEditor: Sendable {
   private let snapshot: SourceAccessSettingsFile.Snapshot
 
   public static func settingsURL(environment: RuntimeEnvironment = RuntimeEnvironment()) -> URL {
-    SourceAccessSettingsFile(
-      homeDirectory: environment.homeDirectory, environment: environment.environment
-    ).url
+    SourceAccessSettingsFile(layout: environment.layout).url
   }
 
   public init(environment: RuntimeEnvironment = RuntimeEnvironment()) throws {
-    let file = SourceAccessSettingsFile(
-      homeDirectory: environment.homeDirectory, environment: environment.environment)
+    let file = SourceAccessSettingsFile(layout: environment.layout)
     self.file = file
     url = file.url
     snapshot = try file.read()

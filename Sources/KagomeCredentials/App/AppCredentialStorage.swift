@@ -64,18 +64,12 @@ struct AppPaths: Sendable {
   }
 
   static func current() throws -> Self {
-    var entry = passwd()
-    var result: UnsafeMutablePointer<passwd>?
-    var buffer = [CChar](repeating: 0, count: 16384)
-    return try buffer.withUnsafeMutableBufferPointer { bytes in
-      guard getpwuid_r(getuid(), &entry, bytes.baseAddress!, bytes.count, &result) == 0,
-        result != nil, let home = entry.pw_dir, let name = entry.pw_name, home.pointee == 47
-      else { throw AppCredentialError.userUnavailable }
-      return Self(
-        home: URL(fileURLWithPath: String(cString: home), isDirectory: true),
-        username: String(cString: name),
-        codexHomeOverride: ProcessInfo.processInfo.environment["CODEX_HOME"])
+    guard let account = KagomePaths.currentAccount() else {
+      throw AppCredentialError.userUnavailable
     }
+    return Self(
+      home: account.home, username: account.username,
+      codexHomeOverride: ProcessInfo.processInfo.environment["CODEX_HOME"])
   }
 
   static let controlPath = KagomePaths.appControlPath

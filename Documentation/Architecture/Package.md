@@ -40,6 +40,7 @@ The runtime is a normal SwiftPM dependency. Consumers never receive parser types
 SwiftPM builds `ManifestTestProcess`, `StateTestProcess` and `MCPTestProcess`
 as standalone fixture executables. Tests locate and launch them from the build
 products directory. Test bundles link the support libraries they import.
+`KagomePathsTests` links `KagomeCredentials` to check reported paths against credential storage.
 
 ## KagomeCredentials
 

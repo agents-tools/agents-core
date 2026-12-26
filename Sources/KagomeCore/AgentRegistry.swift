@@ -66,11 +66,19 @@ public enum InstallMode: String, Codable, Sendable {
 
 public struct RuntimeEnvironment: Sendable {
   public func resolvedPaths() throws -> KagomePaths {
-    try KagomePaths(homeDirectory: homeDirectory, environment: environment)
+    let paths = layout
+    try paths.validate()
+    return paths
+  }
+
+  var projectStateDirectory: URL {
+    projectDirectory.appendingPathComponent(".agents/.facet", isDirectory: true)
   }
 
   package var layout: KagomePaths {
-    KagomePaths(layoutFor: homeDirectory, environment: environment)
+    KagomePaths(
+      layoutFor: homeDirectory, environment: environment,
+      projectStateDirectory: projectStateDirectory)
   }
 
   package var offline = false
@@ -116,8 +124,7 @@ public struct RuntimeEnvironment: Sendable {
     self.acquisitionCacheRoot = acquisitionCacheRoot
     self.credentialedGitHosts = credentialedGitHosts
     self.protectedAcquisitionPaths = protectedAcquisitionPaths
-    self.sourceAccess =
-      sourceAccess ?? .loadUserSettings(home: self.homeDirectory, environment: environment)
+    self.sourceAccess = sourceAccess ?? .init()
     self.userOrganizationPolicy =
       userOrganizationPolicy
       ?? environment["KAGOME_USER_ORGANIZATION_POLICY"].map(
@@ -131,6 +138,7 @@ public struct RuntimeEnvironment: Sendable {
       ?? environment["KAGOME_ORGANIZATION_SOURCE_POLICY"].map {
         URL(fileURLWithPath: $0, relativeTo: resolvedHome)
       }
+    if sourceAccess == nil { reloadSourceAccessSettings() }
   }
 }
 
@@ -342,6 +350,6 @@ extension RuntimeEnvironment {
 
   /// Select the current operator profile for subsequent operations.
   public mutating func reloadSourceAccessSettings() {
-    sourceAccess = .loadUserSettings(home: homeDirectory, environment: environment)
+    sourceAccess = .loadUserSettings(layout: layout, environment: environment)
   }
 }

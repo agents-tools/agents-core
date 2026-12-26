@@ -10,6 +10,45 @@ import Testing
 
 @Suite("Declared skill lifecycle", .functionalFileSystem)
 struct SkillLifecycleTests {
+  #if os(macOS)
+    @Test func auditsStaleLinksUnderRelocatedDataHome() throws {
+      let fixture = try SkillFixture()
+      try fixture.skill("demo", body: "linked")
+      try fixture.commit()
+      let data = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: data, withIntermediateDirectories: false)
+      defer { removeTemporaryDirectory(data) }
+      var environment = fixture.environment
+      environment.homeDirectory = environment.homeDirectory.resolvingSymlinksInPath()
+      environment.environment["KAGOME_DATA_HOME"] = data.path
+      _ = try SkillOperations.add(
+        AddOptions(
+          source: fixture.repo.path, alias: "fixture", agents: [.codex], scope: .user, mode: .link,
+          all: true, environment: environment))
+      let store = StateStore(scope: .user, environment: environment)
+      let declaration = try store.loadDeclaration()
+      var ledger = try store.loadLedger()
+      #expect(
+        try SkillLinkAudit.scan(store: store, ledgers: [ledger], declaration: declaration).isEmpty)
+      ledger.deployments.removeAll()
+      func check(_ id: String) throws {
+        let findings = try SkillLinkAudit.scan(
+          store: store, ledgers: [ledger], declaration: declaration, agents: [.codex])
+        #expect(findings.map(\.id) == [id])
+        #expect(findings.first?.isPrunable == true)
+      }
+      try check("stale-link")
+      let link = fixture.target("demo", scope: .user)
+      let destination = KagomePaths.canonicalProspectivePath(link)
+      try FileManager.default.removeItem(at: store.deploymentDirectory)
+      try check("stale-broken-link")
+      try FileManager.default.removeItem(at: link)
+      try FileManager.default.createSymbolicLink(
+        atPath: link.path, withDestinationPath: destination)
+      try check("stale-broken-link")
+    }
+  #endif
+
   @Test(arguments: [(InstallMode.link, InstallScope.project), (.copy, .user)])
   func restoresPinnedContentAndPreservesLock(_ mode: InstallMode, _ scope: InstallScope) throws {
     let fixture = try SkillFixture()

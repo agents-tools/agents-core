@@ -87,12 +87,20 @@ package enum SkillLinkAudit {
       return Array(parts.dropFirst(prefix.count))
     }
     let state = store.physical(store.authoredDirectory)
-    let cache = suffix(store.physical(store.deploymentDirectory))
-    if cache.count >= 3, cache[0] == "materialized" { return true }
-    if cache.count >= 2, cache[0] == "artifact-content", cache[1].utf8.count == 64,
-      (try? StateValidation.digest("sha256:" + cache[1])) != nil
+    let logical = store.deploymentDirectory
+    let physical = store.physical(logical)
+    let canonical = KagomePaths.canonicalProspectivePath(logical)
+    let roots = [logical, physical, URL(fileURLWithPath: canonical, isDirectory: true)]
+    if let root = roots.first(where: { PathSafety.isLexicallyContained(url, in: $0) }),
+      PathSafety.isContained(KagomePaths.canonicalProspectivePath(url), in: canonical)
     {
-      return true
+      let cache = url.pathComponents.dropFirst(root.pathComponents.count)
+      if cache.count >= 3, cache.first == "materialized" { return true }
+      if cache.first == "artifact-content", let digest = cache.dropFirst().first,
+        digest.utf8.count == 64, (try? StateValidation.digest("sha256:" + digest)) != nil
+      {
+        return true
+      }
     }
     let recoveryRoot = store.archiveRecoveryDirectory
     let recovery = suffix(

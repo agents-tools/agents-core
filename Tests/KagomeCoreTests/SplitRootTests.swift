@@ -7,6 +7,64 @@ import Testing
 
 @Suite(.functionalFileSystem)
 struct SplitRootTests {
+  @Test(arguments: [InstallScope.user, .project])
+  func rejectsUserRootsOverlappingProjectStorage(_ scope: InstallScope) throws {
+    let root = try temporaryDirectory()
+    defer { removeTemporaryDirectory(root) }
+    let project = root.appendingPathComponent("checkout")
+    let alias = root.appendingPathComponent("alias")
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: project)
+    for (name, path) in [
+      ("KAGOME_CACHE_HOME", project.appendingPathComponent(".agents/.facet/deployed")),
+      ("KAGOME_STATE_HOME", project.appendingPathComponent(".agents/.facet")),
+      ("KAGOME_DATA_HOME", alias.appendingPathComponent(".agents/.facet/cache")),
+      ("KAGOME_CONFIG_HOME", alias.appendingPathComponent(".agents")),
+    ] {
+      let environment = RuntimeEnvironment(
+        projectDirectory: project, homeDirectory: root.appendingPathComponent("home"),
+        environment: [name: path.path])
+      let store = StateStore(scope: scope, environment: environment)
+      #expect(throws: KagomePathError.self) { try environment.resolvedPaths() }
+      #expect(throws: KagomePathError.self) { try store.withLock {} }
+      #expect(throws: KagomePathError.self) { try store.loadLedger() }
+    }
+    #expect(!FileManager.default.fileExists(atPath: project.appendingPathComponent(".agents").path))
+  }
+
+  #if os(macOS)
+    @Test(arguments: [InstallScope.user, .project])
+    func recoversPhysicalMirrorsUnderSystemAliases(_ scope: InstallScope) throws {
+      let root = URL(fileURLWithPath: "/tmp/\(UUID().uuidString)", isDirectory: true)
+      try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+      defer { removeTemporaryDirectory(root) }
+      let environment = RuntimeEnvironment(
+        projectDirectory: root.appendingPathComponent("checkout"),
+        homeDirectory: root.appendingPathComponent("home"), environment: [:])
+      let store = StateStore(scope: scope, environment: environment)
+      let mirror = store.cacheDirectory.appendingPathComponent("git/mirrors/example.git")
+      try FixtureGit.run(root, ["init", "--bare", "--initial-branch=main", mirror.path])
+      try FixtureGit.run(mirror, ["config", "maintenance.auto", "false"])
+      try FixtureGit.run(mirror, ["config", "gc.auto", "0"])
+      try FixtureGit.run(mirror, ["remote", "add", "origin", "https://example.org/example.git"])
+      let cache = SourceCache(store: store)
+      try store.withLock {
+        for path in [
+          mirror, store.cacheDirectory.appendingPathComponent("git/mirrors/missing.git"),
+          store.deploymentDirectory.appendingPathComponent("materialized"),
+        ] {
+          let canonical = KagomePaths.canonicalProspectivePath(path)
+          #expect(canonical != path.path)
+          try cache.validatePath(URL(fileURLWithPath: canonical, isDirectory: true))
+        }
+        #expect(throws: CoreError.self) { try cache.validatePath(root) }
+        try cache.beginGitReferenceUpdate()
+        #expect(try cache.recoverGitReferences())
+        #expect(try !cache.recoverGitReferences())
+      }
+    }
+  #endif
+
   @Test func freshCheckoutReadsTheLedgerBeforeCreatingState() throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }

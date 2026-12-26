@@ -19,9 +19,7 @@ public struct StateStore: Sendable {
   }
   public var metadataDirectory: URL { scope == .project ? projectAgentsDirectory : configDirectory }
   public var stateDirectory: URL {
-    scope == .project
-      ? projectAgentsDirectory.appendingPathComponent(".facet", isDirectory: true)
-      : paths.stateDirectory
+    scope == .project ? environment.projectStateDirectory : paths.stateDirectory
   }
   public var deploymentDirectory: URL {
     scope == .project
@@ -40,7 +38,11 @@ public struct StateStore: Sendable {
 
   package func physical(_ url: URL) -> URL {
     let base = scope == .project ? environment.projectDirectory : environment.homeDirectory
-    guard url.path == base.path || url.path.hasPrefix(base.path + "/") else { return url }
+    guard url.path == base.path || url.path.hasPrefix(base.path + "/") else {
+      return URL(
+        fileURLWithPath: KagomePaths.canonicalProspectivePath(url),
+        isDirectory: url.hasDirectoryPath)
+    }
     let root = base.resolvingSymlinksInPath()
     return url.path == base.path
       ? root

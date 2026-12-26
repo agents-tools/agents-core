@@ -39,8 +39,21 @@ public final class KagomePaths: Sendable {
   public let report: ResolvedPathsReport
   private let invalid: String?
   private let xdgRuntime: URL?
+  private let projectStateDirectory: URL?
   package static let usageSnapshotsFileName = "usage-snapshots.json"
   public static let appControlPath = ".local/share/kagome/credentials/app"
+
+  package static func currentAccount() -> (home: URL, username: String)? {
+    var entry = passwd()
+    var result: UnsafeMutablePointer<passwd>?
+    var buffer = [CChar](repeating: 0, count: 16384)
+    return buffer.withUnsafeMutableBufferPointer { bytes in
+      guard getpwuid_r(getuid(), &entry, bytes.baseAddress!, bytes.count, &result) == 0,
+        result != nil, let home = entry.pw_dir, let name = entry.pw_name, home.pointee == 47
+      else { return nil }
+      return (URL(fileURLWithPath: String(cString: home), isDirectory: true), String(cString: name))
+    }
+  }
 
   public convenience init(
     homeDirectory: URL? = nil, environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -56,7 +69,11 @@ public final class KagomePaths: Sendable {
 
   /// RuntimeEnvironment also carries invalid inputs for diagnostics. Admission validates
   /// the captured layout before any scope or settings I/O.
-  package init(layoutFor home: URL, environment env: [String: String], realHome: URL? = nil) {
+  package init(
+    layoutFor home: URL, environment env: [String: String], realHome: URL? = nil,
+    projectStateDirectory: URL? = nil
+  ) {
+    self.projectStateDirectory = projectStateDirectory
     typealias Source = ResolvedPathsReport.Source
     var entries: [ResolvedPathsReport.Entry] = []
     var error: String?
@@ -98,10 +115,15 @@ public final class KagomePaths: Sendable {
     credentialsDirectory = entry(
       "credentials", cli ?? dataDirectory.appendingPathComponent("credentials/cli"),
       cli == nil ? dataSource : .explicitOverride)
+    let appHomeDirectory = realHome ?? Self.currentAccount()?.home
+    if appHomeDirectory == nil { error = "app" }
     appCredentialsDirectory = entry(
-      "app", (realHome ?? home).appendingPathComponent(Self.appControlPath), .default)
+      "app", (appHomeDirectory ?? home).appendingPathComponent(Self.appControlPath), .default)
     let runtime = explicit("KAGO_RUNTIME_DIR")
-    let xdg = runtime == nil ? ambient("XDG_RUNTIME_DIR") : nil
+    var xdg = runtime == nil ? ambient("XDG_RUNTIME_DIR") : nil
+    if let base = xdg, !Self.validRuntime(base.appendingPathComponent("kagome/kago")) {
+      xdg = nil
+    }
     xdgRuntime = xdg
     let run = runtime ?? xdg?.appendingPathComponent("kagome/kago") ?? Self.defaultRuntime
     runtimeDirectory = entry(
@@ -165,13 +187,19 @@ public final class KagomePaths: Sendable {
     }
   }
 
+  private static func validRuntime(_ directory: URL) -> Bool {
+    [directory.path, canonicalProspectivePath(directory)].allSatisfy {
+      $0 != "/" && !$0.contains(":") && !$0.contains(",") && $0.utf8.count <= 87
+    }
+  }
+
   public func validate() throws {
     if let invalid { throw KagomePathError.invalid(invalid) }
-    let runtime = Self.canonicalProspectivePath(runtimeDirectory)
-    for path in [runtimeDirectory.path, runtime] {
-      guard path != "/", !path.contains(":"), !path.contains(","), path.utf8.count <= 87 else {
-        throw KagomePathError.invalid("KAGO_RUNTIME_DIR")
-      }
+    guard Self.validRuntime(runtimeDirectory) else {
+      throw KagomePathError.invalid("KAGO_RUNTIME_DIR")
+    }
+    func overlap(_ a: String, _ b: String) -> Bool {
+      a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
     }
     let roles = [
       "config", "state", "cache", "data", "authored", "runtime", "credentials", "app", "deployed",
@@ -192,14 +220,28 @@ public final class KagomePaths: Sendable {
           else { throw KagomePathError.overlap(other, role) }
           continue
         }
-        func overlap(_ a: String, _ b: String) -> Bool {
-          a == b || a.hasPrefix(b + "/") || b.hasPrefix(a + "/")
-        }
         if overlap(prior, path) || overlap(lexical, url.path) {
           throw KagomePathError.overlap(other, role)
         }
       }
       paths.append((role, path, url.path))
+    }
+    guard let projectStateDirectory else { return }
+    // Authored content and project state can share .agents when the checkout is HOME.
+    paths.removeAll { $0.0 == "authored" }
+    for role in ["recovery", "git", "http", "bundles"] {
+      let url = report[role]!.url
+      paths.append((role, Self.canonicalProspectivePath(url), url.path))
+    }
+    let projectRoots =
+      [projectStateDirectory]
+      + ["deployed", "packages", "cache"].map { projectStateDirectory.appendingPathComponent($0) }
+    for root in projectRoots {
+      let canonical = Self.canonicalProspectivePath(root)
+      for (role, path, lexical) in paths
+      where overlap(path, canonical) || overlap(lexical, root.path) {
+        throw KagomePathError.overlap(role, "project")
+      }
     }
   }
 

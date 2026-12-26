@@ -27,7 +27,7 @@ let package = Package(
   ],
   targets: [
     .target(name: "KagomePaths"),
-    .testTarget(name: "KagomePathsTests", dependencies: ["KagomePaths"]),
+    .testTarget(name: "KagomePathsTests", dependencies: ["KagomePaths", "KagomeCredentials"]),
     .target(
       name: "TOMLSemantics",
       exclude: ["LICENSE", "provenance.json", "PATCHES.md", "upstream.patch"]),

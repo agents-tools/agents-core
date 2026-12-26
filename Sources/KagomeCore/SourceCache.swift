@@ -1085,15 +1085,23 @@ package struct SourceCache {
 
   package func validatePath(_ url: URL, directory: Bool = true) throws {
     try store.paths.validate()
-    let root =
-      PathSafety.isLexicallyContained(url, in: store.deploymentDirectory)
-      ? store.deploymentDirectory : store.cacheDirectory
-    let relative = PathSafety.relativePath(url.path, to: root.path)
-    guard var parent = try store.openIfPresent(root) else {
-      _ = try PathSafety.sanitizeSubpath(relative)
-      return
+    for logical in [store.deploymentDirectory, store.cacheDirectory] {
+      let canonical = URL(
+        fileURLWithPath: KagomePaths.canonicalProspectivePath(logical), isDirectory: true)
+      for root in [logical, store.physical(logical), canonical]
+      where PathSafety.isLexicallyContained(url, in: root) {
+        let relative = url.pathComponents.dropFirst(root.pathComponents.count).joined(
+          separator: "/")
+        try validateSubpath(relative, in: logical, directory: directory)
+        return
+      }
     }
+    throw CoreError.unsafePath("path is outside deployment and cache roots")
+  }
+
+  private func validateSubpath(_ relative: String, in root: URL, directory: Bool) throws {
     let parts = try PathSafety.sanitizeSubpath(relative).split(separator: "/").map(String.init)
+    guard var parent = try store.openIfPresent(root) else { return }
     for (index, name) in parts.enumerated() {
       guard let info = try parent.info(name) else { return }
       if index == parts.count - 1 && !directory {

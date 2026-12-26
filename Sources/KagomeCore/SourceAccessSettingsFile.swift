@@ -7,8 +7,8 @@ struct SourceAccessSettingsFile: Sendable {
   private let directory: URL
   let url: URL
 
-  init(homeDirectory: URL, environment: [String: String] = [:]) {
-    layout = KagomePaths(layoutFor: homeDirectory, environment: environment)
+  init(layout: KagomePaths) {
+    self.layout = layout
     directory = layout.configDirectory
     url = directory.appendingPathComponent(Self.name)
   }
