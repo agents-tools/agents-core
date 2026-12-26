@@ -108,7 +108,8 @@ struct NativeRunSpec: Equatable, Sendable {
     environment: [String: String]
   ) throws -> String {
     let path = environment["PATH"] ?? ""
-    let excluded = [paths.binDirectory.path].compactMap { try? DirectoryAncestry($0) }
+    let excluded = Set(paths.shimDirectories.compactMap { canonicalPath($0.path) })
+      .compactMap { try? DirectoryAncestry($0) }
     let launchers = path.split(separator: ":", omittingEmptySubsequences: false).flatMap { entry in
       ["kago", "facet"].compactMap { executableOnPath($0, pathEnv: String(entry), relativeTo: cwd) }
     }

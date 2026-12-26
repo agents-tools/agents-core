@@ -1075,13 +1075,16 @@ private func overlayFixture(
       == ["codex-wrapper", "-c", "foo=1"])
 }
 
-@Test func nativeResolutionSkipsShimsAndLaunchers() throws {
+@Test(arguments: ["KAGOME_DATA_HOME", "XDG_DATA_HOME"])
+func nativeResolutionSkipsShimsAndLaunchers(_ key: String) throws {
   try fixture { root, _, _ in
     let data = root.appendingPathComponent("custom")
-    let paths = try CredentialPaths(environment: ["KAGOME_DATA_HOME": data.path], realHome: root)
-    let shims = data.appendingPathComponent("bin")
+    let paths = try CredentialPaths(environment: [key: data.path], realHome: root)
+    let shims = data.appendingPathComponent(key == "XDG_DATA_HOME" ? "kagome/bin" : "bin")
+    let defaults = root.appendingPathComponent(".local/share/kagome/bin")
     let tools = root.appendingPathComponent("tools")
-    for directory in [shims, tools] {
+    let search = [defaults, shims, tools]
+    for directory in search {
       try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
       for name in ["codex", "kago", "facet"] {
         let program = directory.appendingPathComponent(name)
@@ -1092,7 +1095,8 @@ private func overlayFixture(
     func spec(_ name: String) throws -> NativeRunSpec {
       try NativeRunSpec(
         provider: .codex, account: root, command: [name], workdir: root.path,
-        paths: paths, launcher: nil, environment: ["PATH": shims.path + ":" + tools.path])
+        paths: paths, launcher: nil,
+        environment: ["PATH": search.map(\.path).joined(separator: ":")])
     }
     #expect(
       try spec("codex").executablePath == tools.appendingPathComponent("codex").path)

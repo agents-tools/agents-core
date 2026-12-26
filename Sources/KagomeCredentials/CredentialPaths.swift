@@ -8,7 +8,7 @@ public struct CredentialPaths: Sendable {
   public let overlayHome: URL?
   let overlayHomeIsNested: Bool
   package let supportsApp: Bool
-  let binDirectory: URL
+  let shimDirectories: [URL]
   public var appRoot: URL { realHome.appendingPathComponent(AppPaths.controlPath) }
 
   public init(root: URL? = nil, environment: [String: String] = ProcessInfo.processInfo.environment)
@@ -59,7 +59,9 @@ public struct CredentialPaths: Sendable {
       let layout = try KagomePaths(
         homeDirectory: productHome, environment: inputs, realHome: realHome)
       self.root = layout.credentialsDirectory
-      binDirectory = layout.binDirectory
+      shimDirectories = [
+        layout.binDirectory, productHome.appendingPathComponent(".local/share/kagome/bin"),
+      ]
     } catch KagomePathError.overlap {
       throw CredentialError.overlappingRoots
     } catch {
