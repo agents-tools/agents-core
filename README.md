@@ -26,7 +26,7 @@
       alt="Platforms: macOS 15+ and Linux">
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/static/v1?label=license&amp;message=MIT&amp;color=16143D&amp;labelColor=4F4C7A" alt="License: MIT">
+    <img src="https://img.shields.io/static/v1?label=license&amp;message=AGPL-3.0-only&amp;color=16143D&amp;labelColor=4F4C7A" alt="License: AGPL-3.0-only">
   </a>
 </p>
 
@@ -424,7 +424,7 @@ selected ref's head commit. See the
 
 ## License
 
-kagome-core is available under the [MIT License](LICENSE).
+kagome-core is available under the [GNU Affero General Public License v3.0 only (AGPL-3.0-only)](LICENSE).
 
 [contributing]:
   https://github.com/kagome-sh/.github/blob/master/CONTRIBUTING.md
