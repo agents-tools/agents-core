@@ -28,7 +28,10 @@ struct SplitRootTests {
     }
   }
 
-  @Test func missingProjectRootsRespectVolumeCaseSensitivity() throws {
+  @Test(arguments: [
+    ".AGENTS", ".agent\u{017F}", ".AGENTS/.FACET/DEPLOYED", ".agent\u{017F}/.facet/deployed",
+  ])
+  func missingProjectRootsRespectVolumeCaseSensitivity(_ relative: String) throws {
     let root = try temporaryDirectory()
     defer { removeTemporaryDirectory(root) }
     let project = root.appendingPathComponent("checkout")
@@ -36,7 +39,7 @@ struct SplitRootTests {
     let sensitive = try? project.resourceValues(forKeys: [
       .volumeSupportsCaseSensitiveNamesKey
     ]).volumeSupportsCaseSensitiveNames
-    let cache = project.appendingPathComponent(".AGENTS/.FACET/DEPLOYED")
+    let cache = project.appendingPathComponent(relative)
     let environment = RuntimeEnvironment(
       projectDirectory: project, homeDirectory: root.appendingPathComponent("home"),
       environment: ["KAGOME_CACHE_HOME": cache.path])

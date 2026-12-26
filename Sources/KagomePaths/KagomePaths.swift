@@ -192,7 +192,10 @@ public final class KagomePaths: Sendable {
           let sensitive = try? existing.resourceValues(forKeys: [
             .volumeSupportsCaseSensitiveNamesKey
           ]).volumeSupportsCaseSensitiveNames
-          if sensitive == false { relative = relative.lowercased() }
+          if sensitive == false {
+            relative = relative.decomposedStringWithCanonicalMapping.folding(
+              options: .caseInsensitive, locale: nil)
+          }
         }
         return (base == "/" ? "" : base) + "/" + relative
       }
