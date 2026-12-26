@@ -83,16 +83,18 @@ private final class MCPFixture {
     return url
   }
   func stopHTTP() {
-    if let server, server.isRunning {
-      _ = kill(server.processIdentifier, SIGTERM)
-      let deadline = Date().addingTimeInterval(2)
-      while server.isRunning && Date() < deadline { usleep(1000) }
-      if server.isRunning { _ = kill(server.processIdentifier, SIGKILL) }
-      let killedDeadline = Date().addingTimeInterval(2)
-      while server.isRunning && Date() < killedDeadline { usleep(1000) }
-      if server.isRunning { Issue.record("Owned HTTP fixture did not terminate") }
+    guard let server else { return }
+    defer { self.server = nil }
+    if server.isRunning {
+      server.terminate()
+      let deadline = ContinuousClock.now + .seconds(2)
+      while server.isRunning && ContinuousClock.now < deadline { usleep(1000) }
     }
-    server = nil
+    do {
+      try ProcessWait.terminate(server)
+    } catch {
+      Issue.record("Owned HTTP fixture did not terminate: \(error)")
+    }
   }
   deinit {
     stopHTTP()
